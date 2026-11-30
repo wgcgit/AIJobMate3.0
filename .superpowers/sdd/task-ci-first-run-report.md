@@ -59,6 +59,27 @@ Brief：`.superpowers/sdd/task-ci-first-run-brief.md`
 - ⚠️ **扫描器自己也测了一遍** ✓ ✓ —— 扫描器瞎了的话这条守卫就是**假绿** ✓ ✗
 - 另两条：词表种子**必须在仓库里** ✓ ✓；`AIJM_V20_SEED` 口子**还在** ✓ ✓
 
+### 坑二之二：**同一个东西写了两遍** ✓ ✗ → 修的时候只改了一处 ✓ ✗
+
+⚠️ **第二轮 CI 又红了** ✓ ✗ —— 但**后端已经绿了** ✓ ✓（坑一修好了 ✓ ✓）
+→ 只剩 e2e ✗ → 日志：`spawnSync .../backend/.venv/Scripts/python.exe ENOENT` ✗
+
+→ 根因 ✓ —— **webServer 的 Python 路径** ✓ ✓ 和 **globalSetup 的 Python 路径** ✓ ✓
+→ **是两份** ✓ ✗ → 第一轮我**只改了 webServer 那份** ✓ ✗
+→ 而 globalSetup 那份**还是 Windows 专用** ✗（`.venv/Scripts/python.exe` ✗）
+→ Linux 上 **ENOENT** ✗ → `e2e 数据准备失败` ✗
+
+⚠️ **教训比 bug 本身值钱** ✓ ✓ ——
+**同一个东西写两遍** ✓ ✗ → **修的时候必然只改一处** ✓ ✗ → **漏一处就照样红** ✓ ✗
+
+**修** ✓ —— 抽成 `frontend/e2e/runtime.ts` ✓ ✓ → **三处共用一份** ✓ ✓
+（快档配置 ✓ / @live 配置 ✓ / globalSetup ✓）✓ → 以后只有**一个地方**要改 ✓ ✓
+
+⚠️ **而且本地测不到那条分支** ✓ ✗ —— 本机**有 venv** ✓ ✓ → 永远走「有 venv」那条 ✓ ✗
+→ 所以给 `resolvePython()` **留了个参数口子** ✓ ✓ → 单测里**造个临时目录** ✓ ✓
+→ **两条分支都测得到** ✓ ✓ → 新增 `frontend/tests/e2e-runtime.spec.ts`（3 条 ✓ ✓）
+→ 这条测试**在 CI 上正好测的就是 CI 自己** ✓ ✓
+
 ## 顺手
 
 - `ci.yml` 头部那句「仓库目前没有远端」已经**过期** ✓ ✗ → 改成事实 ✓ ✓
@@ -73,6 +94,8 @@ Brief：`.superpowers/sdd/task-ci-first-run-brief.md`
 | vue-tsc | ✅ **0 错** ✓ |
 | e2e 快档 | ✅ **12 过**（1.3 分钟 ✓）✓ |
 | 仓库卫生守卫 | ✅ **4 过** ✓ |
+| Python 路径解析（**含 CI 那条分支** ✓）✓ | ✅ **3 过** ✓ |
+| 前端 vitest | ✅ **35 过**（原 32 ✓ + 新 3 ✓）✓ |
 | 推远端 | ✅ 26 个提交 ✓ ✓ |
 | `backend/.env` 泄没泄 | ✅ **没泄** ✓ ✓（不在版本控制里 ✓ ✓）✓ |
 

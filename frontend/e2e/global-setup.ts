@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { BACKEND, PYTHON } from './runtime'
 
 /**
  * **全局准备** ✓ ✓ —— 跑一次，贯穿全部 spec ✓ ✓
@@ -24,8 +25,15 @@ import path from 'node:path'
  * → 所以这里**直接抛** ✓ ✓ → 一眼看到「是种子没成」✓ ✓。
  */
 const SEED_FILE = path.resolve(__dirname, '.seed.json')
-const BACKEND = path.resolve(__dirname, '..', '..', 'backend')
-const PYTHON = path.join(BACKEND, '.venv', 'Scripts', 'python.exe')
+
+/**
+ * ⚠️ **Python 路径只有一份** ✓ ✓ —— 见 `runtime.ts` ✓ ✓
+ *
+ * → 之前这里**写死成 Windows 路径** ✗（`.venv/Scripts/python.exe` ✗）
+ * → CI 上 Linux ✓ ✗ → **ENOENT** ✗ → `e2e 数据准备失败` ✗
+ * → 而 webServer 那边的同名逻辑**已经是修好的** ✓ ✗ → **两份不一致** ✓ ✗
+ * → 现在**共用一份** ✓ ✓ → 不会再出现「修了一处漏了另一处」✓ ✓
+ */
 
 export interface SeedData {
   username: string
