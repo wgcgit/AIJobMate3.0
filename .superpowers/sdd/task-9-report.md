@@ -265,3 +265,63 @@ if meter is not None:
 5. **`judge_many_with_model` 的并发下计数依赖 `CallMeter` 的锁**（生产路径），
    而测试里的 `FakeLLM` 是自己实现的计量 —— 测试桩的计量与生产的不是同一份，
    这一点在 Task 7 的 `TestConcurrentMeterIsAtomic` 里用真 `LLMClient` 覆盖了 ✓。
+
+---
+
+## 评审修复轮
+
+复审结论 **Needs fixes**：A1–A4 与前端、假 LLM 四条要求本身都落实到位，
+唯一实质缺陷是**阶梯第①步复用了 `band_enabled`** ——
+预算一紧，用户的报告档位也被撤掉（PRD 第 421 行只说「关闭边界加采」）。
+
+修复单：`.superpowers/sdd/task-9-fix-brief.md`
+完整报告（含逐条改动、TDD 证据、7 轮变异检查证据、自审、遗留问题）：
+**`.superpowers/sdd/task-9-fix-report.md`**
+
+### 逐条结论
+
+| 编号 | 问题 | 改法 |
+| --- | --- | --- |
+| **I1** | 阶梯第①步把报告的**档位**也关了 | 拆成两个变量：`sampling_band_enabled`（边界加采）与 `band_enabled`（报告档位）。阶梯只动前者，`assign_band` / `result.band_enabled` 仍用后者 |
+| **M1** | 第③步的 `degraded = True` 被末尾 `over_budget` 分支兜住 | 加一条 **`over_budget` 为假**的用例：预算还够但不够采样用 → 第③步是 `degraded` 的唯一来源 |
+| **M2** | 异常类型没有任何约束力（生产代码 `except Exception` 一把兜） | 让异常类名成为可观测事实：断言 `notes` 含 `LLMTimeout`、不含 `RuntimeError`，外加 `not issubclass(LLMTimeout, RuntimeError)` |
+| **M3** | 采样轮兜底只进 notes、不逐条标记 | **新键** `sampling_fallback_error`（「采样轮有结论退回规则匹配」），与主判定的 `fallback_error` **不混成一个**；前端两处都读，**仍不渲染整个 `search_trace`** |
+| **M4** | 纯计算模式下阶梯仍按 2×K 投影（采样轮一次模型都不调） | 阶梯守卫改成「采样回调是不是 None」（`round_judge_fn is not None`），采样轮不调模型时阶梯**整个不触发** |
+| **M5** | 前端两个新行为零用例；Task 9.5 报告里「报告页没有组件测试」**不实** | `Report.spec.ts` 补 5 条用例；`task-9.5-report.md` **追加**更正（**不删原文**） |
+
+### 代码改动
+
+- `backend/app/services/analysis.py` —— I1 / M3 / M4；
+  `round_judge_fn` 的定义上移到阶梯之前（阶梯要用它判断）；
+  新增 `_mark_sampling_fallback`。
+- `backend/tests/test_pipeline.py` —— 新增 5 条用例（I1 / M1 / M2 / M3 / M4）。
+- `frontend/src/views/analysis/Report.vue` —— 新增 `fallbackText(j)`，
+  逐条标记与顶部告警的「已标注受影响的条目」半句都用它。
+- `frontend/tests/views/analysis/Report.spec.ts` —— 新增 5 条用例。
+- `.superpowers/sdd/task-9.5-report.md` —— 追加更正一节。
+
+**判定逻辑一行未动**：`judging.py` / `model_judging.py` / `stability.py` /
+`persistence.py` / `api/v1/analysis.py` 均未改。
+
+### 测试
+
+| 档 | 结果 |
+| --- | --- |
+| 后端全量 `pytest -q` | **535 passed**（基线 530 + 新增 5） |
+| 前端全量 `npx vitest run` | **6 files / 40 tests passed**（基线 35 + 新增 5） |
+| 类型检查 `npx vue-tsc --noEmit` | **0 错误** |
+
+**变异检查 7 轮全部「改坏 → 红 → 改回 → 绿」**：
+I1（合回一个变量）、M1（删第③步的 degraded）、M2（异常换 `RuntimeError`）、
+M3（删 `sampling_fallback_error`）、M4（去掉采样回调守卫）、
+M5a（标记无条件显示）、M5b（告警半句无条件显示）；
+外加一轮自查（M5c：前端只读 `fallback_error` → 采样兜底那条用例红）。
+详见 fix 报告 §5。
+
+### 遗留
+
+- M1 那条用例必须包一层 `run_stability`（把 `round_judge_fn` 置 None）——
+  「`over_budget` 为假且第③步触发」在真实采样轮下**数学上不可达**，
+  隔离是必须的，理由见 fix 报告 §7.1。
+- CSS 那条（`.judge-reason` 的 `white-space: pre-line`）jsdom 测不出来，
+  **留给 Task 11 的真机验收** ✓

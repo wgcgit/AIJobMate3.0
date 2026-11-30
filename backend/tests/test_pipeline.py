@@ -614,6 +614,31 @@ class TestPerItemModelJudging:
         assert r.degraded is True
         assert any("降级判定" in n for n in r.notes), r.notes
 
+    def test_failure_notes_carry_the_real_exception_type(self, index):
+        """A4 的「用真实异常类型」必须成为**可观测的事实**。
+
+        生产代码是 `except Exception` 一把兜 —— **不看异常类型**。
+        所以「用了真实类型」这件事本身没有任何约束力：
+        把桩换成 `RuntimeError`，9 条用例照样全绿。
+
+        要让它有约束力，就得把异常类型写进**可观测的输出**并断言它：
+
+        - `notes` 里要能看到 `LLMTimeout` 这个类名
+          （`_describe_failure` 写的是「短原因（异常类型）」）；
+        - `notes` 里**不该**出现 `RuntimeError`
+          —— 真实客户端抛的就是 `LLMTimeout`，不是它；
+        - 再钉住那个事实本身：`LLMTimeout` **不是** `RuntimeError` 的子类。
+        """
+        llm = BrokenJudgingLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+
+        assert any("LLMTimeout" in n for n in r.notes), \
+            "失败说明里要带异常类名，否则「用真实类型」这条要求没有约束力"
+        assert not any("RuntimeError" in n for n in r.notes), \
+            "真实客户端抛的是 LLMTimeout，不是 RuntimeError"
+        assert not issubclass(LLMTimeout, RuntimeError), \
+            "LLMTimeout 若成了 RuntimeError 的子类，「用真实类型」这条就作废了"
+
     def test_fallback_items_are_marked_for_the_report(self, index):
         """PRD §失败处理表：「标注受影响的条目」。
 
@@ -648,6 +673,38 @@ class TestPerItemModelJudging:
 
         assert r.stability is not None, "采样轮失败不能毁掉整次稳定性分析"
         assert any("退回规则匹配" in n for n in r.notes), r.notes
+
+    def test_sampling_fallback_is_marked_with_its_own_key(self, index):
+        """采样轮兜底也要**逐条标记**（PRD §失败处理表第 338 行）。
+
+        采样轮里模型判定失败的那条，最终分数**可能来自纯计算那一轮**，
+        但它的 `search_trace` 若还写着 `judge_path="model"`，
+        前端就不会打「降级」标记 —— 与 A2 是同一件事的两面，漏了一半。
+
+        **两个键不能混成一个**：
+
+        - `fallback_error` = 主判定兜底（整条退回规则匹配）；
+        - `sampling_fallback_error` = 采样轮有结论退回规则匹配。
+
+        混成一个键就分不清是哪一种降级，报告里也就说不清哪条被降级了。
+        """
+        llm = SamplingFailingLLM(
+            fail_after=5, structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index)
+
+        marked = [
+            j for j in r.judgements
+            if (j.search_trace or {}).get("sampling_fallback_error")
+        ]
+        assert marked, "采样轮兜底的那条要带 sampling_fallback_error"
+
+        for j in marked:
+            trace = j.search_trace or {}
+            assert trace["sampling_fallback_error"] == "采样轮有结论退回规则匹配", \
+                j.req_code
+            # 它本来就是模型判的 —— 不该被写成「整条退回规则匹配」
+            assert "fallback_error" not in trace, j.req_code
+            assert trace.get("judge_path") == "model", j.req_code
 
     def test_sampling_notes_are_capped(self, index):
         """notes 要有上限 —— 前 5 条（跟主判定路径同一个口径）。"""
@@ -764,3 +821,115 @@ class TestDegradationLadder:
         assert seen["band_enabled"] is False, \
             "预算不足时阶梯第 ① 步必须把边界加采关掉"
         assert r.degraded is False, r.notes
+
+    def test_step_one_keeps_the_report_band(self, index, monkeypatch):
+        """① 关的是**边界加采**，不是报告的档位。
+
+        `band_enabled` 同时驱动两件事：
+
+        1. `run_stability(..., band_enabled=)` —— 边界加采（省调用）；
+        2. `assign_band(...)` 与 `result.band_enabled` —— 报告给不给档位
+           （前端 `Report.vue` 的 `bandText` 靠它）。
+
+        预算一紧就把用户的档位撤掉是错的 —— PRD 第 421 行只说「关闭边界加采」，
+        没说撤档位。档位是**用户看的东西**，加采是**省调用**的事，两件事。
+        """
+        import app.services.analysis as analysis_mod
+
+        seen = {}
+        real = analysis_mod.run_stability
+
+        def spy(*args, **kwargs):
+            seen["band_enabled"] = kwargs.get("band_enabled")
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(analysis_mod, "run_stability", spy)
+
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        # 判定段已用 7 次；预算 15 → 剩 8 次。
+        # 按 4 次/项（开着边界加采）要 16 次（不够）→ 触发 ①。
+        llm.meter.budget = 15
+        r = run_analysis(JD, RESUME, llm, index,
+                         band_enabled=True,
+                         band_thresholds={"A": 80, "B": 60})
+
+        assert seen["band_enabled"] is False, \
+            "预算不足时边界加采必须关掉"
+        # 档位还在 —— 这是本条用例的核心
+        assert r.band_enabled is True, \
+            "阶梯第 ① 步不许撤掉报告的档位"
+        assert r.band, "档位不该为空"
+
+    def test_step_three_degrades_without_over_budget(self, index, monkeypatch):
+        """第 ③ 步的 `degraded` 要能**独立**被钉住。
+
+        `analysis.py` 末尾的 `meter.over_budget` 分支也会写 `degraded` ——
+        它会把手滑测试兜住（复审实测：单删第 ③ 步的 `degraded = True`，
+        测试仍全绿）。
+
+        所以这条用例要保证 `over_budget` 为**假**：
+        预算还够（`calls ≤ budget`）但不够采样用（`remaining < need`），
+        于是第 ③ 步成了 `degraded` 的**唯一**来源。
+        """
+        import app.services.analysis as analysis_mod
+
+        real = analysis_mod.run_stability
+
+        def spy(*args, **kwargs):
+            # 让采样轮**不再发模型调用** —— 否则采样会把 calls 推过 budget，
+            # `over_budget` 为真，又把手滑测试兜住了。
+            kwargs["round_judge_fn"] = None
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(analysis_mod, "run_stability", spy)
+
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        # 判定段已用 7 次 → 剩 2 次；缩到 must 项（2 条）要 4 次（不够）→ 第 ③ 步。
+        llm.meter.budget = 9
+        r = run_analysis(JD, RESUME, llm, index)
+
+        assert llm.meter.over_budget is False, \
+            "这条用例的前提就是 over_budget 不为真，否则测的不是第 ③ 步"
+        assert llm.meter.calls <= llm.meter.budget
+        assert r.degraded is True, \
+            "阶梯第 ③ 步必须标降级"
+        assert any("降级判定" in n for n in r.notes), r.notes
+
+    def test_ladder_is_skipped_when_sampling_will_not_call_the_model(
+        self, index, monkeypatch
+    ):
+        """采样轮一次模型都不调时，阶梯**整个不触发**。
+
+        `PER_ITEM_MODEL_JUDGING=False` → 采样回调是 None → 采样轮一次模型调用都没有。
+        这时候按 2×K 投影预算、缩采样、标降级**都是假的** ——
+        可能白白缩了采样，甚至误标 degraded。
+
+        判断条件用「采样回调是不是 None」，而不是看全局开关 ——
+        `stability_enabled` 为假时同样不该触发。
+        """
+        import app.services.analysis as analysis_mod
+
+        monkeypatch.setattr(
+            analysis_mod.settings, "PER_ITEM_MODEL_JUDGING", False)
+
+        seen = {}
+        real = analysis_mod.run_stability
+
+        def spy(*args, **kwargs):
+            seen["sampled_codes"] = list(kwargs.get("sampled_codes") or [])
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(analysis_mod, "run_stability", spy)
+
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        # 判定段（结构化 + 证据抽取）用了 2 次 → 剩 2 次。
+        # 按 2×K 投影要 8 次（4 个采样项）→ 预算确实不够，
+        # 阶梯**本来会**触发 —— 这正是要修的那种「假投影」。
+        llm.meter.budget = 4
+        r = run_analysis(JD, RESUME, llm, index)
+
+        must, full = self._expected_sampled(r)
+        assert set(seen["sampled_codes"]) == full, \
+            "采样轮不调模型时阶梯不该缩采样"
+        assert r.degraded is False, r.notes
+        assert not any("降级判定" in n for n in r.notes), r.notes

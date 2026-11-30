@@ -70,6 +70,26 @@ def _state_from_score(score: Optional[int]) -> str:
     return "满足" if score >= 3 else "部分满足"
 
 
+def _mark_sampling_fallback(judgements: Sequence[JudgementOutcome], req_code: str) -> None:
+    """给「采样轮退回规则匹配」的那条判定打上标记。
+
+    **与主判定兜底分成两个键** —— 这是同一件事的两面：
+
+    - `fallback_error`：主判定失败，**整条**退回规则匹配；
+    - `sampling_fallback_error`：采样轮有结论退回规则匹配，
+      这条的分数**可能**来自规则匹配那一轮。
+
+    混成一个键就分不清是哪一种降级，报告里也就说不清哪条被降级了。
+    """
+    for j in judgements:
+        if j.req_code != req_code:
+            continue
+        j.search_trace = {
+            **(j.search_trace or {}),
+            "sampling_fallback_error": "采样轮有结论退回规则匹配",
+        }
+
+
 @dataclass
 class AnalysisResult:
     """一次分析的完整结果"""
@@ -329,40 +349,6 @@ def run_analysis(
 
         sampled_codes = select_sampled_codes(requirements, weights)
 
-        # ---- PRD §性能与成本：降级阶梯（超预算时按序执行）
-        # ① 关闭边界加采；② 稳定性采样从 must+前三项缩到 must 项；
-        # ③ 仍超限则 degraded=true。
-        #
-        # **逐项判定不许合并调用来降级**（PRD §性能与成本明写）——
-        # 阶梯只许缩采样。
-        meter = getattr(llm, "meter", None)
-        if meter is not None:
-            remaining = meter.budget - meter.calls
-            # 每个采样项要花的额外调用：基线轮复用基线（不调模型），
-            # 所以 3 次采样 = 2 次；**边界加采到 5 次 = 4 次**
-            # （两个扰动轮 + 两个加采轮）。
-            per_item = 4 if (band_enabled and band_thresholds) else 2
-            need = per_item * len(sampled_codes)
-            if remaining < need:
-                band_enabled = False          # ① 关闭边界加采 → 回到 2 次/项
-                must_codes = [
-                    r.req_code for r in requirements if r.level == "must"
-                ]
-                sampled_codes = must_codes    # ②
-                need = 2 * len(sampled_codes)
-                if remaining < need:
-                    result.degraded = True    # ③
-                    result.notes.append(
-                        f"LLM 调用预算不足（已用 {meter.calls} 次，"
-                        f"预算 {meter.budget}），"
-                        f"本次部分结论基于降级判定"
-                    )
-
-        # 基线分数 = 刚跑完的逐项判定结果。
-        # 采样第 1 轮直接复用它 —— 于是额外调用正好 2×K
-        # （PRD §成本预算：「三次采样即额外 2 次」）。
-        base_scores = {j.req_code: (j.score or 0) for j in judgements}
-
         # 采样轮里模型判定失败的兜底说明 ——
         # **采样层没有 notes，只有编排层有**，所以兜底要冒到编排层再记。
         sampling_notes: List[str] = []
@@ -388,11 +374,57 @@ def run_analysis(
                         sampling_notes.append(
                             f"采样轮第 {r.req_code} 条退回规则匹配"
                         )
+                    # **逐条标记**（PRD §失败处理表：「标注受影响的条目」）。
+                    # 这条的分数可能来自规则匹配那一轮 → 报告里要看得见。
+                    _mark_sampling_fallback(judgements, r.req_code)
                     return judge_requirement(
                         r, evs,
                         required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
                         anchor_order=order,
                     )
+
+        # ---- PRD §性能与成本：降级阶梯（超预算时按序执行）
+        # ① 关闭边界加采；② 稳定性采样从 must+前三项缩到 must 项；
+        # ③ 仍超限则 degraded=true。
+        #
+        # **逐项判定不许合并调用来降级**（PRD §性能与成本明写）——
+        # 阶梯只许缩采样。
+        #
+        # **阶梯只在采样轮真的会调模型时才生效** ——
+        # 采样回调是 None（模型路径整条关掉）时，采样轮**一次模型调用都没有**，
+        # 这时候按 2×K 投影预算、缩采样、标降级全是假的：
+        # 可能白白缩了采样，甚至误标 degraded。
+        #
+        # 采样轮的边界加采开关 —— 与「报告要不要给档位」是**两件事**：
+        # 预算紧的时候只该关加采（省调用），不该撤档位（那是用户看的东西）。
+        sampling_band_enabled = band_enabled
+        meter = getattr(llm, "meter", None)
+        if meter is not None and round_judge_fn is not None:
+            remaining = meter.budget - meter.calls
+            # 每个采样项要花的额外调用：基线轮复用基线（不调模型），
+            # 所以 3 次采样 = 2 次；**边界加采到 5 次 = 4 次**
+            # （两个扰动轮 + 两个加采轮）。
+            per_item = 4 if (sampling_band_enabled and band_thresholds) else 2
+            need = per_item * len(sampled_codes)
+            if remaining < need:
+                sampling_band_enabled = False   # ① 关闭边界加采 → 回到 2 次/项
+                must_codes = [
+                    r.req_code for r in requirements if r.level == "must"
+                ]
+                sampled_codes = must_codes    # ②
+                need = 2 * len(sampled_codes)
+                if remaining < need:
+                    result.degraded = True    # ③
+                    result.notes.append(
+                        f"LLM 调用预算不足（已用 {meter.calls} 次，"
+                        f"预算 {meter.budget}），"
+                        f"本次部分结论基于降级判定"
+                    )
+
+        # 基线分数 = 刚跑完的逐项判定结果。
+        # 采样第 1 轮直接复用它 —— 于是额外调用正好 2×K
+        # （PRD §成本预算：「三次采样即额外 2 次」）。
+        base_scores = {j.req_code: (j.score or 0) for j in judgements}
 
         stab_report, median_scores = run_stability(
             requirements,
@@ -400,7 +432,7 @@ def run_analysis(
             aggregate_fn=aggregate_fn,
             sampled_codes=sampled_codes,
             band_thresholds=band_thresholds,
-            band_enabled=band_enabled,
+            band_enabled=sampling_band_enabled,
             required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
             base_scores=base_scores,
             round_judge_fn=round_judge_fn,

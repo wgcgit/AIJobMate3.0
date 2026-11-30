@@ -125,12 +125,13 @@
           <p v-if="j.reason" class="judge-reason">{{ j.reason }}</p>
           <p v-if="j.missing" class="judge-missing">缺失：{{ j.missing }}</p>
 
-          <!-- 降级标记：search_trace 只在兜底判定的条目上有 fallback_error，
-               正常判定出来的条目 search_trace 是 null 或没有这个键。
-               只读 fallback_error 一个键 —— search_trace 里还有模型原文
+          <!-- 降级标记：search_trace 只在兜底判定的条目上有 fallback_error
+               或 sampling_fallback_error，正常判定出来的条目 search_trace
+               是 null 或没有这两个键。
+               **只读这两个键** —— search_trace 里还有模型原文
                （model_reasoning_raw）与 accepted_detail[].why，不许整个渲染出来。 -->
-          <p v-if="j.search_trace?.fallback_error" class="judge-fallback">
-            降级：{{ j.search_trace.fallback_error }}
+          <p v-if="fallbackText(j)" class="judge-fallback">
+            降级：{{ fallbackText(j) }}
           </p>
 
           <!-- JD 内部矛盾：两条都保留，但要让用户看见它们打架 -->
@@ -356,6 +357,18 @@ const stabilityNote = computed(() => {
 
 // ---------------------------------------------------------------- 降级
 
+// 降级标记的文案 —— **只读两个键**，不许把整个 search_trace 渲染出来
+// （里面有模型原文 model_reasoning_raw，可能含禁词）。
+//
+// 两个键对应两种降级（PRD §失败处理表第 338 行「标注受影响的条目」）：
+// - fallback_error：主判定失败，整条退回规则匹配；
+// - sampling_fallback_error：采样轮有结论退回规则匹配（分数可能来自规则匹配那轮）。
+function fallbackText(j: any): string {
+  const t = j?.search_trace
+  if (!t) return ''
+  return t.fallback_error || t.sampling_fallback_error || ''
+}
+
 // 降级告警的文案。
 //
 // degraded 的四个来源里，结构化失败、证据抽取失败、逐项判定失败都是
@@ -365,7 +378,7 @@ const stabilityNote = computed(() => {
 const degradedNote = computed(() => {
   const head = '本次部分结论基于规则匹配（模型调用失败或超预算）'
   const items = report.value?.judgements || []
-  const hasMarked = items.some(j => !!j.search_trace?.fallback_error)
+  const hasMarked = items.some(j => !!fallbackText(j))
   return hasMarked ? `${head}，已标注受影响的条目。` : `${head}。`
 })
 

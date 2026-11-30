@@ -261,3 +261,95 @@ describe('报告页权重调整', () => {
     expect(wrapper.text()).toContain('必须项不可调权重')
   })
 })
+
+// ---------------------------------------------------------------- 降级可见性
+
+/** 造一条带 search_trace 的判定 —— 降级标记就落在这一层 */
+function judgementWithTrace(trace: any) {
+  return {
+    req_code: 'R01',
+    text: '熟悉 Java 后端开发',
+    level: 'core',
+    weight: 0.3,
+    state: '满足',
+    score: 4,
+    cited_evidence: [],
+    reason: '有明确证据支持',
+    missing: '',
+    search_trace: trace,
+    gate_state: null,
+    gate_reason: null,
+    judgement_id: 101
+  }
+}
+
+describe('报告页降级标记', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('主判定兜底的条目应标出降级', async () => {
+    const report = makeReport({
+      degraded: true,
+      judgements: [
+        judgementWithTrace({
+          judge_path: 'pure_fallback',
+          fallback_error: '模型判定失败，本条按规则匹配得出'
+        })
+      ]
+    })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('降级：模型判定失败，本条按规则匹配得出')
+  })
+
+  it('采样轮兜底的条目也应标出降级', async () => {
+    const report = makeReport({
+      degraded: true,
+      judgements: [
+        judgementWithTrace({
+          judge_path: 'model',
+          sampling_fallback_error: '采样轮有结论退回规则匹配'
+        })
+      ]
+    })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('降级：采样轮有结论退回规则匹配')
+  })
+
+  it('没有被标记的条目时不应出现降级标记', async () => {
+    const report = makeReport({
+      degraded: true,
+      judgements: [judgementWithTrace(null)]
+    })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).not.toContain('降级：')
+  })
+
+  it('有被标记的条目时顶部告警应说明已标注', async () => {
+    const report = makeReport({
+      degraded: true,
+      judgements: [
+        judgementWithTrace({
+          judge_path: 'model',
+          sampling_fallback_error: '采样轮有结论退回规则匹配'
+        })
+      ]
+    })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('已标注受影响的条目')
+  })
+
+  it('没有被标记的条目时顶部告警不该说已标注', async () => {
+    const report = makeReport({
+      degraded: true,
+      judgements: [judgementWithTrace(null)]
+    })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).not.toContain('已标注受影响的条目')
+  })
+})
