@@ -26,7 +26,7 @@
 
       <!-- 降级 -->
       <n-alert v-if="report.degraded" type="default" :bordered="false" class="block-alert">
-        本次部分结论基于规则匹配（模型调用超预算），已标注受影响的条目。
+        {{ degradedNote }}
       </n-alert>
 
       <!-- ============ 区块一：结论条 ============ -->
@@ -124,6 +124,14 @@
 
           <p v-if="j.reason" class="judge-reason">{{ j.reason }}</p>
           <p v-if="j.missing" class="judge-missing">缺失：{{ j.missing }}</p>
+
+          <!-- 降级标记：search_trace 只在兜底判定的条目上有 fallback_error，
+               正常判定出来的条目 search_trace 是 null 或没有这个键。
+               只读 fallback_error 一个键 —— search_trace 里还有模型原文
+               （model_reasoning_raw）与 accepted_detail[].why，不许整个渲染出来。 -->
+          <p v-if="j.search_trace?.fallback_error" class="judge-fallback">
+            降级：{{ j.search_trace.fallback_error }}
+          </p>
 
           <!-- JD 内部矛盾：两条都保留，但要让用户看见它们打架 -->
           <p v-if="j.conflict" class="judge-conflict">
@@ -344,6 +352,21 @@ const stabilityNote = computed(() => {
   if (!r?.stability) return ''
   if (r.stability.low) return r.stability.note
   return ''
+})
+
+// ---------------------------------------------------------------- 降级
+
+// 降级告警的文案。
+//
+// degraded 的四个来源里，结构化失败、证据抽取失败、逐项判定失败都是
+// 模型调用失败，只有第四个是调用超预算 —— 原来只写「超预算」不准确。
+// 「已标注受影响的条目」这半句只有在确实存在逐条降级标记时才能说：
+// 结构化降级、证据抽取降级不会逐条标记。
+const degradedNote = computed(() => {
+  const head = '本次部分结论基于规则匹配（模型调用失败或超预算）'
+  const items = report.value?.judgements || []
+  const hasMarked = items.some(j => !!j.search_trace?.fallback_error)
+  return hasMarked ? `${head}，已标注受影响的条目。` : `${head}。`
 })
 
 // ---------------------------------------------------------------- 门槛
@@ -640,6 +663,14 @@ async function sendFeedback() {
   margin-top: 4px;
   font-size: 13px;
   color: #F59E0B;
+}
+
+/* 降级标记：跟 .judge-missing 同一档（字号、间距一致），
+   颜色再压暗一点，别抢「缺失」的戏，也不另造一套视觉语言 */
+.judge-fallback {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #B45309;
 }
 
 /* 矛盾提示 —— 用警示色，但不用「不可投」那套红，
