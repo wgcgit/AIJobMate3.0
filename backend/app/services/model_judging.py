@@ -77,8 +77,20 @@ def _render_mapping(mapping: Any) -> str:
     **不要直接 f-string 一个 dict** —— 那是 Python 的 repr：
     单引号、`None`、`True`，混在一段中文提示词里既不像人话，
     也在暗示模型「按 Python 字面量理解」。
+
+    **非字典的值要渲染它自己，不能吞掉。**
+    `structuring.py:323` 写的是 `rubric=item.get("rubric") or {}` ——
+    结构化模型若返回的是字符串，那条判据就会原样传到这里。
+    早先的写法把非字典一律渲染成「（无）」，
+    判据就这样被静默丢了：提示词上写着「判据：（无）」，
+    模型看不到任何内容，却没收到任何报错。
     """
-    if not isinstance(mapping, dict) or not mapping:
+    if mapping is None:
+        return "（无）"
+    if not isinstance(mapping, dict):
+        text = str(mapping).strip()
+        return text if text else "（无）"
+    if not mapping:
         return "（无）"
     parts: List[str] = []
     for key, value in mapping.items():
@@ -252,26 +264,31 @@ def _parse_score(raw: Any) -> int:
     raise ValueError(f"模型给出的分数不是数字：{raw!r}")
 
 
+# 顺序规则写在 system 里，不只写在提示词尾巴上 ——
+# `llm.py` 把 system 与 user 拼成**一条** user 消息，
+# 没有真正的 system role：尾巴被删或组装方式一变，顺序就没人管了。
+# （这条理由是给开发者看的，不进提示词。）
 JUDGING_SYSTEM = """你是资深的技术招聘分析师，负责对**一条**岗位要求做判定。
 
 你的职责边界（必须严格遵守）：
 1. 你只判定**这一条**要求。不要评价其他要求，不要给总分。
-2. 你**不计算分数**。分数由下游的确定性锚定表算出。
-   你可以给出自己的判断（verdict / score）作为对照，以锚定表为准。
+2. 你**不计算分数**。最终分数由系统按一张固定的评分表确定。
+   你可以给出自己的判断（verdict / score）作为对照，以系统的评分为准。
 3. 你**只能在给定的候选证据里挑**。候选集是等价检索划定的范围，
    范围之外的经历你没有看到，也不要去找。
 4. `hit_signals` 只能填**给定信号列表**里的词，而且必须**这条证据原文能对上**——
-   按组成词对就行，不必逐字出现：原文写「Java后端开发」，
+   按词项对就行，不必逐字出现：原文写「Java后端开发」，
    可以命中信号「Java」，也可以命中「Java语言」（`java` 这个词项落在信号里）。
+   英文词项要看**词边界**：紧挨着别的字母不算同一个词，
+   所以「SpringBoot」里并不包含独立的「Spring」。
    原文里对不上的词不要填 —— 填了也会被丢掉。
 
 **输出顺序：先写证据（evidence），再写推理（reasoning），最后落结论（verdict/score）。**
-（`llm.py` 把 system 与 user 拼成一条消息，所以这条顺序不能只写在提示词尾巴上。）
 
 `counts` 什么时候为 true：
 - 这条经历**实际做过**这件事，而不只是「知道」「接触过」「列在技能栏里」。
 - 经历的动作与要求**对得上**：要求设计架构，经历是「参与接口联调」就对不上。
-- 拿不准就填 false。宁可少认，不可乱认 —— 判错了下游还有兜底，
+- 拿不准就填 false。宁可少认，不可乱认 —— 判错了系统还有兜底，
   乱认会直接让用户看到不该看的档位。
 
 `verdict` 只能是「满足」「部分满足」「简历未证明」三个之一。

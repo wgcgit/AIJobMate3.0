@@ -66,6 +66,26 @@ class TestJudgingSystem:
         assert "不必逐字出现" in JUDGING_SYSTEM
         assert "Java后端开发" in JUDGING_SYSTEM
 
+    def test_signal_rule_states_the_ascii_word_boundary(self):
+        """英文信号要按**词边界**匹配 —— 提示词必须说清楚。
+
+        `vocabulary.contains_signal` 对纯 ASCII 的信号要求词边界：
+        `signal_matches("SpringBoot", "Spring")` 是 False
+        （`Spring` 的字母紧挨着 `Boot`）。
+        提示词若只说「按组成词对就行」，模型会以为「SpringBoot」里有「Spring」——
+        那是一条校验器不接受的读法，模型就会多报。
+        多报无害（下游会丢掉对不上的信号），但提示词不该邀请一种
+        校验器直接拒绝的读法。
+        """
+        from app.services.vocabulary import signal_matches
+
+        # 契约本身：英文的词边界是硬的
+        assert signal_matches("SpringBoot", "Spring") is False
+
+        # 提示词必须把这条讲出来
+        assert "词边界" in JUDGING_SYSTEM
+        assert "SpringBoot" in JUDGING_SYSTEM
+
 
 class TestParseJudgeResponse:
 
@@ -392,9 +412,61 @@ class TestBuildJudgePrompt:
         prompt = build_judge_prompt(req, [matched])
         assert "E07" in prompt
         assert "主导过基于 Java 的交易系统重构" in prompt
-        assert "主导" in prompt
+        # **要断言渲染出来的角色，而不是裸的「主导」。**
+        # 夹具的原文「主导过基于 Java 的交易系统重构」里本来就有「主导」二字，
+        # 断言 `"主导" in prompt` 早已被原文满足 —— 那是空跑：
+        # 把 `EvidenceBlock.role` 改个名或干脆不渲染，测试照样绿。
+        # 角色在提示词里渲染成「角色 主导」，那就断这一串。
+        assert "角色 主导" in prompt
         assert "2021" in prompt and "2023" in prompt
         assert "有量化成果" in prompt
+
+    def test_role_is_rendered_as_a_field(self):
+        """角色字段必须真的被渲染，且要能区别于原文里的字。
+
+        夹具原文里含「主导」，所以这里用一个原文里没有的角色词 ——
+        断言它出现在提示词里，就证明是 `role` 字段被渲染了，
+        而不是碰巧蹭到原文。
+        """
+        from app.services.evidence import EvidenceBlock
+        from app.services.judging import MatchedEvidence
+        from app.services.structuring import StructuredRequirement
+
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 Java", level="P1",
+            paragraph="要求段", wording="熟悉 Java",
+        )
+        ev = EvidenceBlock(
+            ev_code="E08",
+            raw_quote="重构过基于 Java 的交易系统",
+            role="负责人",
+        )
+        matched = MatchedEvidence(
+            evidence=ev, hit_signals=["Java"], signal_count=1,
+            is_recent=True, is_stale=False,
+        )
+        prompt = build_judge_prompt(req, [matched])
+        assert "角色 负责人" in prompt
+        # 原文里根本没有「负责人」三个字，所以这条断言不依赖原文
+        assert "负责人" not in ev.raw_quote
+
+    def test_missing_role_falls_back_to_a_default(self):
+        """角色缺失时给一个默认值，模型不能看到空的角色栏。"""
+        from app.services.evidence import EvidenceBlock
+        from app.services.judging import MatchedEvidence
+        from app.services.structuring import StructuredRequirement
+
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 Java", level="P1",
+            paragraph="要求段", wording="熟悉 Java",
+        )
+        ev = EvidenceBlock(ev_code="E09", raw_quote="做过 Java 相关开发")
+        matched = MatchedEvidence(
+            evidence=ev, hit_signals=["Java"], signal_count=1,
+            is_recent=True, is_stale=False,
+        )
+        prompt = build_judge_prompt(req, [matched])
+        assert "角色 参与" in prompt
 
     def test_prompt_pins_the_evidence_first_order(self):
         """先写证据、再写推理、最后落结论 —— 顺序规则不能被删掉。"""
@@ -429,3 +501,36 @@ class TestBuildJudgePrompt:
         assert "True" not in prompt
         assert "日活百万级" in prompt
         assert "本科及以上" in prompt
+
+    def test_string_rubric_is_not_silently_dropped(self):
+        """判据是字符串时，字符串本身必须进到提示词里。
+
+        `structuring.py:323` 写的是 `rubric=item.get("rubric") or {}` ——
+        结构化模型若返回的是字符串，那条判据就原样传过来。
+        早先的 `_render_mapping` 把非字典一律渲染成「（无）」，
+        于是提示词上写着「判据：（无）」，判据被静默丢掉：
+        模型看不到任何内容，也没收到任何报错。
+        """
+        from app.services.structuring import StructuredRequirement
+
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 Java", level="P1",
+            paragraph="要求段", wording="熟悉 Java",
+            rubric="有三年以上 Java 商业系统开发经验",
+        )
+        prompt = build_judge_prompt(req, [])
+        assert "有三年以上 Java 商业系统开发经验" in prompt
+        assert "判据：（无）" not in prompt
+
+    def test_empty_rubric_line_is_omitted(self):
+        """真的没有判据时，判据那一行整行都不出。"""
+        from app.services.structuring import StructuredRequirement
+
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 Java", level="P1",
+            paragraph="要求段", wording="熟悉 Java",
+            rubric={},
+        )
+        prompt = build_judge_prompt(req, [])
+        # 空 dict 是 falsy，`build_judge_prompt` 整行都不出
+        assert "判据" not in prompt
