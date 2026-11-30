@@ -30,10 +30,17 @@ PRD §三态判定：
 """
 
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from app.services.judging import MatchedEvidence, effective_signals
+from app.services.anchors import AcceptedEvidence
+from app.services.judging import (
+    MatchedEvidence,
+    effective_signals,
+    evidence_haystack,
+)
+from app.services.scoring import STATE_SCORE_RANGE
 from app.services.structuring import StructuredRequirement
+from app.services.vocabulary import normalize_for_match, query_terms, signal_matches
 
 # 提示词版本 —— 改了提示词就要 bump，落库时能追溯
 JUDGING_PROMPT_VERSION = "v2"
@@ -167,6 +174,13 @@ def build_judge_prompt(
             head += f"｜{years}"
         if ev.result_quant:
             head += "｜有量化成果"
+        # **动作与技术也要给模型看。**
+        # 校验那一步拿「原文 + 动作 + 技术」拼起来的整条去验证信号，
+        # 提示词若只给原文，模型就是在考它没看过的东西。
+        if ev.action:
+            head += f"｜动作 {ev.action}"
+        if ev.tech:
+            head += f"｜技术 {ev.tech}"
         lines.append(head)
         lines.append(f"  原文：{ev.raw_quote}")
 
@@ -354,3 +368,162 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
         verdict=verdict,
         score=score,
     )
+
+
+# ---------------------------------------------------------------- 校验
+
+
+def map_signals(
+    reported: Sequence[str],
+    requirement_signals: Sequence[str],
+    haystack: str,
+) -> Tuple[List[str], List[str]]:
+    """把模型报的信号映射回要求的规范信号，并验证原文命中。
+
+    返回 (保留下来的规范信号, 被丢掉的模型原话)。
+
+    **映射**：模型可以用自己的话说（报 "Java"，而要求信号是 "Java开发"），
+    系统只认要求信号列表里的**规范写法** ——
+    这样两条路径（纯计算 / 模型）的命中数才可比。
+
+    **验证**：用与纯计算路径**同一个**匹配函数
+    （`vocabulary.signal_matches`）。模型路径不比纯计算路径更严，
+    也不比它更松 —— 否则「降级」会给出不同的命中数。
+
+    **一个模型信号只对应一个规范信号。** 否则报一次 "Java"
+    可能同时映射到 "Java开发" 和 "Java语言"，命中数会虚高。
+
+    **`haystack` 必须是 `judging.evidence_haystack(evidence)`** ——
+    即「原文 + 动作 + 技术」拼起来的整条，与纯计算路径匹配的对象同一份。
+    只拿 `raw_quote` 验证会漏掉 `tech` 里的信号（抽取阶段模型把技术
+    整理进了 `tech`），模型路径的命中数就会系统性偏少。
+
+    映射不上 → 丢掉（模型编的）。
+    映射上了但证据文本里命中不了 → 丢掉（模型眼花了）。
+    """
+    nq = normalize_for_match(haystack)
+    terms = query_terms(nq)
+
+    kept: List[str] = []
+    dropped: List[str] = []
+
+    for raw in reported:
+        r = normalize_for_match(raw)
+        if not r:
+            continue
+        mapped: Optional[str] = None
+        for sig in requirement_signals:
+            ns = normalize_for_match(sig)
+            if not ns:
+                continue
+            # 映射：模型的说法与规范信号相关即可
+            if not (signal_matches(ns, r) or signal_matches(r, ns)):
+                continue
+            # 验证：规范信号在引用的文本里命中不了 → 不是这条证据的证据
+            if not signal_matches(nq, ns, terms):
+                continue
+            mapped = sig
+            break
+        if mapped is None:
+            dropped.append(raw)
+        elif mapped not in kept:
+            kept.append(mapped)
+
+    return kept, dropped
+
+
+def validate_citations(
+    model: ModelJudgement,
+    candidates: Sequence[MatchedEvidence],
+    requirement: StructuredRequirement,
+) -> Tuple[List[AcceptedEvidence], List[Dict], List[Dict]]:
+    """第 1、2 关：引用校验 + 信号校验。
+
+    返回 (被采纳的证据, 被否决的证据, 被丢掉的信号)。
+
+    **第 1 关只查 `ev_code`**：候选集里的每条证据在抽取阶段
+    （`evidence.extract_evidence`）已经**逐字回查过简历**，
+    找不到原文的直接剔除了。所以到判定层时逐字性已经保证。
+
+    **第 2 关丢掉信号但不丢证据** —— 证据本身可能是真的，
+    只是模型眼花了。把整条证据丢掉会白扣一档。
+    """
+    by_code = {m.evidence.ev_code: m for m in candidates}
+    requirement_signals = effective_signals(requirement)
+
+    accepted: List[AcceptedEvidence] = []
+    rejected: List[Dict] = []
+    dropped: List[Dict] = []
+
+    for item in model.evidence:
+        if item.ev_code not in by_code:
+            rejected.append({
+                "ev_code": item.ev_code,
+                "why": item.why or "模型引用了候选集之外的证据",
+                "reason": "候选集里没有这条证据",
+            })
+            continue
+        if not item.counts:
+            rejected.append({
+                "ev_code": item.ev_code,
+                "why": item.why,
+                "reason": "模型不认为这条能证明本条要求",
+            })
+            continue
+
+        # **验证对象与纯计算路径同一份** —— 原文 + 动作 + 技术。
+        # 只拿原文验证会漏掉 tech 里的信号，命中数就系统性偏少了。
+        haystack = evidence_haystack(by_code[item.ev_code].evidence)
+        kept, lost = map_signals(item.hit_signals, requirement_signals, haystack)
+        for raw in lost:
+            dropped.append({
+                "ev_code": item.ev_code,
+                "signal": raw,
+                "reason": "该信号在要求的信号列表里没有对应项，或原文里没出现过",
+            })
+
+        accepted.append(AcceptedEvidence(
+            evidence=by_code[item.ev_code].evidence,
+            hit_signals=kept,
+        ))
+
+    return accepted, rejected, dropped
+
+
+# ---------------------------------------------------------------- 对账
+
+
+def reconcile(
+    model: ModelJudgement,
+    canonical_state: str,
+    canonical_score: Optional[int],
+) -> Dict:
+    """对账：模型说的与锚定表算的对不上时，采信锚定表。
+
+    返回差异记录，落进检索轨迹。
+    """
+    allowed = STATE_SCORE_RANGE.get(model.verdict, set())
+    score_valid = model.score in allowed
+
+    agreed = (
+        model.verdict == canonical_state
+        and model.score == canonical_score
+        and score_valid
+    )
+
+    note = ""
+    if not agreed:
+        note = (
+            f"模型判断「{model.verdict}／{model.score} 分」与锚定表算出的"
+            f"「{canonical_state}／{canonical_score} 分」不一致，已采信锚定表"
+        )
+
+    return {
+        "model_verdict": model.verdict,
+        "model_score": model.score,
+        "model_score_valid": score_valid,
+        "canonical_state": canonical_state,
+        "canonical_score": canonical_score,
+        "agreed": agreed,
+        "note": note,
+    }

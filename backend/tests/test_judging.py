@@ -16,6 +16,7 @@ from app.services.judging import (  # noqa: E402
     SIMILAR_RECALL_K,
     build_candidates,
     effective_signals,
+    evidence_haystack,
     judge_requirement,
     match_evidence,
 )
@@ -516,3 +517,33 @@ class TestEffectiveSignals:
                    gate_rule={"required_signals": ["Java", "本科"]})
         sigs = effective_signals(req)
         assert len(sigs) == len(set(sigs))
+
+
+class TestEvidenceHaystack:
+    """信号匹配的对象只有一份 —— 两条路径必须调同一个函数。
+
+    纯计算路径算在「原文 + 动作 + 技术」上；模型路径若只拿 `raw_quote` 验证，
+    就会漏掉 `tech` 里的信号 —— 那不是判断差异，是口径差异，
+    模型路径的命中数会系统性偏少，分数系统性偏低。
+    """
+
+    def test_joins_quote_action_and_tech(self):
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统",
+                 action="设计并实现下单链路", tech="Java, Spring Cloud, MySQL")
+        hay = evidence_haystack(ev)
+        assert "使用 Java 与 Spring Cloud 开发订单系统" in hay
+        assert "设计并实现下单链路" in hay
+        assert "Java, Spring Cloud, MySQL" in hay
+
+    def test_skips_empty_parts(self):
+        """空的 action / tech 不能留下多余的分隔空格。"""
+        ev = _ev(quote="使用 Java 开发订单系统", action="", tech="")
+        assert evidence_haystack(ev) == "使用 Java 开发订单系统"
+
+    def test_tech_only_signal_counts_as_a_hit(self):
+        """只出现在 `tech` 里的信号也算命中 —— 纯计算路径认它。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统",
+                 tech="Java, Spring Cloud, MySQL")
+        matched = match_evidence(_req(), [ev])
+        assert len(matched) == 1
+        assert "MySQL" in matched[0].hit_signals

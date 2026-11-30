@@ -17,14 +17,25 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.services.evidence import EvidenceBlock  # noqa: E402
+from app.services.judging import (  # noqa: E402
+    MatchedEvidence,
+    effective_signals,
+    evidence_haystack,
+    match_evidence,
+)
 from app.services.model_judging import (  # noqa: E402
     JUDGE_SCHEMA_HINT,
     JUDGING_SYSTEM,
     ModelEvidence,
     ModelJudgement,
     build_judge_prompt,
+    map_signals,
     parse_judge_response,
+    reconcile,
+    validate_citations,
 )
+from app.services.structuring import StructuredRequirement  # noqa: E402
 
 
 class TestJudgingSystem:
@@ -534,3 +545,229 @@ class TestBuildJudgePrompt:
         prompt = build_judge_prompt(req, [])
         # 空 dict 是 falsy，`build_judge_prompt` 整行都不出
         assert "判据" not in prompt
+
+
+# ---------------------------------------------------------------- 校验与对账
+
+
+def _req(signals=None):
+    return StructuredRequirement(
+        req_code="R01", text="熟悉 Java 开发", level="core",
+        paragraph="要求段", wording="优先", count=1,
+        signals=signals if signals is not None else ["Java", "Spring", "MySQL"],
+        rubric={},
+    )
+
+
+def _cand(code="E01", quote="使用 Java 与 Spring Cloud 开发订单系统", role="主导",
+          quant=None):
+    ev = EvidenceBlock(
+        ev_code=code, raw_quote=quote, source="工作经历",
+        time_range={"start_year": 2024, "end_year": 2025, "recent_3y": True,
+                    "stale_3_to_5y": False, "all_before_5y": False},
+        role=role, action="", tech="", scale=None, result_quant=quant,
+        span={"start": 0, "end": 10}, confidence="high", verified=1,
+    )
+    return MatchedEvidence(
+        evidence=ev, hit_signals=[], signal_count=0,
+        is_recent=True, is_stale=False,
+    )
+
+
+def _model(items, verdict="满足", score=5, reasoning="x"):
+    return ModelJudgement(
+        evidence=[ModelEvidence(ev_code=c, counts=ok, hit_signals=list(h), why=w)
+                  for c, ok, h, w in items],
+        reasoning=reasoning, verdict=verdict, score=score,
+    )
+
+
+class TestMapSignals:
+    """信号映射 —— 模型可以用自己的话说，但系统只认规范信号。"""
+
+    def test_exact_signal_maps(self):
+        kept, dropped = map_signals(["Java"], ["Java", "Spring"], "使用 Java 开发")
+        assert kept == ["Java"]
+        assert dropped == []
+
+    def test_own_wording_maps_to_canonical(self):
+        """模型报 "Java"，要求信号是 "Java开发" → 映射到 "Java开发"。
+
+        直接丢弃会把命中数算成 0，把满足判成未证明 —— 比纯计算还严。
+        """
+        kept, _dropped = map_signals(["Java"], ["Java开发"], "使用 Java 开发")
+        assert kept == ["Java开发"]
+
+    def test_unknown_signal_is_dropped(self):
+        """模型报了个要求里没有的信号 → 丢掉（模型编的）。"""
+        kept, dropped = map_signals(["Rust"], ["Java", "Spring"], "使用 Java 开发")
+        assert kept == []
+        assert dropped == ["Rust"]
+
+    def test_signal_not_in_quote_is_dropped(self):
+        """信号映射得上，但原文里没有 → 丢掉（模型眼花了）。"""
+        kept, dropped = map_signals(["Spring Cloud"], ["Spring Cloud"], "使用 Java 开发")
+        assert kept == []
+        assert dropped == ["Spring Cloud"]
+
+    def test_empty_requirement_signals_drops_everything(self):
+        kept, dropped = map_signals(["Java"], [], "使用 Java 开发")
+        assert kept == []
+        assert dropped == ["Java"]
+
+    def test_one_reported_signal_maps_to_one_canonical(self):
+        """报一次不能映射到两个规范信号 —— 命中数会虚高。"""
+        kept, _dropped = map_signals(
+            ["Java"], ["Java开发", "Java语言"], "使用 Java 开发")
+        assert len(kept) == 1
+
+
+class TestValidateCitations:
+    """第 1、2 关。"""
+
+    def test_unknown_code_is_dropped(self):
+        m = _model([("E99", True, ["Java"], "编的")])
+        accepted, rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert accepted == []
+        assert rejected[0]["ev_code"] == "E99"
+
+    def test_known_code_is_accepted(self):
+        m = _model([("E01", True, ["Java", "Spring"], "做过")])
+        accepted, rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert len(accepted) == 1
+        assert accepted[0].hit_signals == ["Java", "Spring"]
+        assert rejected == []
+
+    def test_counts_false_is_rejected(self):
+        m = _model([("E01", False, [], "技能栏列过")])
+        accepted, rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert accepted == []
+        assert rejected[0]["ev_code"] == "E01"
+        assert "技能栏列过" in rejected[0]["why"]
+
+    def test_hallucinated_signal_is_dropped_but_evidence_kept(self):
+        """信号编造 → 丢掉那个信号，**证据本身保留**。
+
+        证据可能是真的，只是模型眼花了。
+        """
+        m = _model([("E01", True, ["Java", "Rust"], "做过")])
+        accepted, rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert len(accepted) == 1
+        assert accepted[0].hit_signals == ["Java"]
+        assert dropped[0]["signal"] == "Rust"
+
+    def test_signal_not_in_requirement_list_is_dropped(self):
+        m = _model([("E01", True, ["Redis"], "做过")])
+        accepted, _rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert accepted[0].hit_signals == []
+        assert dropped[0]["signal"] == "Redis"
+
+    def test_evidence_omitted_by_model_is_not_accepted(self):
+        """模型没提到的证据，不算数 —— 不能默认接受。"""
+        m = _model([])
+        accepted, _rejected, _dropped = validate_citations(m, [_cand()], _req())
+        assert accepted == []
+
+
+class TestReconcile:
+    """对账 —— 不一致时采信锚定表。"""
+
+    def test_agreement(self):
+        d = reconcile(_model([("E01", True, ["Java"], "")], "满足", 5), "满足", 5)
+        assert d["agreed"] is True
+        assert d["note"] == ""
+
+    def test_disagreement_records_difference(self):
+        d = reconcile(_model([("E01", True, ["Java"], "")], "满足", 4), "满足", 5)
+        assert d["agreed"] is False
+        assert d["canonical_score"] == 5
+        assert "锚定表" in d["note"]
+
+    def test_state_score_mismatch_flagged_invalid(self):
+        """满足却给了 2 分 → 记为无效，不抛。"""
+        d = reconcile(_model([("E01", True, ["Java"], "")], "满足", 2), "满足", 5)
+        assert d["model_score_valid"] is False
+        assert d["agreed"] is False
+
+    def test_score_out_of_range_flagged_invalid(self):
+        d = reconcile(_model([("E01", True, ["Java"], "")], "满足", 7), "满足", 5)
+        assert d["model_score_valid"] is False
+
+
+class TestTwoPathsAgree:
+    """两条路径的命中数必须可比 —— 口径只有一份。
+
+    抽取阶段模型会把简历里出现过的技术整理进 `tech`
+    （原文「用 Java 与 Spring Cloud 开发订单系统」，
+    `tech` 可能是「Java, Spring Cloud, MySQL」）。
+    模型路径若只拿 `raw_quote` 验证，「MySQL」在纯计算路径算命中、
+    在模型路径算没命中 —— 命中数系统性偏少，分数系统性偏低。
+    """
+
+    @staticmethod
+    def _ev_with_tech():
+        return EvidenceBlock(
+            ev_code="E01", raw_quote="使用 Java 与 Spring Cloud 开发订单系统",
+            source="工作经历", role="主导", action="", tech="Java, Spring Cloud, MySQL",
+            time_range={"start_year": 2024, "end_year": 2025, "recent_3y": True,
+                        "stale_3_to_5y": False, "all_before_5y": False},
+            span={"start": 0, "end": 10}, confidence="high", verified=1,
+        )
+
+    def test_tech_only_signal_hits_in_both_paths(self):
+        ev = self._ev_with_tech()
+        req = _req()
+
+        # 前提：这个信号只在 tech 里，原文里没有 —— 否则这条断言是空的
+        assert "MySQL" not in ev.raw_quote
+        assert "MySQL" in ev.tech
+
+        # 纯计算路径
+        matched = match_evidence(req, [ev])
+        assert len(matched) == 1
+        pure_hits = matched[0].hit_signals
+        assert "MySQL" in pure_hits
+
+        # 模型路径：拿同一条证据、同一份信号去映射
+        kept, dropped = map_signals(
+            list(pure_hits), effective_signals(req), evidence_haystack(ev))
+        assert kept == pure_hits
+        assert dropped == []
+
+    def test_model_path_validates_against_the_whole_haystack(self):
+        """模型报的技术信号，只要在 tech 里就该被认。"""
+        ev = self._ev_with_tech()
+        kept, dropped = map_signals(
+            ["MySQL"], effective_signals(_req()), evidence_haystack(ev))
+        assert kept == ["MySQL"]
+        assert dropped == []
+
+    def test_quote_only_validation_would_have_dropped_it(self):
+        """守卫：只拿原文验证就会丢掉 MySQL —— 这正是要防的偏差。"""
+        ev = self._ev_with_tech()
+        kept, dropped = map_signals(["MySQL"], effective_signals(_req()), ev.raw_quote)
+        assert kept == []
+        assert dropped == ["MySQL"]
+
+
+class TestPromptShowsActionAndTech:
+    """提示词必须把动作与技术给模型看 —— 不能考它没看过的东西。"""
+
+    def test_candidate_line_shows_action_and_tech(self):
+        ev = EvidenceBlock(
+            ev_code="E01", raw_quote="使用 Java 开发订单系统",
+            role="主导", action="设计并实现下单链路", tech="Java, Spring Cloud",
+        )
+        matched = MatchedEvidence(
+            evidence=ev, hit_signals=[], signal_count=0,
+            is_recent=True, is_stale=False,
+        )
+        prompt = build_judge_prompt(_req(), [matched])
+        assert "动作 设计并实现下单链路" in prompt
+        assert "技术 Java, Spring Cloud" in prompt
+
+    def test_empty_action_and_tech_are_omitted(self):
+        """空的字段不出现在提示词里 —— 模型看到的栏位不能是空的。"""
+        prompt = build_judge_prompt(_req(), [_cand()])
+        assert "动作 " not in prompt
+        assert "技术 " not in prompt

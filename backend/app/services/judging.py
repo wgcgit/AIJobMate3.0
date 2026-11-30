@@ -129,6 +129,23 @@ def effective_signals(requirement: StructuredRequirement) -> List[str]:
     return signals
 
 
+def evidence_haystack(evidence: EvidenceBlock) -> str:
+    """这条证据用于信号匹配的全部文本。
+
+    **两条路径必须调同一个函数** —— 纯计算路径（`match_evidence`）
+    与模型路径（`validate_citations`）匹配的对象一旦不同，
+    命中数就会系统性偏差：那不是判断差异，是口径差异。
+
+    拼三样：原文、动作、技术。抽取阶段模型会把原文里出现过的技术
+    整理进 `tech`（原文「用 Java 与 Spring Cloud 开发订单系统」，
+    `tech` 可能是「Java, Spring Cloud, MySQL」），
+    纯计算路径认这些，模型路径也得认。
+    """
+    return " ".join(filter(None, [
+        evidence.raw_quote, evidence.action or "", evidence.tech or "",
+    ]))
+
+
 def match_evidence(
     requirement: StructuredRequirement,
     evidences: Sequence[EvidenceBlock],
@@ -139,6 +156,7 @@ def match_evidence(
     或包含要求的能力名（归一后）。
 
     信号全集统一由 `effective_signals` 给 —— 与模型路径共用一份。
+    拼串统一由 `evidence_haystack` 给 —— 与模型路径共用同一份匹配对象。
     """
     signals = effective_signals(requirement)
     capability = normalize_text(requirement.capability or "")
@@ -146,9 +164,7 @@ def match_evidence(
 
     matched: List[MatchedEvidence] = []
     for ev in evidences:
-        haystack = normalize_for_match(" ".join(filter(None, [
-            ev.raw_quote, ev.action or "", ev.tech or "",
-        ])))
+        haystack = normalize_for_match(evidence_haystack(ev))
 
         hits = hit_signals(haystack, signals) if signals else []
 
@@ -233,9 +249,7 @@ def build_candidates(
     for ev in evidences:
         if ev.ev_code in strict_codes:
             continue
-        hay = normalize_for_match(" ".join(filter(None, [
-            ev.raw_quote, ev.action or "", ev.tech or "",
-        ])))
+        hay = normalize_for_match(evidence_haystack(ev))
         ratio = covered_ratio(query, hay, terms)
         if ratio <= 0:
             continue
