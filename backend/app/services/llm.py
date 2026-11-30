@@ -15,12 +15,13 @@
 
 4. **结构化输出**。用 JSON 模式而非解析 Markdown 代码块。
 
-5. **成本与延迟分离**。超预算记 high_cost 但不阻断；超时才阻断。
+5. **成本与延迟分离**。调用次数超过阈值记 high_cost 但不阻断；超时才阻断。
 """
 
 import hashlib
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
@@ -64,7 +65,13 @@ def _usage_value(usage: Any, field: str) -> int:
 
 @dataclass
 class CallMeter:
-    """调用计量：区分「调用次数」与「成本」两件事"""
+    """调用计量：区分「调用次数」与「成本」两件事
+
+    **必须线程安全。** 逐项判定会并行发起几十次模型调用，
+    `self.calls += 1` 不是原子的 —— 并发下会丢计数，
+    超预算判断也会失准（漏判 = 真超预算）。
+    """
+
     calls: int = 0
     cached: int = 0
     prompt_tokens: int = 0
@@ -72,6 +79,10 @@ class CallMeter:
     started_at: float = field(default_factory=time.monotonic)
     budget: int = 60
     warn_at: int = 45
+    no_cache_at: int = 40
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, repr=False, compare=False
+    )
 
     @property
     def elapsed(self) -> float:
@@ -79,11 +90,49 @@ class CallMeter:
 
     @property
     def over_budget(self) -> bool:
-        return self.calls > self.budget
+        with self._lock:
+            return self.calls > self.budget
 
     @property
     def near_budget(self) -> bool:
-        return self.calls >= self.warn_at
+        with self._lock:
+            return self.calls >= self.warn_at
+
+    @property
+    def high_cost(self) -> bool:
+        """PRD §性能与成本：「单任务模型调用超过 40 次时，
+        该次评分不写缓存，并在报告快照中标记 high_cost=true」。
+
+        之前 `analysis.py` 里是 `result.high_cost = meter.over_budget`，
+        而 `over_budget` 是 `calls > 60` —— 于是这个标记
+        在正常跑（40~60 次）时永远不亮。
+        """
+        with self._lock:
+            return self.calls > self.no_cache_at
+
+    def try_call(self) -> bool:
+        """原子地检查预算并占一个名额。
+
+        **检查与计数必须在同一个锁里。** 「先检查再计数」在并发下会漏 ——
+        N 个线程可能同时通过检查，于是超预算 N 次。
+
+        **语义：最多放行 `budget` 次调用。** `calls >= budget` 就拒绝，
+        所以第 61 次（预算 60）在发出前就被挡下。
+
+        **与 `over_budget` 的关系**：`over_budget` 是 `calls > budget`，
+        保留旧语义不动 —— `tests/test_pipeline.py::test_over_budget_marks_degraded`
+        直接把 `meter.calls` 设成 61 来断言它。走 `try_call()` 的正常路径下
+        `calls` 不会超过 `budget`，所以 `over_budget` 平时恒为假；
+        预算耗尽的表现变成了**这一次调用抛 `LLMBudgetExceeded`**，
+        由调用方兜底（逐项判定那边就是单条退回纯计算）。
+
+        返回 True 表示名额已占；False 表示已超预算。
+        """
+        with self._lock:
+            if self.calls >= self.budget:
+                return False
+            self.calls += 1
+            return True
 
     def record(self, usage: Optional[Any] = None) -> None:
         """记一次调用与 token 用量。
@@ -96,11 +145,28 @@ class CallMeter:
 
         所以这里两种形状都接：字典按 key 取，模型按属性取。
         """
-        self.calls += 1
+        with self._lock:
+            self.calls += 1
+            if usage:
+                self.prompt_tokens += _usage_value(usage, "prompt_tokens")
+                self.completion_tokens += _usage_value(usage, "completion_tokens")
+
+    def record_usage(self, usage: Optional[Any] = None) -> None:
+        """只记 token 用量，不记调用次数。
+
+        配合 `try_call()`：名额在发起调用前就占了，
+        调用结束后只补 token。
+        """
         if not usage:
             return
-        self.prompt_tokens += _usage_value(usage, "prompt_tokens")
-        self.completion_tokens += _usage_value(usage, "completion_tokens")
+        with self._lock:
+            self.prompt_tokens += _usage_value(usage, "prompt_tokens")
+            self.completion_tokens += _usage_value(usage, "completion_tokens")
+
+    def record_cached(self) -> None:
+        """记一次缓存命中。"""
+        with self._lock:
+            self.cached += 1
 
     def to_dict(self) -> dict:
         return {
@@ -111,6 +177,7 @@ class CallMeter:
             "elapsed_seconds": round(self.elapsed, 2),
             "over_budget": self.over_budget,
             "near_budget": self.near_budget,
+            "high_cost": self.high_cost,
             "budget": self.budget,
         }
 
@@ -235,6 +302,7 @@ class LLMClient:
         self.meter = meter or CallMeter(
             budget=settings.LLM_CALL_BUDGET,
             warn_at=settings.LLM_CALL_WARN,
+            no_cache_at=settings.LLM_CALL_NO_CACHE,
         )
         self._embedding_cache: Dict[str, List[float]] = {}
 
@@ -252,7 +320,9 @@ class LLMClient:
 
         超预算抛 LLMBudgetExceeded；超时抛 LLMTimeout。
         """
-        if self.meter.over_budget:
+        # 名额在发起调用前就占掉 —— 检查与计数必须在同一个锁里，
+        # 否则并发下会超预算。
+        if not self.meter.try_call():
             raise LLMBudgetExceeded(
                 f"已用 {self.meter.calls} 次调用，超出预算 {self.meter.budget}"
             )
@@ -274,7 +344,7 @@ class LLMClient:
                 raise LLMTimeout(f"LLM 调用超时：{e}") from e
             raise
 
-        self.meter.record(getattr(response, "usage", None))
+        self.meter.record_usage(getattr(response, "usage", None))
 
         msg = response.choices[0].message
         content = msg.content if msg else ""
@@ -295,7 +365,7 @@ class LLMClient:
 
         key = hashlib.sha256(text.encode("utf-8")).hexdigest()
         if key in self._embedding_cache:
-            self.meter.cached += 1
+            self.meter.record_cached()
             return self._embedding_cache[key]
 
         try:

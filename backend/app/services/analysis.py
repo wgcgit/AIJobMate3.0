@@ -330,7 +330,9 @@ def run_analysis(
     meter = getattr(llm, "meter", None)
     if meter:
         result.llm_calls = meter.calls
-        result.high_cost = meter.over_budget
+        # PRD §性能与成本：超过 40 次就标 high_cost（并据此不写缓存）。
+        # 之前取的是 over_budget（>60），于是这个标记在正常跑时永远不亮。
+        result.high_cost = meter.high_cost
         if meter.over_budget:
             result.degraded = True
             result.notes.append(
