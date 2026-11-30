@@ -2662,10 +2662,20 @@ class TestJudgeRequirementWithModel:
         assert out.cited_ev == ["E01"]
 
     def test_search_trace_records_model_decision(self):
-        """模型否决了什么、差异是什么，都要能在轨迹里看到。"""
+        """模型否决了什么、差异是什么，都要能在轨迹里看到。
+
+        **模型要报满两项信号**（`Java` + `Spring`）——
+        锚定表给 5 分要「命中 ≥2」，只报一项就落到 2 分了，
+        那时这个用例就测不到「模型说 3 分、锚定表说 5 分」这档差异。
+        （初稿的夹具只报 `["Java"]` 却断言 `canonical_score == 5` —— 自相矛盾，
+        实现时已补成两项。）
+        """
         payload = {
             "evidence": [
-                {"ev_code": "E01", "counts": True, "hit_signals": ["Java"], "why": ""},
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": ""},
+                {"ev_code": "E02", "counts": False, "hit_signals": [],
+                 "why": "技能栏列过"},
             ],
             "reasoning": "x", "verdict": "满足", "score": 3,
         }
@@ -2778,7 +2788,7 @@ def judge_requirement_with_model(
     )
     model = parse_judge_response(raw)
 
-    accepted, rejected, dropped = validate_citations(model, candidates, requirement)
+    accepted, rejected, dropped = validate_citations(model, candidates.all, requirement)
 
     if accepted:
         best = select_best(accepted, anchor_order)
@@ -3036,7 +3046,7 @@ from typing import Callable
 from app.services.judging import (  # noqa: E402
     CandidateSet,
     JudgementOutcome,
-    _build_missing,
+    build_missing,
     build_candidates,
     compose_reason,
     judge_gate,
@@ -3100,7 +3110,10 @@ def judge_many_with_model(
         }
         done = 0
         for fut in as_completed(futures):
-            fut.result()   # work() 内部已兜底，这里不会抛
+            # work() 内部把「模型失败」兜底成了纯计算；
+            # 但**纯计算自己也炸**时（真 bug），这里会照原样抛出去 ——
+            # 整次评分失败，好过给用户一份缺条目的报告。
+            fut.result()
             done += 1
             if on_progress:
                 on_progress(done, total)
@@ -4226,6 +4239,13 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - [ ] `cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/live_run.py` → 跑通，调用次数 < 60，耗时 < 90 秒
 - [ ] e2e（桩模型路径）→ 报告能出来，分数不为空
 - [ ] `cd frontend && UI_LIVE=1 node exp/verify_ui.mjs` → 无报错
+- [ ] **真机视觉验收（jsdom 测不出来的）**：报告页里那条 `judge-reason`
+      的多行文本（模型推理 + 系统摘要）**必须真的分行显示**。
+      `.judge-reason` 加的是 `white-space: pre-line` —— jsdom 不加载 SFC 的
+      `<style>`，`getComputedStyle` 断言会**假绿**（这条前端改动没有单元测试，
+      见 Task 6 修复轮报告的顾虑 4）。所以要用真浏览器看：
+      起前后端 → 造一份带多行 reason 的报告 → Edge/Chromium 里看那条理由是不是
+      分成两行显示的。**看不到分行就算没生效**，别拿 jsdom 的绿当证据。
 - [ ] PRD §验收 的 14 条用例仍然全过
 - [ ] 报告里每条要求的 `reason` 是模型写的推理
 - [ ] 报告里不出现「模型说 5 分、锚定表说 4 分」这类自相矛盾
