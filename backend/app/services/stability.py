@@ -22,6 +22,13 @@
 这两处顺序如果会改变结论，说明判定逻辑对输入顺序敏感 ——
 那本身就是不稳定源，必须用中位数把它压住。
 
+**模型在场时，采样轮会重新调模型** —— 但**扰动的是顺序，不是问题**：
+第 2、3 轮按扰动后的证据顺序与锚点顺序重新判，
+模型在场时顺序真的会改变裁决，采样测的正是
+「模型 + 确定性层」的**联合**抖动，中位数把它吸收掉。
+第 1 轮复用基线那次判定（不额外调模型），
+于是额外调用正好 2×K（PRD §成本预算）。
+
 **中位数而非均值**：单次判定的偏差总是单向的（更容易判「满足」）。
 均值会把偏差带进结果，中位数不会。
 
@@ -33,14 +40,21 @@
 
 import random
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from app.services.evidence import EvidenceBlock
 from app.services.judging import (
     DEFAULT_ANCHOR_ORDER,
     JudgementOutcome,
     judge_requirement,
 )
 from app.services.structuring import StructuredRequirement
+
+# 采样轮的判定回调：(要求, 证据, 锚点顺序) → 判定结果
+RoundJudgeFn = Callable[
+    [StructuredRequirement, Sequence[EvidenceBlock], Tuple[str, ...]],
+    JudgementOutcome,
+]
 
 # 采样次数
 SAMPLES_BASE = 3
@@ -138,17 +152,54 @@ def sample_once(
     evidences,
     seed: int,
     required_signals_hit: int = 2,
+    judge_fn=None,
+    base_scores=None,
+    sampled_codes=None,
 ) -> _Sample:
-    """跑一次扰动后的判定，返回 req_code → s。"""
+    """跑一次扰动后的判定，返回 req_code → s。
+
+    **这是采样轮判定的唯一实现** —— `run_stability` 的每一轮都走它，
+    判定顺序只有这一份，抄第二份就会漂。
+
+    每条要求的判定顺序：
+
+    1. `base_scores` 里有这条 → **直接复用基线分数**，
+       不调模型、不走纯计算；
+    2. `judge_fn` 给了、且这条在被采样的范围内 → 调 `judge_fn(r, evs, anchor_order)`；
+    3. 否则 → 走纯计算 `judge_requirement(...)`。
+
+    `judge_fn` 是采样轮的判定回调（模型路径），
+    签名 `(requirement, evidences, anchor_order) -> JudgementOutcome`。
+    `anchor_order` 是**扰动后的**锚点顺序 —— 模型在场时顺序真的会改变裁决，
+    采样测的正是「模型 + 确定性层」的联合抖动，中位数把它吸收掉。
+
+    `sampled_codes` 限定哪些条走 `judge_fn`：
+    `None` 表示不限定（全部项都可走 `judge_fn`），
+    给了就只允许其中的条走 —— **成本在那儿**，未采样的项走纯计算。
+    """
     evs, anchor_order = _perturb(evidences, seed)
+
+    eligible: Optional[set] = None if sampled_codes is None else set(sampled_codes)
 
     out: Dict[str, int] = {}
     for r in requirements:
-        outcome: JudgementOutcome = judge_requirement(
-            r, evs,
-            required_signals_hit=required_signals_hit,
-            anchor_order=anchor_order,
-        )
+        # 1. 基线分数优先 —— 复用就是复用，一次模型调用都不该有
+        if base_scores is not None and r.req_code in base_scores:
+            out[r.req_code] = base_scores[r.req_code]
+            continue
+
+        # 2. 模型路径：只在被采样的项上调用
+        if judge_fn is not None and (
+            eligible is None or r.req_code in eligible
+        ):
+            outcome: JudgementOutcome = judge_fn(r, evs, anchor_order)
+        else:
+            # 3. 纯计算路径
+            outcome = judge_requirement(
+                r, evs,
+                required_signals_hit=required_signals_hit,
+                anchor_order=anchor_order,
+            )
         out[r.req_code] = outcome.score if outcome.score is not None else 0
     return _Sample(scores=out)
 
@@ -177,6 +228,8 @@ def run_stability(
     extended_samples: int = SAMPLES_EXTENDED,
     range_threshold: float = RANGE_THRESHOLD,
     band_edge_margin: float = BAND_EDGE_MARGIN,
+    base_scores: Optional[Dict[str, int]] = None,
+    round_judge_fn: Optional[RoundJudgeFn] = None,
 ) -> Tuple[StabilityReport, Dict[str, int]]:
     """跑稳定性采样。
 
@@ -185,6 +238,17 @@ def run_stability(
 
     `sampled_codes` 是 PRD 点名要采中位数的项（must 项与权重前三项）。
     不传则全部项都取中位数。
+
+    `base_scores` 是基线判定结果（req_code → s）。
+    给了它，第 1 轮就直接用它 —— **不重算、不调模型**。
+    PRD §成本预算：「稳定性采样 2 × K，三次采样即额外 2 次」，
+    基线轮不算在那 2 次里。所以基线轮**一次模型调用都不发**：
+    基线分数没覆盖到的项在基线轮走纯计算，而不是补一次模型调用。
+
+    `round_judge_fn` 是采样轮的判定回调，签名
+    `(requirement, evidences, anchor_order) -> JudgementOutcome`。
+    只对**被采样的项**调用 —— 成本在那儿；
+    其余项走纯计算。
 
     返回 (稳定性报告, 实际采用的 s 字典)。
 
@@ -206,18 +270,26 @@ def run_stability(
     scores_by_code: Dict[str, List[int]] = {}
     samples: List[Dict[str, int]] = []
 
-    def do_round(seed: int):
+    def do_round(seed: int, use_base: bool = False):
+        """跑一轮采样 —— 判定逻辑只有 `sample_once` 这一份。"""
         sample = sample_once(
             requirements, evidences, seed,
             required_signals_hit=required_signals_hit,
+            # **基线轮不发模型调用** —— 额外调用正好 2×K。
+            judge_fn=None if use_base else round_judge_fn,
+            base_scores=base_scores if use_base else None,
+            sampled_codes=list(sampled),
         )
         for code, s in sample.scores.items():
             scores_by_code.setdefault(code, []).append(s)
         samples.append(sample.scores)
 
-    # ---- 第 1 轮：基础采样
+    # ---- 第 1 轮：基线采样
+    # 有基线分数就用基线（不重算、不调模型），
+    # 于是额外调用正好是 2×K —— PRD §成本预算说的「三次采样即额外 2 次」。
     n = base_samples
-    for k in range(n):
+    do_round(seed=1000, use_base=base_scores is not None)
+    for k in range(1, n):
         do_round(seed=1000 + k)
 
     def finalize(sample_scores: Dict[str, int]) -> Dict[str, int]:

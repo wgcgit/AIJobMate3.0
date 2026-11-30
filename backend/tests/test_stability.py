@@ -14,11 +14,13 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.evidence import EvidenceBlock  # noqa: E402
+from app.services.judging import JudgementOutcome  # noqa: E402
 from app.services.stability import (  # noqa: E402
     SAMPLES_BASE,
     SAMPLES_EXTENDED,
     _median,
     run_stability,
+    sample_once,
     select_sampled_codes,
 )
 from app.services.structuring import StructuredRequirement  # noqa: E402
@@ -218,3 +220,205 @@ class TestSampling:
         reqs = [_req("R01", "must", signals=["Kubernetes"])]
         report, adopted = run_stability(reqs, [_ev()], aggregate_fn=_aggregate)
         assert adopted["R01"] == 0
+
+
+# ---------------------------------------------------------------- 模型采样轮
+
+
+class TestModelRounds:
+    """采样轮接上模型。
+
+    **注意 `_req` 的默认信号是 `["Java"]`** —— 只有 1 个信号，
+    纯计算路径给的是「部分满足 / 2 分」。
+    所以这里用**可控的 judge_fn** 返回固定分数，
+    而不是靠纯计算的结果去推断中位数。
+    """
+
+    def _reqs(self):
+        return [_req("R01", "must"), _req("R02", "core")]
+
+    def _judge_fn(self, calls, score=2):
+        """可控的采样轮判定回调 —— 记录被调了哪些项，返回固定分数。"""
+        def judge_fn(r, evs, order):
+            calls.append(r.req_code)
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足", score=score)
+        return judge_fn
+
+    def test_base_round_reuses_given_scores(self):
+        """给了基线分数 → 第 1 轮直接用它，不重算、不调模型。"""
+        calls = []
+        report, adopted = run_stability(
+            self._reqs(), [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01", "R02"], base_samples=3,
+            base_scores={"R01": 4, "R02": 3},
+            round_judge_fn=self._judge_fn(calls),
+        )
+        assert report.samples == 3
+        # 基线轮不调；后面两轮每轮调两条 → 4 次
+        assert len(calls) == 4
+
+    def test_without_base_scores_first_round_is_perturbed(self):
+        """没给基线 → 三轮都是扰动轮（纯计算路径的原有行为）。"""
+        calls = []
+        report, _adopted = run_stability(
+            [_req("R01", "must")], [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            round_judge_fn=self._judge_fn(calls),
+        )
+        assert report.samples == 3
+        assert len(calls) == 3
+
+    def test_only_sampled_codes_call_the_judge_fn(self):
+        """只有被采样的项才走 round_judge_fn —— 成本在那儿。"""
+        calls = []
+        run_stability(
+            self._reqs(), [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 4, "R02": 3},
+            round_judge_fn=self._judge_fn(calls),
+        )
+        # 两轮扰动，每轮只对 R01 调
+        assert set(calls) == {"R01"}
+        assert len(calls) == 2
+
+    def test_adopted_score_is_median(self):
+        """实际采用的是中位数 —— 离群的基线被吸收掉。
+
+        基线 5 分、两次扰动轮各 2 分 → 中位数 2 分。
+        """
+        report, adopted = run_stability(
+            [_req("R01", "must")], [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 5},
+            round_judge_fn=self._judge_fn([], score=2),
+        )
+        assert "R01" in adopted
+        assert adopted["R01"] == 2
+
+    def test_baseline_is_one_of_the_three_samples(self):
+        """基线值是三次采样之一 —— 中位数把它算进去。
+
+        判定回调依次返回 5 分与 1 分，基线 4 分 → 三次 [4, 5, 1] → 中位数 4。
+        若基线没被采进来（那一轮走纯计算，2 分），三次是 [2, 5, 1] → 中位数 2。
+        """
+        calls = []
+        seq = [5, 1]
+
+        def judge_fn(r, evs, order):
+            calls.append(r.req_code)
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足",
+                score=seq[len(calls) - 1])
+
+        report, adopted = run_stability(
+            [_req("R01", "must")], [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 4},
+            round_judge_fn=judge_fn,
+        )
+        assert report.item_scores["R01"] == [4, 5, 1]
+        assert adopted["R01"] == 4
+
+    # ---- 成本预算：基线轮零次模型调用
+
+    def test_base_round_makes_zero_model_calls(self):
+        """**基线轮一次模型调用都不发** —— PRD §成本预算：额外调用是 2×K。
+
+        R02 被采样但基线分数没覆盖它：基线轮**不能**顺手补一次模型调用，
+        它在基线轮走纯计算。所以模型调用只发生在第 2、3 轮，每轮 2 次 = 4 次。
+
+        调用序列也钉住轮次：基线轮若调了模型，第一个被调的会是 R02，
+        序列会变成 ["R02", "R01", "R02", "R01", "R02"]（5 次）。
+        """
+        calls = []
+        report, _adopted = run_stability(
+            self._reqs(), [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01", "R02"], base_samples=3,
+            base_scores={"R01": 4},
+            round_judge_fn=self._judge_fn(calls),
+        )
+        assert report.samples == 3
+        assert calls == ["R01", "R02", "R01", "R02"]
+
+    def test_unsampled_item_never_reaches_the_judge_fn(self):
+        """未采样的项走纯计算 —— 一次模型调用都不该有它。"""
+        calls = []
+        report, adopted = run_stability(
+            self._reqs(), [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 4, "R02": 3},
+            round_judge_fn=self._judge_fn(calls),
+        )
+        assert "R02" not in calls
+        assert set(calls) == {"R01"}
+        assert len(calls) == 2
+        # 未采样项取基线轮的值（3 分），不是模型给的 2 分
+        assert adopted["R02"] == 3
+
+
+class TestSampleOnce:
+    """`sample_once` 是采样轮判定的唯一实现 —— 判定顺序只有这一份。"""
+
+    def _judge_fn(self, calls, score=2):
+        def judge_fn(r, evs, order):
+            calls.append(r.req_code)
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足", score=score)
+        return judge_fn
+
+    def test_base_scores_short_circuit_the_judge_fn(self):
+        """基线分数命中 → 直接复用，一次模型调用都不发。"""
+        calls = []
+        out = sample_once(
+            [_req("R01"), _req("R02")], [_ev()], 1000,
+            judge_fn=self._judge_fn(calls),
+            base_scores={"R01": 4, "R02": 3},
+        )
+        assert calls == []
+        assert out.scores == {"R01": 4, "R02": 3}
+
+    def test_only_sampled_codes_reach_the_judge_fn(self):
+        """`sampled_codes` 限定哪些条走 judge_fn —— 成本在那儿。"""
+        calls = []
+        out = sample_once(
+            [_req("R01"), _req("R02")], [_ev()], 1000,
+            judge_fn=self._judge_fn(calls),
+            sampled_codes=["R01"],
+        )
+        assert calls == ["R01"]
+        assert out.scores["R01"] == 2          # judge_fn 给的
+        assert out.scores["R02"] == 2          # 纯计算：命中 1 个信号 → 部分满足 2 分
+
+    def test_without_judge_fn_is_pure_computation(self):
+        """不给 judge_fn → 纯计算（默认路径，老调用不受影响）。"""
+        out = sample_once([_req("R01")], [_ev()], 1000)
+        assert out.scores["R01"] == 2
+
+    def test_legacy_call_signature_still_works(self):
+        """老调用（位置参数 + required_signals_hit）照样能用。"""
+        out = sample_once([_req("R01")], [_ev()], 1000, 2)
+        assert out.scores["R01"] == 2
+
+
+class TestSingleImplementation:
+    """判定逻辑只有一份 —— `run_stability` 必须走 `sample_once`。"""
+
+    def test_run_stability_delegates_to_sample_once(self, monkeypatch):
+        """`run_stability` 不自己写轮次循环 —— 它调 `sample_once`。
+
+        抄第二遍就会漂：两份实现迟早只改一份。
+        """
+        import app.services.stability as stability_mod
+
+        original = stability_mod.sample_once
+        seen = []
+
+        def spy(*args, **kwargs):
+            seen.append(args[2] if len(args) > 2 else kwargs.get("seed"))
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(stability_mod, "sample_once", spy)
+        run_stability([_req("R01", "must")], [_ev()], aggregate_fn=_aggregate)
+
+        assert len(seen) == 3
