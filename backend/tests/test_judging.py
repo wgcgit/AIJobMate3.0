@@ -590,15 +590,45 @@ class TestHitSignalsStayInsideUniverse:
         assert match_evidence(req, [ev]) == []
 
     def test_hit_set_is_a_subset_after_text_fallback_removal(self):
-        """兜底删掉后，命中集恒为全集的子集。"""
+        """兜底删掉后，命中集恒为全集的子集。
+
+        **断言必须落在非空的命中集上** —— 原来那版在 `matched == []` 时
+        断言循环一次都不执行，是条空断言：全绿时对回归没有咬合力。
+
+        所以这里补一段**正例**：用三信号数据（`{Java, Spring, MySQL}`）
+        让命中集非空，再逐项断言 ∈ `effective_signals(req)`。
+        不变量在「有命中」时也成立，才是真的被钉住。
+        """
         req = _req(signals=["Redis"], text="熟悉Java开发",
                    capability="Go")
         ev = _ev(quote="熟悉Java开发经验，使用 Golang 重构网关")
         universe = set(effective_signals(req))
         matched = match_evidence(req, [ev])
+        # 这条要求**一个信号都不该命中**：文本兜底（原文整串）与
+        # 能力名兜底（`Go` ⊂ `Golang`）两条都已删掉。
+        # 断言落在**非空**的期望上 —— 原来的 `for` 循环在空集时一次都不跑。
+        assert matched == []
         for m in matched:
             for sig in m.hit_signals:
                 assert sig in universe
+
+        # 正例：命中集非空时，子集不变量同样成立。
+        req2 = _req(signals=["Java", "Spring", "MySQL"])
+        evs2 = [
+            _ev(code="E01", quote="使用 Java 开发订单系统"),
+            _ev(code="E02", quote="用 Spring Boot 搭建服务"),
+            _ev(code="E03", quote="基于 MySQL 存储订单数据"),
+        ]
+        universe2 = set(effective_signals(req2))
+        matched2 = match_evidence(req2, evs2)
+        assert len(matched2) == 3, "正例：三条证据都该有命中"
+        seen = set()
+        for m in matched2:
+            assert m.hit_signals, "正例：每条证据都该命中至少一项"
+            for sig in m.hit_signals:
+                assert sig in universe2, f"命中集越界：{sig!r} ∉ {universe2}"
+                seen.add(sig)
+        assert seen == {"Java", "Spring", "MySQL"}
 
 
 class TestEvidenceHaystack:

@@ -926,6 +926,27 @@ class TestDuplicateEvidenceReference:
         assert rejected[0]["ev_code"] == "E01"
         assert rejected[0]["reason"] == "模型重复引用了这条证据"
 
+    def test_duplicate_rejected_entry_keeps_its_hit_signals(self):
+        """重复那条报的信号要留痕 —— 否则它在检索轨迹里彻底消失。
+
+        重复那条既没进 `accepted` 也没进 `dropped`：它带的 `hit_signals`
+        原本无处可落。对账时若模型反复报同一条证据带上不同信号，
+        没有这个字段就看不出「模型到底认了什么」。
+        """
+        m = _model([
+            ("E01", True, ["Java"], "做过"),
+            ("E01", True, ["Java", "Spring"], "又做过，这次还提了 Spring"),
+        ])
+        accepted, rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert len(accepted) == 1
+        assert rejected[0]["reason"] == "模型重复引用了这条证据"
+        # 重复那条报的信号原样留着
+        assert rejected[0]["hit_signals"] == ["Java", "Spring"]
+        # 它**没有**混进 accepted 的命中集（去重不变）
+        assert accepted[0].hit_signals == ["Java"]
+        # 它也不是「被丢掉的信号」（那是另一种原因）
+        assert dropped == []
+
     def test_duplicate_does_not_inflate_the_signal_count(self):
         """重复引用不能让命中数虚高。"""
         from app.services.anchors import compute_anchors
@@ -971,6 +992,58 @@ class TestCrossPathConsistency:
         kept = [s for a in accepted for s in a.hit_signals]
         assert kept == []
         assert dropped[0]["signal"] == "Go"
+
+        # ------------------------------------------------------------------
+        # 第二轮补：上面的断言必须**不落在空集上**。
+        #
+        # `for m in matched:` 在 `matched == []` 时一次都不执行 ——
+        # 全绿时对回归没有咬合力。下面三段把同一组不变量钉在
+        # **非空**的命中集上，并补上另一条兜底（要求原文整串）的用例，
+        # 让这条用例对**两条**兜底都敏感。
+        # ------------------------------------------------------------------
+
+        # (1) 另一条兜底：要求原文整串出现在证据里。
+        #     改前靠它捞出一次命中（且那个信号不在信号全集里），
+        #     删掉后两条路径都必须是空。
+        text_req = StructuredRequirement(
+            req_code="R02", text="熟悉Java开发", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=["Redis"], capability=None, rubric={},
+        )
+        text_cand = _cand(quote="熟悉Java开发经验，负责订单系统")
+        assert match_evidence(text_req, [text_cand.evidence]) == []
+        text_model = _model([("E01", True, ["熟悉Java开发"], "做过后端")])
+        t_accepted, _t_rejected, t_dropped = validate_citations(
+            text_model, [text_cand], text_req)
+        assert [s for a in t_accepted for s in a.hit_signals] == []
+        assert t_dropped and t_dropped[0]["signal"] == "熟悉Java开发"
+
+        # (2) 正例：命中集**非空**时，子集不变量同样成立（纯计算路径）。
+        pos_req = StructuredRequirement(
+            req_code="R03", text="熟悉 Java 开发", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=["Java", "Spring", "MySQL"], capability=None, rubric={},
+        )
+        pos_cand = _cand(quote="使用 Java 开发订单系统")
+        pos_matched = match_evidence(pos_req, [pos_cand.evidence])
+        assert pos_matched, "正例：命中集不该是空的"
+        universe = set(effective_signals(pos_req))
+        assert universe == {"Java", "Spring", "MySQL"}
+        for mm in pos_matched:
+            assert mm.hit_signals, "正例：每条证据都该命中至少一项"
+            for sig in mm.hit_signals:
+                assert sig in universe, f"命中集越界：{sig!r} ∉ {universe}"
+
+        # (3) 正例：模型路径的命中集同样是非空且落在全集内。
+        pos_model = _model([
+            ("E01", True, list(pos_matched[0].hit_signals), "用 Java 做过"),
+        ])
+        p_accepted, _p_rejected, _p_dropped = validate_citations(
+            pos_model, [pos_cand], pos_req)
+        p_kept = [s for a in p_accepted for s in a.hit_signals]
+        assert p_kept, "正例：模型路径的命中集不该是空的"
+        for sig in p_kept:
+            assert sig in universe, f"命中集越界：{sig!r} ∉ {universe}"
 
     def test_both_paths_agree_when_the_word_is_really_there(self):
         """反向：词真的在证据里时，两条路径都必须非空且一致。"""

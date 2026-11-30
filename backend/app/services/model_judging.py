@@ -477,6 +477,12 @@ def map_signals(
     丢信号**只丢信号，不丢模型的整段推理**（Task 4 定的口径）。
     需要知道丢的原因（模型编的 / 模型眼花了）时，
     调 `_map_and_verify` —— 本函数是它的薄包装，返回值形状不变。
+
+    **生产路径走 `_map_and_verify`（要 reason 时用它）；
+    本函数是保留的公开两元组入口。**
+    生产代码不调它 —— 它留着是为了守住「公开两元组签名不许改」这条约束，
+    免得后来者以为它才是主线、照着它的两元组返回值去写，
+    结果把「模型编的 / 模型眼花了」这个区分丢在门外。
     """
     kept, dropped = _map_and_verify(reported, requirement_signals, haystack)
     return kept, [raw for raw, _reason in dropped]
@@ -500,6 +506,11 @@ def validate_citations(
 
     **同一条证据只产出一条** —— 模型把同一个 `ev_code` 报两次时，
     多出来的那条记进「被否决」，不重复进锚定表（命中数会虚高）。
+    那条**带 `hit_signals` 字段**（它报的信号既没进 `accepted` 也没进 `dropped`，
+    不留痕就会在检索轨迹里消失）。
+
+    **返回形状仍是三元组** `(accepted, rejected, dropped)`，未变；
+    变的是 `rejected` 里那条 dict 的 **key 集合**（多了 `hit_signals`）。
     """
     by_code = {m.evidence.ev_code: m for m in candidates}
     requirement_signals = effective_signals(requirement)
@@ -522,6 +533,11 @@ def validate_citations(
                 "ev_code": item.ev_code,
                 "why": item.why,
                 "reason": "模型重复引用了这条证据",
+                # **重复那条报的信号也要留痕。**
+                # 不记的话它既没进 `accepted` 也没进 `dropped`，
+                # 在检索轨迹里彻底消失 —— 对账时若模型反复报同一条证据
+                # 带上不同信号，就看不出「模型到底认了什么」。
+                "hit_signals": list(item.hit_signals),
             })
             continue
         if not item.counts:

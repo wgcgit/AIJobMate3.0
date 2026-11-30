@@ -425,30 +425,94 @@ B: state/score now = 简历未证明 None
 C: state/score = 满足 4 2        # 正常命中，未受影响
 ```
 
-### 影响有多大
+### 影响有多大 —— **按实测重写（第二轮更正）**
 
-- **命中集变成 `effective_signals` 的子集** —— 这是本单要建立的不变量。
-- **state/score 的影响是窄的**：`apply_anchor_table` 里 n≤1 与 n=0 走同一档，
-  所以**单条证据**的兜底命中从 1 变 0，**state/score 不变**。
-- **只有在 n 跨过 1↔2（`required_signals_hit=2`）时 state 才变** ——
-  即多条证据叠加、其中一条靠兜底凑出第 2 个命中时，「满足」会降为「部分满足」，
-  或「部分满足」降为「简历未证明」。这是**唯一的可见行为变更**，方向是**变严**
-  （原本虚高的命中数被纠正）。
-- **不再有假阳性**：`Go` 不再命中 `Golang`、`Java` 不再命中 `JavaScript`。
-  改前这类证据会把命中数抬高，改后不会。
-- **既有测试未破**：`tests/test_judging.py:280 test_match_by_capability_name`
-  （`capability="Java开发"`、原文「独立完成 Java开发相关模块」）**删掉兜底后仍然通过** ——
-  因为 `signal_matches` 的中文路径是子串匹配，`java开发` 落在
-  「独立完成 java开发相关模块」里。**停机报告条件未触发。**
-  （该用例另有更强的版本 `test_capability_still_hits_when_word_boundary_allows`，
-  断言 `hit_signals == ["Java开发"]` 而不是只断言条数。）
-- **两条路径现在可比**：模型路径结构上产不出全集外的信号，纯计算路径也不再产出。
-  跨路径一致性用例（`Go`/`Golang`）钉住「两条路径都必须是空」。
+> **更正声明**：上一版这一节写的是
+> 「单条证据的兜底命中从 1 变 0，**state/score 不变**（n≤1 与 n=0 同档）」。
+> **这句话是错的。**
+> 它来自控制器修复单里的一句影响面判断，实现者原样抄进了报告；
+> 而报告**自己实测出来的输出**（`state/score now = 简历未证明 None`）
+> 就与这句散文矛盾 —— 把一次会把「部分满足」掉到「简历未证明」的
+> 可见行为变更说成无影响，比代码缺陷更危险。
+> 下面按实测表重写。
+
+#### 实测表（OLD→NEW）
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 文本兜底唯一命中（`text="熟悉Java开发"`、`signals=["Redis"]`） | 部分满足 / 2 | **简历未证明 / None** |
+| 能力名兜底唯一命中（`capability="Go"` /「Golang」） | 部分满足 / 2 | **简历未证明 / None** |
+| 一条真命中 + 一条兜底命中（`signals=["Redis"]`，证据一「使用 Redis 缓存订单数据」、证据二「熟悉Java开发经验…」） | 满足 / 4 | 部分满足 / 2 |
+| 门槛 `required_signals` **为空** + 能力名兜底 | 部分满足 / 2，`gate_state=通过` | 简历未证明 / None，**`gate_state=未提及`** |
+| 门槛 `required_signals` 非空 | 通过 | 通过（不变） |
+| 正常命中（`signals=["Java"]`，证据「使用 Java 开发订单系统」） | 部分满足 / 2 | 部分满足 / 2（不变） |
+
+复现方式（不是凭推理，是并排跑出来）：把 `6f783ed^` 的 `judging.py` 取成临时模块，
+与当前 `judging.py` 对同一组夹具各跑一遍 `match_evidence` + `judge_requirement`，
+逐行打印 `matched` / `state` / `score` / `gate_state`。上表与复审者的实测表**逐行一致**。
+
+#### 四条要点
+
+1. **state 与 score 都变** —— 不是「只影响跨过 `required_signals_hit=2` 的那类」。
+   根因在 `judging.judge_requirement`：
+
+   ```python
+   matched = match_evidence(requirement, evidences)
+   if not matched:
+       return _unproven_outcome(requirement, evidences)
+   ```
+
+   0 条命中**根本走不到** `apply_anchor_table`。
+   （`apply_anchor_table` 里 n≤1 与 n=0 同档这句话**本身没错** ——
+   但纯计算路径的最终 outcome **不经过那一层**：短路先返回「简历未证明」。）
+   所以凡是「唯一命中靠兜底」的要求：
+   **部分满足(score 1–2) → 简历未证明(score None)**，state 与 score 都变。
+2. **还有第四处可见变更：`gate_state` 的翻转。**
+   门槛 `required_signals` 为空时，`judge_gate` 判「`hits` 非空**或** `matched` 非空 → 通过」。
+   删掉兜底后 `matched` 变空，而 `required_signals` 为空时正向命中必然为空，
+   于是 `gate_state` 从 `通过` 翻成 `未提及`。
+   门槛 `required_signals` **非空**时不变（`judge_gate` 扫全部证据，不看 `matched`）。
+3. **方向是收紧**：命中数只可能变少，不会变多。
+4. **删掉上一版那句方向写反的断言**：
+   「改前可能被兜底捞成 1 个命中（**多半仍是「简历未证明」**…）」——
+   改前 1 命中进锚定表是「**部分满足**」(score 1 或 2)，不是「简历未证明」。
+
+### 候选集构成也在收缩（第二轮新增 —— 上一版报告没写这条）
+
+`build_candidates` 的两个来源是分开的：
+
+- `strict` 来自 `match_evidence`（信号词面命中）
+- `similar` 来自 `covered_ratio`（相似召回）
+
+删掉兜底后，一条原本**靠兜底**进 `strict` 的证据，
+可能**同时掉出 `strict`、又进不了 `similar`** ——
+因为 `covered_ratio` 也按词边界判，`go` 不覆盖 `golang`。
+
+实测（`capability="Go"`、证据「使用 Golang 重构网关」）：
+
+```
+改前: strict=['E01']  similar=[]   → 候选集 = ['E01']
+改后: strict=[]       similar=[]   → 候选集 = []
+```
+
+**后果：这条证据整条从模型视野里消失 —— 模型再也没机会否它。**
+纯计算路径上它同样从「有命中」变成「无命中」，
+所以**两条路径是同步收紧的** —— 「两条路径可比」这条约束**没有被破坏**。
+
+**这是面向用户的可见变更**：用户展开「可展开查看检索范围」时，
+检索轨迹里少了这条证据。方向是**更严**，不是漏搜 ——
+这条证据本来就没有任何信号命中。
 
 ### 什么时候会看到差别
 
-只在**信号一个字都没命中**的要求上：改前可能被兜底捞成 1 个命中（多半仍是「简历未证明」，
-但若还有别的证据凑到 2 个就升档），改后一律 0 命中。方向明确是收紧。
+- **唯一命中靠兜底的要求**（没有任何信号词面命中，
+  靠「要求原文整串」或「能力名裸子串」捞出那一次命中）：
+  改前「部分满足」(score 1–2)，改后「简历未证明」(score None)。
+- **兜底凑出了第 2 个命中**的要求：改前「满足 / 4」，改后「部分满足 / 2」。
+- **门槛 `required_signals` 为空**的要求：`gate_state` 由「通过」翻成「未提及」。
+- **候选集里靠兜底进来的证据**：从检索轨迹里消失（见上一节）。
+
+方向明确是收紧：命中数只可能变少，不会变多。
 
 ---
 
@@ -504,8 +568,11 @@ C: state/score = 满足 4 2        # 正常命中，未受影响
 
 ## 问题与顾虑
 
-1. **本轮改了纯计算路径的既有行为（有意为之）。** 影响面见上一节：
-   命中数只可能变少不会变多，state 只在 n 跨过 1↔2 时变、方向是收紧。
+1. **本轮改了纯计算路径的既有行为（有意为之）。** 影响面见「影响有多大」一节
+   （**第二轮已按实测重写**）：命中数只可能变少不会变多，方向是收紧；
+   但**「唯一命中靠兜底」的要求会从「部分满足」掉到「简历未证明」**，
+   门槛 `required_signals` 为空时 `gate_state` 由「通过」翻成「未提及」，
+   靠兜底进候选集的证据会从检索轨迹里消失。
    上线前若要保守，可考虑先只上模型路径那一侧的修复。
 2. **`_map_and_verify` 是新的内部函数** —— 计划里没有它。
    它是满足「公开两元组签名不许改」与「原因要可区分」两条约束的最小手段，
@@ -518,3 +585,135 @@ C: state/score = 满足 4 2        # 正常命中，未受影响
    **原因只在 `validate_citations` 的 `dropped` 里可见**。
    若将来需要「谁丢了哪个词、为什么」出现在 `map_signals` 的返回值里，
    需要再动公开形状 —— 本单按约束没动。
+
+---
+
+## 第二轮修复
+
+修复单：`.superpowers/sdd/task-5-fix2-brief.md`
+完整报告：`.superpowers/sdd/task-5-fix2-report.md`（副本：`.superpowers/sdd/task-5-fix-report-2.md`）
+
+**这一轮没有改判定逻辑。** 上一轮的 5 Important + 5 Minor 全部真修且经复审者独立变异验证。
+本轮只处理**报告层的影响面更正**与**两处测试/代码的小缺口**。
+
+### 触发原因
+
+控制器在上一轮修复单里写错了影响面判断
+（「命中数 0↔1 时 state/score 不变」），实现者原样复制进了两份报告。
+复审者指出：报告**自己实测出来的输出**（`state/score now = 简历未证明 None`）
+与散文结论矛盾 —— 把一次会把「部分满足」掉到「简历未证明」的可见行为变更
+说成无影响，比代码缺陷更危险。
+
+### I-1 —— 两份报告的「影响有多大」按实测重写
+
+已改：本文件上面的「### 影响有多大」一节，
+以及 `.superpowers/sdd/task-5-report.md` 末尾「## 评审修复轮」里的同一段（逐字副本）。
+两份报告的「问题与顾虑」第 1 条里同一句错误结论也一并改了。
+
+**核心更正**：原写「单条证据的兜底命中从 1 变 0，**state/score 不变**
+（n≤1 与 n=0 同档）」→ **这句是错的**。
+根因是 `judging.judge_requirement` 里的短路：
+
+```python
+matched = match_evidence(requirement, evidences)
+if not matched:
+    return _unproven_outcome(requirement, evidences)
+```
+
+0 条命中**根本走不到** `apply_anchor_table`。
+（`apply_anchor_table` 里 n≤1 与 n=0 同档这句话**本身没错** ——
+但纯计算路径的最终 outcome **不经过那一层**，短路先返回「简历未证明」。）
+
+**本轮独立复现的实测表**（把 `6f783ed^` 的 `judging.py` 取成临时模块，
+与当前 `judging.py` 并排跑同一组夹具；与复审者的表**逐行一致**）：
+
+| 场景 | 改前 | 改后 |
+|---|---|---|
+| 文本兜底唯一命中（`text="熟悉Java开发"`、`signals=["Redis"]`） | 部分满足 / 2 | **简历未证明 / None** |
+| 能力名兜底唯一命中（`capability="Go"` /「Golang」） | 部分满足 / 2 | **简历未证明 / None** |
+| 一条真命中 + 一条兜底命中 | 满足 / 4 | 部分满足 / 2 |
+| 门槛 `required_signals` **为空** + 能力名兜底 | 部分满足 / 2，`gate_state=通过` | 简历未证明 / None，**`gate_state=未提及`** |
+| 门槛 `required_signals` 非空 | 通过 | 通过（不变） |
+| 正常命中 | 部分满足 / 2 | 部分满足 / 2（不变） |
+
+四条要点：① **state 与 score 都变**，不是「只影响跨过 `required_signals_hit=2` 的那类」；
+② **第四处可见变更：`gate_state` 的翻转**（门槛 `required_signals` 为空时 通过 → 未提及）；
+③ 方向是**收紧**，命中数只可能变少不会变多；
+④ 删掉方向写反的那句断言（改前 1 命中是「**部分满足**」score 1–2，不是「简历未证明」）。
+
+### I-2 —— 候选集构成也在收缩（上一份报告漏写的一条）
+
+`build_candidates` 的 `strict` 来自 `match_evidence`，`similar` 来自 `covered_ratio`。
+删掉兜底后，一条原本**靠兜底**进 `strict` 的证据，
+可能**同时掉出 `strict`、又进不了 `similar`**（`covered_ratio` 也按词边界判，
+`go` 不覆盖 `golang`）：
+
+```
+改前: strict=['E01']  similar=[]   → 候选集 = ['E01']
+改后: strict=[]       similar=[]   → 候选集 = []
+```
+
+**后果：这条证据整条从模型视野里消失 —— 模型再也没机会否它。**
+两条路径**同步收紧**，所以「两条路径可比」这条约束**没有被破坏**。
+这是**面向用户的可见变更**：用户展开「可展开查看检索范围」时，
+检索轨迹里少了这条证据；方向是**更严**，不是漏搜。
+
+### M-1 —— 两条空断言补上正例咬合力
+
+- `test_judging.py::test_hit_set_is_a_subset_after_text_fallback_removal` ——
+  加 `assert matched == []`（该夹具对**两条**兜底都敏感），并补**正例**
+  （三信号 `{Java, Spring, MySQL}`：命中集非空，逐项 ∈ `effective_signals(req)`）。
+- `test_model_judging.py::test_both_paths_are_empty_for_go_in_golang` ——
+  补「文本兜底」子用例（两条路径都空）+ **正例**（纯计算路径与模型路径的
+  命中集非空且都落在信号全集内）。
+
+**变异检查**：把两条兜底**任选一条**加回 `match_evidence`，
+这两条测试**都变红**（实测两次，各 `2 failed`；两次的断言细节分别是
+`hit_signals=['熟悉Java开发']` 与 `hit_signals=['Go']`）。改回 → 全绿。
+
+### M-3 —— 重复 `ev_code` 的否决条目补上 `hit_signals`
+
+`model_judging.py` 的 `validate_citations`：重复那条记进 `rejected` 时
+**没带** `hit_signals` —— 它既没进 `accepted` 也没进 `dropped`，
+在检索轨迹里彻底消失。现在补上 `"hit_signals": list(item.hit_signals)`。
+**返回形状未变**（仍是 `(accepted, rejected, dropped)` 三元组），
+变的是 `rejected` 里那条 dict 的 key 集合。新增用例
+`test_duplicate_rejected_entry_keeps_its_hit_signals` 钉住这个字段。
+
+### M-4 —— `map_signals` docstring 补一句
+
+docstring 补「**生产路径走 `_map_and_verify`（要 reason 时用它）；
+本函数是保留的公开两元组入口**」。**函数没删，公开签名没动。**
+
+### 测试结果（实际输出）
+
+```
+$ cd backend && .venv/Scripts/python.exe -m pytest -q
+439 passed, 6 warnings in 6.90s
+```
+
+基线对照（`-k "not test_duplicate_rejected_entry_keeps_its_hit_signals"`）：
+**438 passed, 1 deselected, 6 warnings**。差值 1 = 本轮新增的那一条。
+分文件：`test_judging.py` 57 passed、`test_model_judging.py` 80 passed。
+6 条 warning 仍是 pydantic / fastapi 的既有弃用告警，本轮未引入新告警。
+
+### 本轮改动的文件
+
+- `backend/app/services/model_judging.py` —— M-3、M-4、`validate_citations` docstring。
+- `backend/tests/test_judging.py` —— M-1。
+- `backend/tests/test_model_judging.py` —— M-1、M-3（新增 1 条）。
+- `.superpowers/sdd/task-5-fix-report.md` —— I-1 + I-2 的影响面重写 + 本节。
+- `.superpowers/sdd/task-5-report.md` —— I-1 + I-2 的影响面重写。
+
+**未触碰**：`backend/app/services/judging.py`（本轮**零改动**，只做变异检查后改回）、
+`docs/`、`.superpowers/sdd/progress.md`、`anchors.py` / `scoring.py` /
+`vocabulary.py` / `judge_gate`。
+
+### 遗留
+
+1. 上一轮的错误结论已进 git 历史（`6f783ed` 的正文），改不掉 —— 本轮提交信息里带了更正。
+2. 影响面是**用户可见**的（见上），方向是收紧，但**不是零影响**。
+3. **候选集收缩只做了报告更正，没加测试钉住**（修复单未要求），
+   `build_candidates` 的候选集构成目前也没有专门用例。
+4. M-3 改的是 `rejected` 里 dict 的 key 集合；`validate_citations` **尚未被生产代码调用**
+   （Task 6/7 才接线），当前没有下游受影响。
