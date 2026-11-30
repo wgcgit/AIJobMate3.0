@@ -13,6 +13,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.evidence import EvidenceBlock  # noqa: E402
 from app.services.judging import (  # noqa: E402
+    SIMILAR_RECALL_K,
+    build_candidates,
+    effective_signals,
     judge_requirement,
     match_evidence,
 )
@@ -417,3 +420,97 @@ class TestCopy:
         ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统")
         out = judge_requirement(_req(), [ev])
         assert "证据" in out.reason
+
+
+# ---------------------------------------------------------------- 候选集
+
+
+class TestCandidateSet:
+    """候选集 = 严格命中 ∪ 词面相似 Top-K。
+
+    **为什么要有相似召回**
+    信号是词表派生的复合短语（「Java开发」），
+    简历写的是「使用 Java 与 Spring Boot 搭建下单链路」——
+    严格匹配一个都命中不了，那条要求直接判未证明，模型连看都没机会看。
+
+    注：判定层的信号匹配早就是词项级的（见 `TestSignalMatching`），
+    「Java开发」这类复合信号现在能被严格匹配捞到。
+    所以下面「严格命中为空」的场景用的是**信号词项与证据毫无重叠**的要求，
+    这才是相似召回真正要救的缺口。
+    """
+
+    def test_strict_hit_goes_to_strict(self):
+        req = _req(signals=["Java"])
+        ev = _ev(quote="使用 Java 开发订单系统")
+        cands = build_candidates(req, [ev])
+        assert [m.evidence.ev_code for m in cands.strict] == ["E01"]
+        assert cands.similar == []
+
+    def test_similar_recall_when_strict_misses(self):
+        """严格命中为空时，相似召回把「差一点」的证据捞回来。
+
+        信号「Docker」与证据毫无词项重叠 → 严格匹配不上；
+        但要求原文说「Kubernetes 集群运维」，证据里写了 Kubernetes → 召回来。
+        """
+        req = _req(signals=["Docker"], text="熟悉 Kubernetes 集群运维")
+        ev = _ev(quote="搭建了 Kubernetes 集群")
+        cands = build_candidates(req, [ev])
+        assert cands.strict == []
+        assert len(cands.similar) == 1
+        assert cands.similar[0].evidence.ev_code == "E01"
+
+    def test_similar_recall_does_not_duplicate_strict(self):
+        """已经在严格命中里的证据不重复出现在相似召回里。
+
+        这里让两种来源同时存在：E01 命中信号「Docker」→ 严格；
+        E02 只命中要求原文里的「Java」→ 只能靠相似召回捞进来。
+        """
+        req = _req(signals=["Docker"], text="熟悉 Java 开发")
+        a = _ev(code="E01", quote="使用 Docker 部署服务")
+        b = _ev(code="E02", quote="使用 Java 开发订单系统")
+        cands = build_candidates(req, [a, b])
+        assert [m.evidence.ev_code for m in cands.strict] == ["E01"]
+        assert "E01" not in [m.evidence.ev_code for m in cands.similar]
+        assert "E02" in [m.evidence.ev_code for m in cands.similar]
+
+    def test_similar_recall_is_capped(self):
+        """召回条数封顶 —— 不相关经历不能一股脑塞给模型。"""
+        req = _req(signals=["Docker"], text="熟悉 Java 后端开发")
+        evs = [_ev(code=f"E{i:02d}", quote=f"使用 Java 搭服务 {i}") for i in range(1, 9)]
+        cands = build_candidates(req, evs)
+        assert len(cands.similar) == SIMILAR_RECALL_K
+
+    def test_unrelated_evidence_is_not_recalled(self):
+        """毫不相干的证据不该被捞进来 —— 相似召回要有底线。"""
+        req = _req(signals=["Kubernetes"])
+        ev = _ev(quote="负责公司前台页面的 CSS 样式调整")
+        cands = build_candidates(req, [ev])
+        assert cands.strict == []
+        assert cands.similar == []
+
+    def test_all_keeps_strict_before_similar(self):
+        req = _req(signals=["Java", "Kubernetes"])
+        a = _ev(code="E01", quote="使用 Kubernetes 做编排")
+        b = _ev(code="E02", quote="使用 Java 写服务")
+        cands = build_candidates(req, [a, b])
+        assert cands.codes()[0] == "E01"
+
+
+class TestEffectiveSignals:
+    """信号全集只有一份 —— 两条路径必须用同一份。"""
+
+    def test_includes_requirement_signals(self):
+        req = _req(signals=["Java", "Spring"])
+        assert effective_signals(req) == ["Java", "Spring"]
+
+    def test_includes_gate_required_signals(self):
+        """门槛的正向信号也要算数 —— 否则门槛恒为「未提及」。"""
+        req = _req(signals=["Java"], is_gate=True,
+                   gate_rule={"required_signals": ["本科及以上学历"]})
+        assert "本科及以上学历" in effective_signals(req)
+
+    def test_no_duplicates(self):
+        req = _req(signals=["Java", "Spring"], is_gate=True,
+                   gate_rule={"required_signals": ["Java", "本科"]})
+        sigs = effective_signals(req)
+        assert len(sigs) == len(set(sigs))

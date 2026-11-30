@@ -37,6 +37,7 @@ from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import (
     contains_signal,
+    covered_ratio,
     normalize_for_match,
     normalize_text,
     query_terms,
@@ -100,6 +101,34 @@ class MatchedEvidence:
     is_stale: bool
 
 
+def effective_signals(requirement: StructuredRequirement) -> List[str]:
+    """这条要求判定时实际可用的信号全集。
+
+    **两条路径必须用同一份。** 纯计算路径（`match_evidence`）与模型路径
+    （把模型报来的信号映射回规范写法）如果用不同的信号列表，
+    同一次评分里「模型判的」和「降级判的」会给出不同的命中数 ——
+    那不是降级，那是换了一套口径。
+
+    三部分：
+    1. 词表回填的 `signals`（对齐阶段写的）
+    2. 门槛的 `required_signals` —— 门槛项的正向信号也参与匹配，
+       否则门槛要求的证据（如「本科学历」）永远匹配不上，门槛恒为「未提及」
+    3. 能力名 —— 能力名直接出现在证据里也算命中
+    """
+    signals: List[str] = []
+    for s in (requirement.signals or []):
+        if s and s not in signals:
+            signals.append(s)
+    if requirement.is_gate and requirement.gate_rule:
+        for s in requirement.gate_rule.get("required_signals") or []:
+            if s and s not in signals:
+                signals.append(s)
+    cap = requirement.capability
+    if cap and cap not in signals:
+        signals.append(cap)
+    return signals
+
+
 def match_evidence(
     requirement: StructuredRequirement,
     evidences: Sequence[EvidenceBlock],
@@ -109,14 +138,9 @@ def match_evidence(
     命中判据：证据的 tech / action / raw_quote 中包含要求的信号，
     或包含要求的能力名（归一后）。
 
-    门槛项的正向信号（gate_rule.required_signals）也参与匹配 ——
-    否则门槛要求的证据（如「本科学历」）永远匹配不上，门槛恒为「未提及」。
+    信号全集统一由 `effective_signals` 给 —— 与模型路径共用一份。
     """
-    signals = list(requirement.signals or [])
-    if requirement.is_gate and requirement.gate_rule:
-        for s in requirement.gate_rule.get("required_signals") or []:
-            if s and s not in signals:
-                signals.append(s)
+    signals = effective_signals(requirement)
     capability = normalize_text(requirement.capability or "")
     text = normalize_text(requirement.text)
 
@@ -148,6 +172,85 @@ def match_evidence(
             is_stale=bool(tr.get("all_before_5y", False)),
         ))
     return matched
+
+
+# 相似召回的条数上限。
+#
+# 5 条是权衡出来的：太少救不回「差一点」的证据，
+# 太多会把不相关的经历塞给模型，模型要一条条否，提示词也变长。
+SIMILAR_RECALL_K = 5
+
+
+@dataclass
+class CandidateSet:
+    """候选证据集 —— 送进模型判定的范围
+
+    **两个来源，分开记**
+
+    - `strict`：信号词面命中的（`match_evidence` 的结果）
+    - `similar`：词面相似度召回的
+
+    分开记是因为检索轨迹要诚实：
+    用户要能看到「哪些是搜到的、哪些是相似召回的、模型自己否了哪些」。
+    """
+
+    strict: List[MatchedEvidence] = field(default_factory=list)
+    similar: List[MatchedEvidence] = field(default_factory=list)
+
+    @property
+    def all(self) -> List[MatchedEvidence]:
+        return self.strict + self.similar
+
+    def codes(self) -> List[str]:
+        return [m.evidence.ev_code for m in self.all]
+
+
+def build_candidates(
+    requirement: StructuredRequirement,
+    evidences: Sequence[EvidenceBlock],
+    similar_k: int = SIMILAR_RECALL_K,
+) -> CandidateSet:
+    """组候选集：严格命中 ∪ 词面相似 Top-K。
+
+    **为什么要有相似召回**
+    信号是词表派生的复合短语（「Java开发」），
+    简历写的是「使用 Java 与 Spring Boot 搭建下单链路」——
+    严格匹配一个都命中不了，那条要求直接判未证明，模型连看都没机会看。
+
+    相似召回把「差一点」的证据送到模型面前，模型仍然可以否掉它 ——
+    候选集不是「放宽标准」，只是「把门开大一点，让模型自己判」。
+    """
+    strict = match_evidence(requirement, evidences)
+    strict_codes = {m.evidence.ev_code for m in strict}
+
+    query = normalize_for_match(requirement.capability or requirement.text)
+    terms = query_terms(query)
+
+    scored: List[Tuple[float, MatchedEvidence]] = []
+    for ev in evidences:
+        if ev.ev_code in strict_codes:
+            continue
+        hay = normalize_for_match(" ".join(filter(None, [
+            ev.raw_quote, ev.action or "", ev.tech or "",
+        ])))
+        ratio = covered_ratio(query, hay, terms)
+        if ratio <= 0:
+            continue
+        tr = ev.time_range or {}
+        scored.append((ratio, MatchedEvidence(
+            evidence=ev,
+            # 相似召回只负责把证据送到模型面前 —— 到底命中哪几个信号，
+            # 由模型判。字符串匹配器说了不算。
+            hit_signals=[],
+            signal_count=0,
+            is_recent=bool(tr.get("recent_3y")),
+            is_stale=bool(tr.get("all_before_5y")),
+        )))
+
+    # 排序：覆盖率高的在前；同分按 ev_code 排，保证可复现
+    scored.sort(key=lambda pair: (-pair[0], pair[1].evidence.ev_code))
+    similar = [m for _ratio, m in scored[:similar_k]]
+    return CandidateSet(strict=strict, similar=similar)
 
 
 def judge_requirement(
