@@ -176,6 +176,8 @@ def sample_once(
     `sampled_codes` 限定哪些条走 `judge_fn`：
     `None` 表示不限定（全部项都可走 `judge_fn`），
     给了就只允许其中的条走 —— **成本在那儿**，未采样的项走纯计算。
+    **空列表 `[]` 与 `None` 不同**：`[]` 表示**一条都不走模型**，
+    `None` 才是全部都走。两个空值语义不同，别混。
     """
     evs, anchor_order = _perturb(evidences, seed)
 

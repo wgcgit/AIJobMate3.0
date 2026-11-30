@@ -395,6 +395,32 @@ class TestSampleOnce:
         out = sample_once([_req("R01")], [_ev()], 1000)
         assert out.scores["R01"] == 2
 
+    def test_empty_sampled_codes_means_none_reach_the_judge_fn(self):
+        """空列表 `[]` ≠ `None`：`[]` 表示一条都不走模型。
+
+        这条要有测试锁住 —— Task 8 复审的变异（把 `[]` 当作 `None`）
+        曾经让 28 条用例全绿：语义当时是对的，但没人盯着。
+        """
+        calls = []
+        out = sample_once(
+            [_req("R01")], [_ev()], 1000,
+            judge_fn=self._judge_fn(calls),
+            sampled_codes=[],
+        )
+        assert calls == []
+        # 纯计算：命中 1 个信号 → 部分满足 2 分（不是 judge_fn 那个值）
+        assert out.scores["R01"] == 2
+
+    def test_none_sampled_codes_means_all_reach_the_judge_fn(self):
+        """`None` 才是「不限定」—— 全部项都可以走模型。"""
+        calls = []
+        sample_once(
+            [_req("R01"), _req("R02")], [_ev()], 1000,
+            judge_fn=self._judge_fn(calls),
+            sampled_codes=None,
+        )
+        assert calls == ["R01", "R02"]
+
     def test_legacy_call_signature_still_works(self):
         """老调用（位置参数 + required_signals_hit）照样能用。"""
         out = sample_once([_req("R01")], [_ev()], 1000, 2)
