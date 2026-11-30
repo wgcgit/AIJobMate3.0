@@ -764,8 +764,10 @@ class TestUnionSignalCount:
         取最大值会算成 1，把满足判成部分满足 —— 白扣一档。
         """
         req = _req(signals=["Java", "Spring"])
-        a = _ev(code="E01", quote="使用 Java 开发订单系统")
-        b = _ev(code="E02", quote="用 Spring Boot 搭建服务")
+        # ⚠️ s=5 需要「有量化或规模达标」—— 两条证据都得带量化，
+        # 否则锚定表给的是 4 分。
+        a = _ev(code="E01", quote="使用 Java 开发订单系统", quant="日均 200 万单")
+        b = _ev(code="E02", quote="用 Spring Boot 搭建服务", quant="延迟降 40%")
         out = judge_requirement(req, [a, b])
         assert out.hit_signal_count == 2
         assert out.state == "满足"
