@@ -330,13 +330,14 @@ def run_analysis(
     meter = getattr(llm, "meter", None)
     if meter:
         result.llm_calls = meter.calls
-        # PRD §性能与成本：超过 40 次就标 high_cost（并据此不写缓存）。
+        # PRD §性能与成本：超过 40 次就标 high_cost（该标记会写进报告快照）。
         # 之前取的是 over_budget（>60），于是这个标记在正常跑时永远不亮。
         result.high_cost = meter.high_cost
         if meter.over_budget:
             result.degraded = True
             result.notes.append(
-                f"LLM 调用 {meter.calls} 次，超出预算 {meter.budget}，本次结果标记为降级"
+                f"LLM 调用 {meter.calls} 次（预算 {meter.budget}），"
+                f"预算已耗尽，本次结果标记为降级"
             )
 
     return result

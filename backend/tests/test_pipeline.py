@@ -373,6 +373,35 @@ class TestCostGuardrails:
         assert meter.near_budget is True
         assert LLMBudgetExceeded is not None
 
+    def test_refused_call_marks_degraded(self):
+        """预算被拒过一次 → 标记降级。
+
+        这段以前是死代码：`over_budget` 是 `calls > budget`，
+        而 `try_call` 在 `calls >= budget` 时就拒绝，正常路径下永远到不了 61。
+        现在拒绝会留痕（`_refused`），于是降级这一级真的能踩到。
+        """
+        class RefusedLLM(FakeLLM):
+            def __init__(self, **kw):
+                super().__init__(**kw)
+                self.meter.calls = 60  # 预算正好用满
+
+            def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
+                self.meter.try_call()  # 被拒 → _refused = True
+                self.calls += 1
+                if "拆解成结构化的要求清单" in system:
+                    return self._structuring
+                if "抽取**可验证的证据**" in system:
+                    return self._evidence
+                raise AssertionError(f"未预期的调用：{system[:60]}")
+
+        llm = RefusedLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm)
+        assert llm.meter.calls == 60
+        assert llm.meter.over_budget is True
+        assert r.degraded is True
+        assert any("预算已耗尽" in n for n in r.notes), r.notes
+        assert not any("超出预算" in n for n in r.notes), r.notes
+
 
 # ---------------------------------------------------------------- 可复现
 

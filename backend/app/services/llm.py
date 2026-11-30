@@ -80,9 +80,30 @@ class CallMeter:
     budget: int = 60
     warn_at: int = 45
     no_cache_at: int = 40
-    _lock: threading.Lock = field(
-        default_factory=threading.Lock, repr=False, compare=False
-    )
+    _refused: bool = field(default=False, init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        """给每个实例配一把自己的锁。
+
+        **锁刻意不是 dataclass 字段。** 字段会被 `dataclasses.asdict` 递归
+        `deepcopy`，而 `threading.Lock` 不可 pickle —— 直接 `TypeError`；
+        字段还是 `init=True` 时 `dataclasses.replace()` 会把原对象的锁
+        原样传下去，于是新旧两个 meter 共用一把锁。
+
+        放在实例属性里，`__post_init__` 每建一个对象就配一把新锁，
+        `replace()` 走的是 `__init__`，自然也是新锁。
+        """
+        self._lock = threading.Lock()
+
+    def __getstate__(self) -> dict:
+        """`copy.deepcopy` / `pickle` 时不带锁（锁不可 pickle）。"""
+        state = self.__dict__.copy()
+        state.pop("_lock", None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        self._lock = threading.Lock()
 
     @property
     def elapsed(self) -> float:
@@ -90,8 +111,21 @@ class CallMeter:
 
     @property
     def over_budget(self) -> bool:
+        """**超预算 = 要么已经用超了（`calls > budget`），要么有一次调用因为预算用尽被拒绝（`_refused`）。**
+
+        之前只有 `calls > budget` 一个口径，于是走 `try_call()` 的正常路径下
+        它**恒为假** —— `try_call` 在 `calls >= budget` 时就拒绝，`calls` 到不了 61。
+        `analysis.py` 里「超预算 → 降级」那段因此成了死代码。
+
+        现在用拒绝标志补上另一半：
+        - 正好用满 `budget` 次、一次都没被拒 → **假**（不误标降级）
+        - 需要第 `budget + 1` 次而被拒 → **真**（预算确实耗尽了）
+        - `record()` 把 `calls` 推过 `budget` → **真**（已经用超了）
+
+        一个口径，一种含义：「预算耗尽」。
+        """
         with self._lock:
-            return self.calls > self.budget
+            return self.calls > self.budget or self._refused
 
     @property
     def near_budget(self) -> bool:
@@ -117,19 +151,18 @@ class CallMeter:
         N 个线程可能同时通过检查，于是超预算 N 次。
 
         **语义：最多放行 `budget` 次调用。** `calls >= budget` 就拒绝，
-        所以第 61 次（预算 60）在发出前就被挡下。
+        所以第 61 次（预算 60）在**发出请求之前**就被挡下，
+        **被拒的这一次不占名额**（`calls` 不变），也不会有 token 用量。
 
-        **与 `over_budget` 的关系**：`over_budget` 是 `calls > budget`，
-        保留旧语义不动 —— `tests/test_pipeline.py::test_over_budget_marks_degraded`
-        直接把 `meter.calls` 设成 61 来断言它。走 `try_call()` 的正常路径下
-        `calls` 不会超过 `budget`，所以 `over_budget` 平时恒为假；
-        预算耗尽的表现变成了**这一次调用抛 `LLMBudgetExceeded`**，
-        由调用方兜底（逐项判定那边就是单条退回纯计算）。
+        **拒绝会留痕。** 被拒时置 `_refused = True`，
+        于是 `over_budget` 为真 —— 「预算耗尽」不再只是这一次抛出的
+        `LLMBudgetExceeded`，而是一个查得到的状态。
 
-        返回 True 表示名额已占；False 表示已超预算。
+        返回 True 表示名额已占；False 表示预算已耗尽、这次调用被拒。
         """
         with self._lock:
             if self.calls >= self.budget:
+                self._refused = True
                 return False
             self.calls += 1
             return True
@@ -169,16 +202,35 @@ class CallMeter:
             self.cached += 1
 
     def to_dict(self) -> dict:
+        """快照。**整把锁内取值** —— 否则各字段可能来自不同的时刻（撕裂的快照）。
+
+        注意：这里**不能**直接用 `self.over_budget` / `self.near_budget` /
+        `self.high_cost` —— 那些 property 自己会拿锁，而 `threading.Lock`
+        不可重入，同一线程再拿一次就是**自死锁**。
+        所以在同一个 `with self._lock:` 里读原始字段，就地算出三个标志。
+        """
+        with self._lock:
+            calls = self.calls
+            cached = self.cached
+            prompt_tokens = self.prompt_tokens
+            completion_tokens = self.completion_tokens
+            refused = self._refused
+            over_budget = calls > self.budget or refused
+            near_budget = calls >= self.warn_at
+            high_cost = calls > self.no_cache_at
+            elapsed = time.monotonic() - self.started_at
+            budget = self.budget
         return {
-            "calls": self.calls,
-            "cached": self.cached,
-            "prompt_tokens": self.prompt_tokens,
-            "completion_tokens": self.completion_tokens,
-            "elapsed_seconds": round(self.elapsed, 2),
-            "over_budget": self.over_budget,
-            "near_budget": self.near_budget,
-            "high_cost": self.high_cost,
-            "budget": self.budget,
+            "calls": calls,
+            "cached": cached,
+            "prompt_tokens": prompt_tokens,
+            "completion_tokens": completion_tokens,
+            "elapsed_seconds": round(elapsed, 2),
+            "over_budget": over_budget,
+            "near_budget": near_budget,
+            "high_cost": high_cost,
+            "budget": budget,
+            "refused": refused,
         }
 
 
@@ -318,13 +370,15 @@ class LLMClient:
     ) -> Any:
         """调用模型并要求返回 JSON。
 
-        超预算抛 LLMBudgetExceeded；超时抛 LLMTimeout。
+        超预算抛 LLMBudgetExceeded（**在发出请求之前**抛，模型没被调用）；
+        超时抛 LLMTimeout。
+
+        名额在发起调用前就占掉 —— 检查与计数必须在同一个锁里，
+        否则并发下会超预算。
         """
-        # 名额在发起调用前就占掉 —— 检查与计数必须在同一个锁里，
-        # 否则并发下会超预算。
         if not self.meter.try_call():
             raise LLMBudgetExceeded(
-                f"已用 {self.meter.calls} 次调用，超出预算 {self.meter.budget}"
+                f"LLM 调用预算已耗尽（已用 {self.meter.calls} 次，预算 {self.meter.budget}）"
             )
 
         parts = [system]
