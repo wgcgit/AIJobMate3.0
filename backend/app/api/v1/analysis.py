@@ -259,20 +259,17 @@ async def _run_analysis_task(key: str, db: Session) -> None:
 
             result = await asyncio.to_thread(
                 run_analysis,
-                task["jd_text"],
-                task["resume_text"],
-                llm,
-                index,
-                None,          # user_coefficients
-                0.0,           # alpha
-                None,          # band_thresholds
-                False,         # band_enabled
-                sync_progress,
+                jd_text=task["jd_text"],
+                resume_text=task["resume_text"],
+                llm=llm,
+                index=index,
+                user_coefficients=None,
+                alpha=0.0,
+                band_thresholds=None,
+                band_enabled=False,
+                stability_enabled=True,
+                progress=sync_progress,
             )
-
-            task["status"] = "对齐中"
-            _publish(key, {"type": "progress", "stage": "judging", "completed": 0,
-                           "total": len(result.requirements), "message": "正在逐项核对"})
 
             report_id = await asyncio.to_thread(
                 persist_analysis,
@@ -289,6 +286,7 @@ async def _run_analysis_task(key: str, db: Session) -> None:
                 "report_id": report_id,
                 "score": result.aggregate.score if result.aggregate else None,
                 "coverage": result.aggregate.coverage if result.aggregate else None,
+                "stability": result.stability.to_dict() if result.stability else None,
             })
         except Exception as e:  # noqa: BLE001
             task["status"] = "失败"
@@ -549,13 +547,24 @@ async def get_report(
         gate_conclusion = "可投"
 
     coverage = report.coverage or 0.0
+
+    # 分数区间：低稳定时给用户一个范围，而不是一个假装精确的单点。
+    #
+    # 稳定性报告里的 `scores` 是各轮采样的总分。
+    # 只有低稳定（极差超阈值）时才把区间给出去 ——
+    # 稳定的分数给区间没有意义，反而像在掩饰精度。
+    score_range: Optional[List[float]] = None
+    stab = report.stability or {}
+    if stab.get("low") and stab.get("scores"):
+        vals = [float(v) for v in stab["scores"]]
+        score_range = [min(vals), max(vals)]
+
     return ReportResponse(
         report_id=report.id,
         job_id=job_id,
         status="完成",
         score=report.score,
-        score_range=(report.stability or {}).get("range") if report.stability else None,
-        coverage=coverage,
+        score_range=score_range,
         band=report.band,
         band_enabled=bool(report.band),
         gate_conclusion=gate_conclusion,

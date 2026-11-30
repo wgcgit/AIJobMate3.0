@@ -475,12 +475,6 @@ class VocabularyIndex:
                 if sim > 0:
                     offer(Candidate(e.id, e.name, e.family_id, sim, "vector", "",
                                     f"向量余弦 {sim:.3f}"))
-            # vector
-            if vector is not None and e.vector:
-                sim = cosine(vector, e.vector)
-                if sim > 0:
-                    offer(Candidate(e.id, e.name, e.family_id, sim, "vector", "",
-                                    f"向量余弦 {sim:.3f}"))
 
         out = [c for c in best.values() if c.score >= 0.0]
         return out

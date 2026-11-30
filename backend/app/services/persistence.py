@@ -128,7 +128,7 @@ def persist_analysis(
         score=agg.score if agg else None,
         coverage=agg.coverage if agg else 0.0,
         band=result.band,
-        stability=None,
+        stability=result.stability.to_dict() if result.stability else None,
         high_cost=1 if result.high_cost else 0,
         degraded=1 if result.degraded else 0,
         version="3.1",

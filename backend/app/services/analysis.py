@@ -38,10 +38,26 @@ from app.services.structuring import (
     requirement_set_hash,
     structure_jd,
 )
+from app.services.stability import (
+    StabilityReport,
+    run_stability,
+    select_sampled_codes,
+)
 from app.services.vocabulary import TagEntry, VocabularyIndex
 
 # 进度回调：(阶段, 已完成, 总数, 提示)
 ProgressFn = Callable[[str, int, int, str], None]
+
+
+def _state_from_score(score: Optional[int]) -> str:
+    """由分数反推状态。
+
+    PRD §三态判定要求 state 与 score 一一对应（满足↔{3,4,5}，
+    部分满足↔{1,2}，未证明↔null），所以两处必须同步改。
+    """
+    if not score:
+        return "简历未证明"
+    return "满足" if score >= 3 else "部分满足"
 
 
 @dataclass
@@ -59,6 +75,7 @@ class AnalysisResult:
     jd_hash: str = ""
     resume_hash: str = ""
     requirement_set_hash: str = ""
+    stability: Optional[StabilityReport] = None
     llm_calls: int = 0
     high_cost: bool = False
     degraded: bool = False
@@ -83,6 +100,7 @@ def run_analysis(
     alpha: float = 0.0,
     band_thresholds: Optional[Dict[str, float]] = None,
     band_enabled: bool = False,
+    stability_enabled: bool = True,
     progress: Optional[ProgressFn] = None,
 ) -> AnalysisResult:
     """跑完整条评分链路。
@@ -91,6 +109,7 @@ def run_analysis(
     - user_coefficients: {req_code: 系数}，用户对权重的调整（只作用于非门槛非 must）
     - alpha: 岗位族先验的混入系数。锚定集未达标时恒为 0（PRD §权重第 1 条）
     - band_enabled: 分档开关。锚定集达标前必须为 False
+    - stability_enabled: 是否跑稳定性采样（PRD §稳定性）
     """
     def report(stage: str, done: int, total: int, msg: str = ""):
         if progress:
@@ -171,7 +190,59 @@ def run_analysis(
         report("judging", i + 1, total, f"正在核对第 {i + 1} 项，共 {total} 项")
     result.judgements = judgements
 
-    # ---- 6. 聚合
+    # ---- 6. 稳定性采样（PRD §稳定性）
+    # must 项与权重前三项采样三次取中位数；分数近档位线时加采到五次；
+    # 极差超 8 分标低稳定、档位改区间。
+    if stability_enabled:
+        report("stability", 0, 1, "正在做稳定性采样")
+
+        def aggregate_fn(sample_scores: Dict[str, int]) -> float:
+            """用某一轮采样的 s 聚合出总分（采样层不必知道聚合规则）"""
+            jr = [
+                JudgementResult(
+                    req_code=r.req_code,
+                    level=r.level,
+                    weight=w,
+                    state=_state_from_score(sample_scores.get(r.req_code, 0)),
+                    score=sample_scores.get(r.req_code) or None,
+                    gate_state=j.gate_state,
+                    is_gate=r.is_gate,
+                )
+                for r, w, j in zip(requirements, weights, judgements)
+            ]
+            a = aggregate(jr, weights, levels, coverage_floor=settings.COVERAGE_FLOOR)
+            return a.score if a.score is not None else 0.0
+
+        sampled_codes = select_sampled_codes(requirements, weights)
+
+        stab_report, median_scores = run_stability(
+            requirements,
+            evidences,
+            aggregate_fn=aggregate_fn,
+            sampled_codes=sampled_codes,
+            band_thresholds=band_thresholds,
+            band_enabled=band_enabled,
+            required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+        )
+        result.stability = stab_report
+        result.notes.append(stab_report.note)
+
+        # 用采样后的分数替换判定结果 —— 这才是「实际采用」的那一份。
+        # 只替换 PRD 点名的项：must 项与权重前三项。
+        for j in judgements:
+            if j.req_code not in set(sampled_codes):
+                continue
+            m = median_scores.get(j.req_code)
+            if m is None or m == j.score:
+                continue
+            # 分数变了，状态必须跟着变，否则落库校验器（state↔score 一一对应）会拦下。
+            # 采样用 0 表示「未证明」，落库要用 None —— PRD §三态判定要求未证明 ↔ null。
+            j.score = m if m > 0 else None
+            j.state = _state_from_score(m)
+    else:
+        result.stability = StabilityReport(note="未启用稳定性采样")
+
+    # ---- 7. 聚合
     report("aggregating", 0, 1, "正在生成结论")
     jresults = [
         JudgementResult(
@@ -191,12 +262,12 @@ def run_analysis(
     result.band_enabled = band_enabled and agg.score is not None
     report("aggregating", 1, 1, "结论已生成")
 
-    # ---- 7. 哈希
+    # ---- 8. 哈希
     result.jd_hash = jd_hash(jd_text)
     result.resume_hash = resume_hash(resume_text)
     result.requirement_set_hash = requirement_set_hash(requirements)
 
-    # ---- 8. 成本
+    # ---- 9. 成本
     meter = getattr(llm, "meter", None)
     if meter:
         result.llm_calls = meter.calls

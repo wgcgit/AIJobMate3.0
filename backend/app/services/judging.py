@@ -27,6 +27,13 @@ from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import contains_signal, normalize_for_match, normalize_text
 
+# 锚点属性的默认查阅顺序：角色 → 时间新旧 → 命中信号数
+#
+# PRD §三态判定前置：「命中证据按 role 取最高者（主导 > 参与 > 旁观），
+# time_range 取最近者。」所以角色第一、时间第二。
+# 信号数放最后，只是为了在角色与时间都相同时挑证据更全的那一条。
+DEFAULT_ANCHOR_ORDER = ("role", "recent", "signals")
+
 # 信号命中判定：查询串与信号短语互相包含即算命中
 def hit_signals(query: str, signals: Sequence[str]) -> List[str]:
     """查询串命中了哪些证据信号。
@@ -125,10 +132,15 @@ def judge_requirement(
     requirement: StructuredRequirement,
     evidences: Sequence[EvidenceBlock],
     required_signals_hit: int = 2,
+    anchor_order: Optional[Sequence[str]] = None,
 ) -> JudgementOutcome:
     """对一条要求做判定。
 
     严格按 PRD 的五档锚定表落档，不在区间内自由取值。
+
+    `anchor_order` 是**锚点属性的查阅顺序**（默认 role → signals → recent）。
+    命中多条证据时按这个顺序挑最优证据；顺序不同可能挑到不同的证据，
+    进而给出不同的档位。稳定性采样会扰动它 —— 顺序敏感本身就是不稳定源。
     """
     matched = match_evidence(requirement, evidences)
 
@@ -148,14 +160,30 @@ def judge_requirement(
             outcome.gate_state, outcome.gate_reason = judge_gate(requirement, evidences, matched)
         return outcome
 
-    # 命中信号按 role 取最高者（主导 > 参与 > 旁观），time_range 取最近者
+    # 命中证据按锚点顺序取最优者。
+    #
+    # 默认顺序 role → recent → signals，是 PRD §三态判定前置规定的
+    # 「按 role 取最高者，time_range 取最近者」。
+    # 稳定性采样会传入**扰动过的**顺序 —— 那是有意的：
+    # 如果换个顺序结论就变了，说明判定对内部顺序敏感，
+    # 用户看到的分数会随实现细节漂移。这种敏感必须被测出来。
     role_priority = {"主导": 0, "参与": 1, "旁观": 2}
-    best = sorted(
-        matched,
-        key=lambda m: (role_priority.get(m.evidence.role or "参与", 1),
-                       -m.signal_count,
-                       not m.is_recent),
-    )[0]
+    order = tuple(anchor_order) if anchor_order else DEFAULT_ANCHOR_ORDER
+
+    def sort_key(m: MatchedEvidence):
+        parts = []
+        for attr in order:
+            if attr == "role":
+                parts.append(role_priority.get(m.evidence.role or "参与", 1))
+            elif attr == "signals":
+                parts.append(-m.signal_count)
+            elif attr == "recent":
+                parts.append(not m.is_recent)
+            else:
+                parts.append(0)
+        return tuple(parts)
+
+    best = sorted(matched, key=sort_key)[0]
 
     role = best.evidence.role or "参与"
     max_signals = max(m.signal_count for m in matched)

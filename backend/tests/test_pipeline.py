@@ -14,6 +14,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.analysis import AnalysisResult, jd_hash, resume_hash, run_analysis  # noqa: E402
+from app.services.stability import _median  # noqa: E402
 from app.services.llm import CallMeter  # noqa: E402
 from app.services.scoring import validate_state_score  # noqa: E402
 from app.services.vocabulary import TagEntry, VocabularyIndex  # noqa: E402
@@ -388,3 +389,94 @@ class TestReproducibility:
     def test_different_input_different_hash(self):
         assert jd_hash(JD) != jd_hash(JD + "额外内容")
         assert resume_hash(RESUME) != resume_hash(RESUME + "额外内容")
+
+
+# ---------------------------------------------------------------- 稳定性
+
+
+class TestStabilityIntegration:
+    def test_stability_report_is_present_by_default(self, llm):
+        """默认跑稳定性采样，并把报告挂到结果上。"""
+        result = run_analysis(JD, RESUME, llm)
+        assert result.stability is not None
+        assert result.stability.samples >= 3
+        assert result.stability.note
+
+    def test_stability_can_be_disabled(self, llm):
+        result = run_analysis(JD, RESUME, llm, stability_enabled=False)
+        assert result.stability is not None
+        assert result.stability.note == "未启用稳定性采样"
+
+    def test_stability_progress_stage_is_reported(self, llm):
+        """进度里必须出现 stability 阶段 —— 否则前端看不出在采样。"""
+        events = []
+        run_analysis(JD, RESUME, llm, progress=lambda s, d, t, m: events.append((s, d, t)))
+        assert "stability" in [e[0] for e in events]
+
+    def test_sampled_items_use_median_score(self, llm):
+        """采样项的最终分数必须落在各轮采样值的中位数上。"""
+        result = run_analysis(JD, RESUME, llm)
+        stab = result.stability
+        assert stab.item_scores
+        for j in result.judgements:
+            values = stab.item_scores.get(j.req_code)
+            if not values:
+                continue
+            expected = int(round(_median(values)))
+            if j.score is None:
+                assert expected == 0, f"{j.req_code} 分数为 None，但采样中位数是 {expected}"
+            else:
+                assert j.score == expected
+
+    def test_state_and_score_stay_consistent_after_sampling(self, llm):
+        """采样改写分数后，状态必须跟着改 —— 否则落库校验器会拦下。"""
+        from app.services.analysis import _state_from_score
+
+        result = run_analysis(JD, RESUME, llm)
+        for j in result.judgements:
+            assert j.state == _state_from_score(j.score)
+
+    def test_run_analysis_call_sites_use_keyword_arguments(self):
+        """锁住 API 层的调用约定。
+
+        `run_analysis` 的位置参数很多，一旦有人改成位置传参，
+        `sync_progress` 就会落到 `stability_enabled` 上 ——
+        进度回调静默失效、稳定性采样悄悄关掉，而且**不报错**。
+        这里直接扫源码里的调用点。
+        """
+        import ast
+        import os
+
+        api_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "app", "api", "v1", "analysis.py",
+        )
+        with open(api_path, "r", encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+
+        found = 0
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            fn = node.func
+            # 两种调用形态都要覆盖：
+            #   run_analysis(...)                     —— 直接调用
+            #   asyncio.to_thread(run_analysis, ...)  —— 传给线程池
+            is_direct = isinstance(fn, ast.Name) and fn.id == "run_analysis"
+            is_threaded = (
+                isinstance(fn, ast.Attribute) and fn.attr == "to_thread"
+                and node.args
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id == "run_analysis"
+            )
+            if not (is_direct or is_threaded):
+                continue
+            found += 1
+            assert not node.args or is_threaded, (
+                "run_analysis 必须用关键字传参 —— 位置传参会把 progress "
+                "错位到 stability_enabled 上，且不会报错"
+            )
+            kw = {k.arg for k in node.keywords}
+            assert "progress" in kw, "run_analysis 调用必须显式传 progress"
+            assert "stability_enabled" in kw, "run_analysis 调用必须显式传 stability_enabled"
+        assert found, "没找到 run_analysis 的调用点 —— 测试该失效了"
