@@ -462,16 +462,15 @@ class TestCandidateSet:
     def test_similar_recall_does_not_duplicate_strict(self):
         """已经在严格命中里的证据不重复出现在相似召回里。
 
-        这里让两种来源同时存在：E01 命中信号「Docker」→ 严格；
-        E02 只命中要求原文里的「Java」→ 只能靠相似召回捞进来。
+        两条证据都严格命中（都写了 Java）→ 相似召回必须一条都不收。
+        去掉 strict_codes 排除的话，两条都会因词项重叠被召回 —— 本用例钉住这个排除。
         """
-        req = _req(signals=["Docker"], text="熟悉 Java 开发")
-        a = _ev(code="E01", quote="使用 Docker 部署服务")
+        req = _req(signals=["Docker", "Java"])
+        a = _ev(code="E01", quote="使用 Docker 与 Java 部署服务")
         b = _ev(code="E02", quote="使用 Java 开发订单系统")
         cands = build_candidates(req, [a, b])
-        assert [m.evidence.ev_code for m in cands.strict] == ["E01"]
-        assert "E01" not in [m.evidence.ev_code for m in cands.similar]
-        assert "E02" in [m.evidence.ev_code for m in cands.similar]
+        assert {m.evidence.ev_code for m in cands.strict} == {"E01", "E02"}
+        assert cands.similar == []
 
     def test_similar_recall_is_capped(self):
         """召回条数封顶 —— 不相关经历不能一股脑塞给模型。"""
@@ -489,11 +488,14 @@ class TestCandidateSet:
         assert cands.similar == []
 
     def test_all_keeps_strict_before_similar(self):
-        req = _req(signals=["Java", "Kubernetes"])
-        a = _ev(code="E01", quote="使用 Kubernetes 做编排")
-        b = _ev(code="E02", quote="使用 Java 写服务")
+        """strict 在前、similar 在后 —— 模型先看到搜到的，再看到召回的。"""
+        req = _req(signals=["Docker"])
+        a = _ev(code="E01", quote="使用 Docker 与 Java 部署服务")   # 严格命中（Docker）
+        b = _ev(code="E02", quote="使用 Java 开发订单系统")          # 信号对不上，靠原文词项召回
         cands = build_candidates(req, [a, b])
-        assert cands.codes()[0] == "E01"
+        assert [m.evidence.ev_code for m in cands.strict] == ["E01"]
+        assert [m.evidence.ev_code for m in cands.similar] == ["E02"]
+        assert cands.codes() == ["E01", "E02"]
 
 
 class TestEffectiveSignals:
