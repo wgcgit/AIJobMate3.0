@@ -278,3 +278,82 @@ $ cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
    （`system` / `user` / `schema_hint` 三个关键字参数、返回 dict）。
    真模型的输出格式是否总能被 `parse_judge_response` 接住，要等 Task 7/8
    接上真客户端时才知道。
+
+---
+
+## 评审修复轮
+
+> 修复单：`.superpowers/sdd/task-6-fix-brief.md`　完整报告：`.superpowers/sdd/task-6-fix-report.md`
+> 日期：2026-12-01
+
+**这一轮只动文案与可观测性，不动判定逻辑。**
+`model_verdict` / `model_score` / `canonical_*` / `agreed` 的算法一行没动，
+`AcceptedEvidence` 的形状没动。
+
+### 改了什么
+
+| 项 | 改动 |
+|---|---|
+| **I1** | `build_missing` 加「简历未证明 → 简历中未找到相关描述」分支（`_unproven_outcome` 一字没动）。纯计算路径在 `matched` 为空时提前返回，结构上走不到这个分支 |
+| **I2-a** | 提示词「【要求】」段改成「reasoning 只写证据与推断，不要写结论、档位或分数」；`JUDGING_PROMPT_VERSION` v3 → **v4**；`JUDGE_SCHEMA_HINT` 的 reasoning 示例同步改 |
+| **I2-b** | `BANNED_PHRASES` 搬到生产代码 `judging.py`（内容与原测试逐字相同，**只此一份**）；新增 `sanitize_model_reasoning`（命中禁词**整段拦下**）；模型路径在进 `reason` 前过守卫；被拦下的原文记进轨迹（`model_reasoning_withheld` / `model_reasoning_blocked_terms` / `model_reasoning_raw`） |
+| **I2-c** | 模型那段加前缀「**模型推理：**」（控制器定的措辞，照抄）。系统摘要不动；纯计算路径的 `reason` 一字不变 |
+| **I3** | 轨迹加 `pure_hit_count`（并集口径，与 `compute_anchors` 一致）与 `hit_signal_count`，两个数在同一个 dict 里能直接比 |
+| **M1** | `trace["accepted"]` 形状不动；另加 `trace["accepted_detail"]`（`ev_code` / `hit_signals` / `why`）。`AcceptedEvidence` 形状没动 |
+| **M2** | `dropped_signals` 与 `judging_note` 补用例钉住 |
+| **M3** | 失败用例改用真实异常类型 `LLMTimeout`（另加 `LLMBudgetExceeded`），并钉住「`LLMTimeout` 不是 `RuntimeError` 子类」这个前提 |
+| **M4** | `Report.vue` 的 `.judge-reason` 加 `white-space: pre-line;`（**只这一行**） |
+
+### 测试结果
+
+```
+$ cd backend && .venv/Scripts/python.exe -m pytest -q
+475 passed, 6 warnings in 6.25s
+
+  tests/test_model_judging.py   113 passed  （原 89 + 新增 24）
+  tests/test_judging.py          60 passed  （原 58 + 新增 2）
+
+$ cd frontend && npx vitest run
+ Test Files  6 passed (6)
+      Tests  35 passed (35)
+```
+
+### 变异检查
+
+点名必须做的五条，全部「改坏 → 红 → 改回 → 绿」：
+
+| # | 变异 | 红 | 绿 |
+|---|---|---|---|
+| I1 | `build_missing` 未证明分支 → `return ""` | 1 red | 3 passed |
+| I2-b | 守卫放行禁词（`blocked = []`） | 4 red | 5 passed |
+| I2-c | 删掉「模型推理：」标签 | 1 red | 3 passed |
+| M1 | `accepted_detail` → `[]` | 2 red | 3 passed |
+| M3 | 异常类型 → `RuntimeError` | 1 red | 3 passed |
+
+额外的三条（I3 / M2-a / M2-b）：各 1 red → 绿。
+`grep -rn "MUTATION" backend/app backend/tests` → **无输出**。
+
+### 改动的文件
+
+`backend/app/services/judging.py`、`backend/app/services/model_judging.py`、
+`backend/tests/test_judging.py`、`backend/tests/test_model_judging.py`、
+`frontend/src/views/analysis/Report.vue`（+ `.superpowers/sdd/` 两份报告）。
+
+**没有动**：`anchors.py` / `scoring.py` / `vocabulary.py` / `judge_gate` /
+`persistence.py` / `api/v1/analysis.py` / `backend/exp/` / `docs/` /
+`.superpowers/sdd/progress.md` / `frontend/tests/`。
+
+### 遗留与担忧（详见 fix-report 第七节）
+
+1. **Task 7 的派单还没写 I3 那两件事** —— 「漏报不可观测」与「降级反而分更高」
+   需要在 Task 7 开工前写进去，否则「模型少报一项 → 掉档 → 分数还比降级低」
+   这条链在报告里没人看得懂。
+2. **`trace["model_reasoning"]` 的语义变了**（从原文变成过了守卫的文本）；
+   要读原文请读 `model_reasoning_raw`。
+3. **禁词守卫只挡 `reasoning`** —— `why` 目前只进轨迹不进报告，
+   但 **Task 8 若把轨迹渲染给用户，禁词会从 `why` 漏出去**。
+4. **禁词是纯字面匹配**，挡不住同义改写。
+5. **M4 没有前端用例** —— jsdom 不加载 SFC 的 `<style>`，
+   写 `getComputedStyle` 断言必然假绿；这条留给真机验。
+6. **v4 提示词可能有副作用** —— 模型可能因为「不写结论」把 `reasoning` 写得更短
+   甚至留空，那时 `reason` 只剩系统摘要。Task 7 跑真模型时留意。
