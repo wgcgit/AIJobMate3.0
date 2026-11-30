@@ -43,6 +43,35 @@ MODEL_VER = settings.LLM_MODEL
 BAND_THRESHOLDS = {"优秀": 80, "良好": 60, "一般": 40}
 
 
+def extract_profile_weights(profile) -> Optional[Tuple[Dict[str, float], str]]:
+    """从权重档案行取出可复用的权重与要求集哈希。
+
+    PRD §权重第 4 条：命中 jd_hash 已有档案就直接复用、不重算。
+    调用方（API 层）在跑分析**之前**就要用到它 —— 所以这一步得独立出来，
+    不能藏在 `persist_analysis` 里（那已经是落库之后了）。
+
+    返回 (权重映射, 要求集哈希)；档案不存在或内容不合法时返回 None。
+    """
+    if profile is None:
+        return None
+    data = getattr(profile, "weight_profile", None)
+    if not isinstance(data, dict) or not data:
+        return None
+
+    weights: Dict[str, float] = {}
+    for code, entry in data.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            weights[code] = float(entry.get("weight", 0.0))
+        except (TypeError, ValueError):
+            continue
+    if not weights:
+        return None
+
+    return weights, getattr(profile, "requirement_set_hash", "") or ""
+
+
 def persist_analysis(
     db: Session,
     user_id: int,

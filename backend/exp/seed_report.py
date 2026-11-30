@@ -248,6 +248,18 @@ def main():
         index = load_index(db, with_vectors=False)
         llm = StubLLM()
 
+        # 跟 API 层一样：先按 jd_hash 查权重档案，命中就复用。
+        # 跑第二次时这里会命中，能直接看到「复用」痕迹。
+        from app.models.analysis import WeightProfile
+        from app.services.persistence import extract_profile_weights
+        from app.services.structuring import jd_hash
+
+        h = jd_hash(JD)
+        profile = db.query(WeightProfile).filter(WeightProfile.jd_hash == h).first()
+        extracted = extract_profile_weights(profile)
+        stored_weights = extracted[0] if extracted else None
+        stored_hash = extracted[1] if extracted else None
+
         result = run_analysis(
             jd_text=JD,
             resume_text=RESUME,
@@ -257,6 +269,8 @@ def main():
             band_thresholds={"优秀": 80, "良好": 60, "一般": 40},
             band_enabled=True,
             stability_enabled=True,
+            stored_weights=stored_weights,
+            stored_requirement_set_hash=stored_hash,
         )
 
         report_id = persist_analysis(
@@ -276,6 +290,9 @@ def main():
         print(f"coverage = {result.aggregate.coverage}")
         print(f"band     = {result.band}")
         print(f"stability= {result.stability.to_dict() if result.stability else None}")
+        print("notes:")
+        for n in result.notes:
+            print(f"  - {n}")
         for j in result.judgements:
             print(f"  {j.req_code} {j.state:8s} score={j.score} :: {j.reason}")
         return 0

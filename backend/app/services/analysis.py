@@ -104,6 +104,8 @@ def run_analysis(
     band_enabled: bool = False,
     stability_enabled: bool = True,
     progress: Optional[ProgressFn] = None,
+    stored_weights: Optional[Dict[str, float]] = None,
+    stored_requirement_set_hash: Optional[str] = None,
 ) -> AnalysisResult:
     """跑完整条评分链路。
 
@@ -112,6 +114,10 @@ def run_analysis(
     - alpha: 岗位族先验的混入系数。锚定集未达标时恒为 0（PRD §权重第 1 条）
     - band_enabled: 分档开关。锚定集达标前必须为 False
     - stability_enabled: 是否跑稳定性采样（PRD §稳定性）
+    - stored_weights / stored_requirement_set_hash: 已落库的权重档案。
+      PRD §权重第 4 条：「同一 jd_hash 只允许一条记录，重复提交命中即返回既有权重，
+      **不重算**」。命中且要求集没变，就直接用档案里的权重 ——
+      否则用户甲乙评同一份 JD，权重会随各自那次模型输出的细微差别而不同。
     """
     def report(stage: str, done: int, total: int, msg: str = ""):
         if progress:
@@ -184,6 +190,36 @@ def run_analysis(
         r.weight = w
     result.weights = weights
     result.weight_details = details
+
+    # ---- 3.5 命中已落库的权重档案 → 直接复用，不重算
+    # PRD §权重第 4 条：「同一 jd_hash 只允许一条记录，
+    # 重复提交命中即返回既有权重，**不重算**」。
+    #
+    # 为什么非复用不可：权重虽然由纯函数算出，但输入（要求集）来自模型。
+    # 同一份 JD 两次结构化，措辞差一个字，层级或措辞强度就可能变，
+    # 权重跟着变 —— 用户甲乙评同一份 JD 看到的分数对不上，
+    # 而 PRD 明确要求「权重与分数与甲完全一致」。
+    #
+    # 要求集变了就重算：档案里的权重对应的是旧要求集，对不上就是错的。
+    result.requirement_set_hash = requirement_set_hash(requirements)
+    if stored_weights and stored_requirement_set_hash == result.requirement_set_hash:
+        reused = []
+        for r in requirements:
+            w = stored_weights.get(r.req_code)
+            if w is None:
+                reused = []
+                break
+            reused.append(w)
+        if reused and len(reused) == len(requirements):
+            weights = reused
+            for r, w in zip(requirements, weights):
+                r.weight = w
+            result.weights = weights
+            result.notes.append("已复用该 JD 的权重档案（要求集未变），权重不重算")
+        else:
+            result.notes.append("权重档案要求集对不上，本次重算权重")
+    elif stored_weights:
+        result.notes.append("权重档案的要求集已变，本次重算权重")
 
     # ---- 4. 抽取证据
     report("evidence", 0, 1, "正在抽取简历证据")
@@ -288,7 +324,7 @@ def run_analysis(
     # ---- 8. 哈希
     result.jd_hash = jd_hash(jd_text)
     result.resume_hash = resume_hash(resume_text)
-    result.requirement_set_hash = requirement_set_hash(requirements)
+    # requirement_set_hash 已在权重复用那一步算好（要在算权重之前拿到）
 
     # ---- 9. 成本
     meter = getattr(llm, "meter", None)

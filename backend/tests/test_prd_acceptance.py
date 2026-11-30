@@ -463,7 +463,10 @@ class TestPrdCase12WeightReuse:
     权重按 `jd_hash` 全局共享，落库时命中即复用、不重算。
     这一条要跨用户、跨库，所以这里只锁内核层的两个不变量：
     同一 jd_hash 的权重档案只有一条；权重是纯函数，重算结果一致。
-    跨用户的库级验证见 `tests/test_api_analysis.py`。
+
+    「命中档案 → 复用、不重算」这条路径由
+    `TestPrdCase12WeightProfileReuse` 覆盖，
+    档案行到权重映射的转换由 `tests/test_weight_profile.py` 覆盖。
     """
 
     def test_same_jd_gives_same_weights(self, index):
@@ -559,3 +562,100 @@ class TestDegradationPaths:
 
         assert r.judgements, "仍要产出判定结果"
         assert r.judgements[0].state == "简历未证明"
+
+
+class TestPrdCase12WeightProfileReuse:
+    """用例 12：命中 jd_hash 已有权重档案 → 直接复用，不重算。
+
+    PRD §权重第 4 条：「同一 jd_hash 只允许一条记录，
+    重复提交命中即返回既有权重，**不重算**」。
+    """
+
+    def _structuring(self):
+        return {"requirements": [
+            _req("主导订单系统的后端开发", "must", quote="主导订单系统的后端开发", cap="Java程序开发"),
+            _req("MySQL 数据库设计与性能优化", "core", quote="MySQL 数据库设计与性能优化", cap="MySQL数据库开发"),
+        ]}
+
+    def _evidence(self):
+        quote = "使用 Java 与 MySQL 开发订单系统。"
+        return {"evidence": [_ev(quote, tr={"start_year": 2024, "end_year": 2026})]}, quote
+
+    def test_same_requirement_set_reuses_stored_weights(self, index):
+        """要求集没变 → 命中档案，权重直接复用。"""
+        structuring = self._structuring()
+        evidence, quote = self._evidence()
+
+        first = _run(structuring, evidence, index, jd="同一份 JD", resume=quote)
+        stored = {q.req_code: q.weight for q in first.requirements}
+        stored_hash = first.requirement_set_hash
+
+        second = _run(structuring, evidence, index, jd="同一份 JD", resume=quote,
+                      stored_weights=stored,
+                      stored_requirement_set_hash=stored_hash)
+
+        assert any("复用" in n for n in second.notes), \
+            f"命中档案应留复用痕迹，实际：{second.notes}"
+        assert [q.weight for q in second.requirements] == pytest.approx(
+            [q.weight for q in first.requirements]
+        )
+        assert second.aggregate.score == pytest.approx(first.aggregate.score)
+
+    def test_changed_requirement_set_recomputes(self, index):
+        """要求集变了 → 不复用，重算（PRD：「任一参与计算的输入发生变化，
+        都必须生成新的快照而不是复用旧的」）。"""
+        evidence, quote = self._evidence()
+        first = _run(self._structuring(), evidence, index, jd="JD", resume=quote)
+
+        # 措辞从「优先」变成「必须」—— 权重会变，所以要求集哈希也必须变
+        changed = {"requirements": [
+            _req("主导订单系统的后端开发", "must", quote="主导订单系统的后端开发", cap="Java程序开发"),
+            dict(_req("MySQL 数据库设计与性能优化", "core",
+                      quote="MySQL 数据库设计与性能优化", cap="MySQL数据库开发"),
+                 wording="必须"),
+        ]}
+        second = _run(changed, evidence, index, jd="JD", resume=quote,
+                      stored_weights={q.req_code: q.weight for q in first.requirements},
+                      stored_requirement_set_hash=first.requirement_set_hash)
+
+        assert any("重算" in n for n in second.notes), \
+            f"要求集变了应重算，实际：{second.notes}"
+
+
+class TestRequirementSetHashCoversWeightInputs:
+    """要求集哈希必须覆盖所有决定权重的输入。
+
+    只哈希 (req_code, text, level) 是不够的：措辞从「优先」变成「必须」，
+    权重就变了，而哈希不变 —— 旧档案被当命中复用，用户拿到错的权重。
+    """
+
+    def _req(self, **kw):
+        from app.services.structuring import StructuredRequirement
+        base = dict(req_code="R01", text="熟悉 Java", level="core",
+                    paragraph="要求段", wording="优先", count=1)
+        base.update(kw)
+        return StructuredRequirement(**base)
+
+    def test_wording_change_changes_hash(self):
+        from app.services.structuring import requirement_set_hash
+        a = requirement_set_hash([self._req()])
+        b = requirement_set_hash([self._req(wording="必须")])
+        assert a != b, "措辞变了哈希必须变"
+
+    def test_paragraph_change_changes_hash(self):
+        from app.services.structuring import requirement_set_hash
+        a = requirement_set_hash([self._req()])
+        b = requirement_set_hash([self._req(paragraph="公司介绍")])
+        assert a != b, "段落变了哈希必须变"
+
+    def test_count_change_changes_hash(self):
+        from app.services.structuring import requirement_set_hash
+        a = requirement_set_hash([self._req()])
+        b = requirement_set_hash([self._req(count=3)])
+        assert a != b, "出现次数变了哈希必须变"
+
+    def test_gate_flag_change_changes_hash(self):
+        from app.services.structuring import requirement_set_hash
+        a = requirement_set_hash([self._req()])
+        b = requirement_set_hash([self._req(is_gate=True)])
+        assert a != b, "门槛标记变了哈希必须变"

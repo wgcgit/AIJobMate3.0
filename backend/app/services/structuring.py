@@ -157,9 +157,22 @@ def jd_hash(text: str) -> str:
 
 
 def requirement_set_hash(requirements: List[StructuredRequirement]) -> str:
-    """要求集哈希：结构变了就必须重算权重。"""
+    """要求集哈希：结构变了就必须重算权重。
+
+    **必须覆盖所有决定权重的输入**
+
+    权重由 (层级, 段落, 次数, 措辞) 算出（见 `compute_weights`）。
+    只哈希 (req_code, text, level) 是不够的：
+    同一句话，措辞从「优先」变成「必须」，权重就变了，
+    而哈希不变 —— 于是旧档案被当命中复用，用户拿到的权重是错的。
+
+    PRD §权重：「任一参与计算的输入发生变化，都必须生成新的快照而不是复用旧的。」
+    所以这几个字段一个都不能漏。
+    """
     payload = "|".join(
-        f"{r.req_code}:{r.text}:{r.level}" for r in requirements
+        f"{r.req_code}:{r.text}:{r.level}:{r.paragraph}:{r.wording}:"
+        f"{r.count}:{int(bool(r.is_gate))}"
+        for r in requirements
     )
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 

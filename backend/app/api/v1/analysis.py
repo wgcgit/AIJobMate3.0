@@ -5,10 +5,10 @@ PRD §接口 与 §流程与状态。
 任务状态机（PRD §任务状态）：
     排队中 → 解析中 → 结构化中 → 对齐中 → 完成 / 降级完成 / 失败
 
-V2.0 的偏差 #14：SSE 端点硬编码 localhost，跨域访问直接失败。
+V2.0 的偏差 #4：SSE 端点硬编码 localhost，跨域访问直接失败。
 V3.1 的 SSE 不写死主机名，由请求上下文决定。
 
-V2.0 的偏差 #11：同一输入 24 小时内重复提交会重复计费。
+V2.0 同一输入 24 小时内重复提交会重复计费。
 V3.1 在提交时命中 jd_hash + resume_hash 的既有报告则直接返回，不重算。
 """
 
@@ -259,6 +259,23 @@ async def _run_analysis_task(key: str, db: Session) -> None:
             # 词表索引从库里读 —— 这是「词表真正参与计算」的入口
             index = await asyncio.to_thread(load_index, db)
 
+            # PRD §权重第 4 条：同一 jd_hash 的权重全局共享，命中即复用、不重算。
+            # 查档案要按 jd_hash，所以要先算哈希 ——
+            # jd_hash 是 JD 全文的纯函数哈希，不用等模型跑完。
+            from app.models.analysis import WeightProfile
+            from app.services.persistence import extract_profile_weights
+            from app.services.structuring import jd_hash
+
+            h = jd_hash(task["jd_text"])
+            profile = (
+                db.query(WeightProfile)
+                .filter(WeightProfile.jd_hash == h)
+                .first()
+            )
+            extracted = extract_profile_weights(profile)
+            stored_weights = extracted[0] if extracted else None
+            stored_hash = extracted[1] if extracted else None
+
             result = await asyncio.to_thread(
                 run_analysis,
                 jd_text=task["jd_text"],
@@ -271,6 +288,8 @@ async def _run_analysis_task(key: str, db: Session) -> None:
                 band_enabled=False,
                 stability_enabled=True,
                 progress=sync_progress,
+                stored_weights=stored_weights,
+                stored_requirement_set_hash=stored_hash,
             )
 
             report_id = await asyncio.to_thread(
@@ -327,7 +346,7 @@ async def stream_progress(
 ):
     """SSE 进度推送。
 
-    V2.0 偏差 #14：端点写死 localhost。这里不指定 host，
+    V2.0 偏差 #4：端点写死 localhost。这里不指定 host，
     由 ASGI 服务器决定 —— 部署到任何域名都能用。
     """
     task = _TASKS.get(idempotent_key)
