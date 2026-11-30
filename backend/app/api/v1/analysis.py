@@ -205,8 +205,10 @@ async def create_analysis(
         "created_at": time.time(),
     }
 
-    # 后台跑
-    asyncio.create_task(_run_analysis_task(key, db))
+    # 后台跑。注意：**不要把请求的 db 传进去** ——
+    # 请求一返回 session 就关了，而任务还在跑（真模型要几十秒）。
+    # 任务自己开自己的 session，理由见 `_run_analysis_task` 的说明。
+    asyncio.create_task(_run_analysis_task(key))
 
     return TaskCreatedResponse(
         job_id=job_id,
@@ -217,8 +219,22 @@ async def create_analysis(
     )
 
 
-async def _run_analysis_task(key: str, db: Session) -> None:
-    """后台执行评分。进度通过 _publish 推给订阅者。"""
+async def _run_analysis_task(key: str) -> None:
+    """后台执行评分。进度通过 _publish 推给订阅者。
+
+    **不接收请求作用域的 `db`**
+
+    原来这里是 `asyncio.create_task(_run_analysis_task(key, db))` ——
+    把请求的 session 交给了后台任务。请求一返回，`get_db` 就把 session 关了，
+    而任务还在跑（真模型一次要几十秒）。于是：
+
+    - session 被关 → 连接还回池了 → 后台线程正拿着它写 → `Command Out of Sync`
+    - 更糟的是同一个 Session 会被两个线程用，而 Session 不是线程安全的
+
+    现在每一段要碰库的活都**在自己的线程里开自己的 session**：
+    SQLAlchemy 的 Session 只在一个线程里用、开了就关，不跨线程共享。
+    """
+    from app.db.database import SessionLocal
     from app.services.analysis import run_analysis
     from app.services.llm import LLMClient
     from app.services.persistence import persist_analysis
@@ -256,25 +272,54 @@ async def _run_analysis_task(key: str, db: Session) -> None:
             def sync_progress(stage: str, done: int, total: int, msg: str = ""):
                 progress(stage, done, total, msg)
 
-            # 词表索引从库里读 —— 这是「词表真正参与计算」的入口
-            index = await asyncio.to_thread(load_index, db)
+            def _load_index():
+                """词表索引从库里读 —— 这是「词表真正参与计算」的入口。"""
+                s = SessionLocal()
+                try:
+                    return load_index(s, with_vectors=False)
+                finally:
+                    s.close()
 
-            # PRD §权重第 4 条：同一 jd_hash 的权重全局共享，命中即复用、不重算。
-            # 查档案要按 jd_hash，所以要先算哈希 ——
-            # jd_hash 是 JD 全文的纯函数哈希，不用等模型跑完。
-            from app.models.analysis import WeightProfile
-            from app.services.persistence import extract_profile_weights
-            from app.services.structuring import jd_hash
+            def _load_weight_profile():
+                """PRD §权重第 4 条：同一 jd_hash 的权重全局共享，命中即复用、不重算。
 
-            h = jd_hash(task["jd_text"])
-            profile = (
-                db.query(WeightProfile)
-                .filter(WeightProfile.jd_hash == h)
-                .first()
-            )
-            extracted = extract_profile_weights(profile)
-            stored_weights = extracted[0] if extracted else None
-            stored_hash = extracted[1] if extracted else None
+                查档案要按 jd_hash，所以要先算哈希 ——
+                jd_hash 是 JD 全文的纯函数哈希，不用等模型跑完。
+                """
+                from app.models.analysis import WeightProfile
+                from app.services.persistence import extract_profile_weights
+                from app.services.structuring import jd_hash
+
+                h = jd_hash(task["jd_text"])
+                s = SessionLocal()
+                try:
+                    profile = (
+                        s.query(WeightProfile)
+                        .filter(WeightProfile.jd_hash == h)
+                        .first()
+                    )
+                finally:
+                    s.close()
+                extracted = extract_profile_weights(profile)
+                return extracted[0] if extracted else None, \
+                    extracted[1] if extracted else None
+
+            def _persist(result):
+                s = SessionLocal()
+                try:
+                    report_id = persist_analysis(
+                        s, task["user_id"], result,
+                        task["jd_text"], task["resume_text"],
+                        task.get("job_name"), task.get("company_name"),
+                        task.get("resume_name"),
+                    )
+                    s.commit()
+                    return report_id
+                finally:
+                    s.close()
+
+            index = await asyncio.to_thread(_load_index)
+            stored_weights, stored_hash = await asyncio.to_thread(_load_weight_profile)
 
             result = await asyncio.to_thread(
                 run_analysis,
@@ -292,12 +337,7 @@ async def _run_analysis_task(key: str, db: Session) -> None:
                 stored_requirement_set_hash=stored_hash,
             )
 
-            report_id = await asyncio.to_thread(
-                persist_analysis,
-                db, task["user_id"], result,
-                task["jd_text"], task["resume_text"],
-                task.get("job_name"), task.get("company_name"), task.get("resume_name"),
-            )
+            report_id = await asyncio.to_thread(_persist, result)
 
             task["report_id"] = report_id
             task["status"] = "降级完成" if result.degraded else "完成"
@@ -501,40 +541,26 @@ async def list_reports(
     return ReportListResponse(items=items)
 
 
-@router.get("/report/{job_id}", response_model=ReportResponse)
-async def get_report(
+def build_report_response(
+    report: ReportSnapshot,
+    reqs: List[Requirement],
+    judgements: List[Judgement],
+    evidences: List[Evidence],
     job_id: int,
-    db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
-):
-    """四块报告。"""
-    report = (
-        db.query(ReportSnapshot)
-        .filter(ReportSnapshot.user_id == current_user.id, ReportSnapshot.job_snapshot_id == job_id)
-        .order_by(ReportSnapshot.created_at.desc())
-        .first()
-    )
-    if report is None:
-        raise HTTPException(status_code=404, detail="找不到该岗位的评分结果")
+) -> ReportResponse:
+    """把库里的行组装成四块报告。
 
-    reqs = (
-        db.query(Requirement)
-        .filter(Requirement.job_snapshot_id == report.job_snapshot_id)
-        .order_by(Requirement.req_code)
-        .all()
-    )
-    req_ids = [r.id for r in reqs]
-    judgements = (
-        db.query(Judgement).filter(Judgement.requirement_id.in_(req_ids)).all()
-        if req_ids else []
-    )
+    **单独抽出来是为了能测。**
+
+    这段逻辑原先整个塞在端点里，着 `db` 一起 ——
+    要测它就得连数据库。而这里出过一次很难发现的错：
+    `coverage` 在函数里算出来了，却**忘了传进 `ReportResponse`**。
+    结果是接口永远返回 `coverage=None`，前端读到 0%，
+    有分数的报告被当成「证据覆盖不足，不出分」。
+
+    抽成纯函数后，这种「算了却没传」的错能被断言直接抓住。
+    """
     j_by_req = {j.requirement_id: j for j in judgements}
-
-    evidences = (
-        db.query(Evidence)
-        .filter(Evidence.resume_snapshot_id == report.resume_snapshot_id)
-        .all()
-    )
     ev_by_code = {e.ev_code: e for e in evidences}
 
     judgement_items: List[JudgementItem] = []
@@ -627,6 +653,10 @@ async def get_report(
         status="完成",
         score=report.score,
         score_range=score_range,
+        # 覆盖度必须回传 —— 前端拿它判「证据覆盖不足，不出分」。
+        # 漏掉这一句，前端永远读到 undefined，覆盖度显示 0%，
+        # 有分数的报告也会被当成「不出分」。
+        coverage=coverage,
         band=report.band,
         band_enabled=bool(report.band),
         gate_conclusion=gate_conclusion,
@@ -642,6 +672,43 @@ async def get_report(
 
 
 # ---------------------------------------------------------------- 调权重
+
+
+@router.get("/report/{job_id}", response_model=ReportResponse)
+async def get_report(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """四块报告。"""
+    report = (
+        db.query(ReportSnapshot)
+        .filter(ReportSnapshot.user_id == current_user.id, ReportSnapshot.job_snapshot_id == job_id)
+        .order_by(ReportSnapshot.created_at.desc())
+        .first()
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="找不到该岗位的评分结果")
+
+    reqs = (
+        db.query(Requirement)
+        .filter(Requirement.job_snapshot_id == report.job_snapshot_id)
+        .order_by(Requirement.req_code)
+        .all()
+    )
+    req_ids = [r.id for r in reqs]
+    judgements = (
+        db.query(Judgement).filter(Judgement.requirement_id.in_(req_ids)).all()
+        if req_ids else []
+    )
+
+    evidences = (
+        db.query(Evidence)
+        .filter(Evidence.resume_snapshot_id == report.resume_snapshot_id)
+        .all()
+    )
+
+    return build_report_response(report, reqs, judgements, evidences, job_id)
 
 
 @router.post("/adjust-weight/{job_id}", response_model=WeightAdjustResponse)

@@ -1,0 +1,202 @@
+"""报告接口的组装 —— 不连数据库也能测
+
+这段逻辑原先整个塞在端点里，着 `db` 一起，要测就得连数据库。
+于是出过一次很难发现的错：
+
+`coverage` 在函数里**算出来了**，却忘了传进 `ReportResponse`。
+接口永远返回 `coverage=None` → 前端读到 0% → 「证据覆盖不足，不出分」，
+有分数的报告在页面上显示成不出分。
+
+而且前端那个测试是过的（它 mock 了接口，`coverage: 0.86` 写死在桩里）——
+**这类错只有测到接口这一层才抓得住**。
+
+所以把组装逻辑抽成纯函数 `build_report_response`，
+这里用简单的替身对象喂进去，断言每个字段都到位。
+"""
+
+from types import SimpleNamespace
+
+from app.api.v1.analysis import build_report_response
+
+
+def _report(**kw):
+    base = dict(
+        id=7,
+        score=53.84684041413781,
+        coverage=0.82,
+        band=None,
+        stability=None,
+        high_cost=0,
+        degraded=0,
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _req(**kw):
+    base = dict(
+        id=1,
+        req_code="R01",
+        text="精通 Java 编程",
+        level="must",
+        weight=0.09,
+        gate_rule=None,
+        conflict=0,
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def _judgement(**kw):
+    base = dict(
+        id=11,
+        requirement_id=1,
+        state="满足",
+        score=5,
+        reason="主导且有量化成果",
+        missing=None,
+        cited_ev=[],
+        search_trace=None,
+        gate_state=None,
+        gate_reason=None,
+    )
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+class TestCoverageIsReturned:
+    """覆盖度必须回到响应里 —— 这一条曾经漏掉过。"""
+
+    def test_coverage_present(self):
+        r = build_report_response(
+            _report(coverage=0.82), [_req()], [_judgement()], [], 42
+        )
+        assert r.coverage == 0.82, "覆盖度没回传，前端会显示 0%"
+
+    def test_coverage_zero_is_not_none(self):
+        """0 是合法值，不能被当成「没有」。"""
+        r = build_report_response(
+            _report(coverage=0.0), [_req()], [_judgement()], [], 42
+        )
+        assert r.coverage == 0.0
+        assert r.coverage is not None
+
+    def test_missing_coverage_becomes_zero(self):
+        r = build_report_response(
+            _report(coverage=None), [_req()], [_judgement()], [], 42
+        )
+        assert r.coverage == 0.0
+
+
+class TestCoverageInsufficient:
+
+    def test_low_coverage_marks_insufficient(self):
+        r = build_report_response(
+            _report(coverage=0.4), [_req()], [_judgement()], [], 42
+        )
+        assert r.coverage_insufficient is True
+
+    def test_good_coverage_not_insufficient(self):
+        r = build_report_response(
+            _report(coverage=0.82), [_req()], [_judgement()], [], 42
+        )
+        assert r.coverage_insufficient is False
+
+
+class TestScoreAndBand:
+
+    def test_score_returned(self):
+        r = build_report_response(
+            _report(score=53.84684041413781), [_req()], [_judgement()], [], 42
+        )
+        assert r.score == 53.84684041413781
+
+    def test_band_enabled_follows_band_presence(self):
+        r = build_report_response(
+            _report(band="良好"), [_req()], [_judgement()], [], 42
+        )
+        assert r.band == "良好"
+        assert r.band_enabled is True
+
+    def test_band_absent_means_disabled(self):
+        r = build_report_response(
+            _report(band=None), [_req()], [_judgement()], [], 42
+        )
+        assert r.band is None
+        assert r.band_enabled is False
+
+
+class TestScoreRange:
+
+    def test_no_range_when_stable(self):
+        r = build_report_response(
+            _report(stability={"low": False, "scores": [70, 70, 71]}),
+            [_req()], [_judgement()], [], 42,
+        )
+        assert r.score_range is None, "稳定的分数不该给区间"
+
+    def test_range_when_low_stability(self):
+        r = build_report_response(
+            _report(stability={"low": True, "scores": [60.0, 74.0]}),
+            [_req()], [_judgement()], [], 42,
+        )
+        assert r.score_range == [60.0, 74.0]
+
+
+class TestGateConclusion:
+
+    def _with_gate(self, gate_state):
+        req = _req(gate_rule={"bypassable": True})
+        j = _judgement(gate_state=gate_state)
+        return build_report_response(_report(), [req], [j], [], 42)
+
+    def test_passed_is_investable(self):
+        r = self._with_gate("通过")
+        assert r.gate_conclusion == "可投"
+
+    def test_failed_blocks(self):
+        r = self._with_gate("不通过")
+        assert r.gate_conclusion == "不可投"
+
+    def test_unmentioned_says_cannot_confirm(self):
+        r = self._with_gate("未提及")
+        assert "未提及" in r.gate_conclusion
+        assert "不可投" not in r.gate_conclusion
+
+    def test_gate_summary_counts(self):
+        r = self._with_gate("通过")
+        assert r.gate_summary["通过"] == 1
+        assert r.gate_summary["不通过"] == 0
+
+
+class TestJudgementAssembly:
+
+    def test_judgement_carries_weight_and_state(self):
+        r = build_report_response(
+            _report(), [_req(weight=0.09)], [_judgement(score=5, state="满足")], [], 42
+        )
+        assert len(r.judgements) == 1
+        j = r.judgements[0]
+        assert j.req_code == "R01"
+        assert j.weight == 0.09
+        assert j.state == "满足"
+        assert j.score == 5
+
+    def test_requirement_without_judgement_is_skipped(self):
+        r = build_report_response(
+            _report(), [_req()], [], [], 42
+        )
+        assert r.judgements == []
+
+    def test_full_score_becomes_highlight(self):
+        r = build_report_response(
+            _report(), [_req()], [_judgement(score=5)], [], 42
+        )
+        assert len(r.highlights) == 1
+        assert r.highlights[0].req_code == "R01"
+
+    def test_partial_score_is_not_highlight(self):
+        r = build_report_response(
+            _report(), [_req()], [_judgement(score=3)], [], 42
+        )
+        assert r.highlights == []

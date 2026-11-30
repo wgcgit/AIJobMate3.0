@@ -38,7 +38,7 @@
                 <span class="score-none">不出分</span>
               </template>
               <template v-else>
-                {{ report.score }}
+                {{ scoreText }}
                 <span v-if="report.score_range" class="score-range">
                   （{{ Math.round(report.score_range[0]) }}—{{ Math.round(report.score_range[1]) }}）
                 </span>
@@ -296,6 +296,16 @@ async function load() {
 const coveragePercent = computed(() => {
   const c = report.value?.coverage ?? 0
   return Math.round(c * 100)
+})
+
+// 分数保留一位小数。
+//
+// 后端给的是浮点原值（53.84684041413781），直接渲染出来像机器吐的 ——
+// 报告是给人看的，精度到小数点后一位已经够了，再多是噪声。
+const scoreText = computed(() => {
+  const s = report.value?.score
+  if (s === null || s === undefined) return ''
+  return Number(s).toFixed(1)
 })
 
 const gateSummary = computed(() => report.value?.gate_summary || {})

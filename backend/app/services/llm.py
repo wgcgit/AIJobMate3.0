@@ -45,6 +45,23 @@ class LLMTimeout(Exception):
 # ---------------------------------------------------------------- 调用计量
 
 
+def _usage_value(usage: Any, field: str) -> int:
+    """从 usage 里取一个 token 计数，字典与模型两种形状都认。
+
+    OpenAI SDK 给的是 pydantic 模型（属性访问），测试桩给的是字典（键访问）。
+    两种都要接住 —— 见 `CallMeter.record` 的说明。
+    """
+    value = None
+    if isinstance(usage, dict):
+        value = usage.get(field)
+    else:
+        value = getattr(usage, field, None)
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 @dataclass
 class CallMeter:
     """调用计量：区分「调用次数」与「成本」两件事"""
@@ -68,11 +85,22 @@ class CallMeter:
     def near_budget(self) -> bool:
         return self.calls >= self.warn_at
 
-    def record(self, usage: Optional[dict] = None) -> None:
+    def record(self, usage: Optional[Any] = None) -> None:
+        """记一次调用与 token 用量。
+
+        **`usage` 不一定是字典** —— OpenAI SDK 返回的是 pydantic 模型
+        （`CompletionUsage`），按字典 `.get()` 会直接抛
+        `AttributeError: 'CompletionUsage' object has no attribute 'get'`。
+        之前没暴露，是因为所有测试都用桩模型、`usage` 恒为 None，
+        而 `.env` 里的 key 是占位串 —— 一次真实调用都没发生过。
+
+        所以这里两种形状都接：字典按 key 取，模型按属性取。
+        """
         self.calls += 1
-        if usage:
-            self.prompt_tokens += usage.get("prompt_tokens", 0) or 0
-            self.completion_tokens += usage.get("completion_tokens", 0) or 0
+        if not usage:
+            return
+        self.prompt_tokens += _usage_value(usage, "prompt_tokens")
+        self.completion_tokens += _usage_value(usage, "completion_tokens")
 
     def to_dict(self) -> dict:
         return {
@@ -90,18 +118,84 @@ class CallMeter:
 # ---------------------------------------------------------------- JSON 提取
 
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+_THINK = re.compile(r"<think>(.*?)</think>", re.DOTALL | re.IGNORECASE)
+_THINK_OPEN = re.compile(r"<think>", re.IGNORECASE)
+
+
+def strip_think(text: str) -> str:
+    """去掉推理模型的思考块。
+
+    **这是被真模型逼出来的。** MiniMax-M2.7 是推理模型，
+    每次回答前面都带一段 `<think>…</think>`。
+
+    原来的 JSON 提取用「第一个 `{` 到最后一个 `}`」定位 ——
+    思考块里往往也写着 JSON（模型会先在脑子里列个格式），
+    于是切出来的是「思考里的开头 + 真 JSON 的结尾」，
+    解析必然失败。结构化那一步于是**静默降级成规则匹配**：
+    报告还是出来了，分数也出了，只是要求切得又粗又不对。
+
+    去掉思考块之后，剩下的才是模型真正要给的那段 JSON。
+    """
+    if not text:
+        return text
+    out = _THINK.sub("", text)
+    # 没闭合的思考块（模型被截断时会这样）：从 <think> 之后全部丢掉
+    m = _THINK_OPEN.search(out)
+    if m:
+        out = out[: m.start()]
+    return out.strip()
+
+
+def _find_json_candidates(text: str) -> List[str]:
+    """按括号配对找出所有可能的 JSON 片段。
+
+    不能用「第一个 `{` 到最后一个 `}`」——
+    前面有思考块、后面有解释文字时，切出来的是拼接垃圾。
+    这里老老实实按括号配对扫，字符串里的括号不算。
+    """
+    candidates: List[str] = []
+    for opener, closer in (("{", "}"), ("[", "]")):
+        for i, ch in enumerate(text):
+            if ch != opener:
+                continue
+            depth = 0
+            in_str = False
+            escaped = False
+            for j in range(i, len(text)):
+                c = text[j]
+                if escaped:
+                    escaped = False
+                    continue
+                if c == "\\":
+                    escaped = True
+                    continue
+                if c == '"':
+                    in_str = not in_str
+                    continue
+                if in_str:
+                    continue
+                if c == opener:
+                    depth += 1
+                elif c == closer:
+                    depth -= 1
+                    if depth == 0:
+                        candidates.append(text[i:j + 1])
+                        break
+    # 长的优先 —— 完整对象的切片比内层小对象更像真正的输出
+    candidates.sort(key=len, reverse=True)
+    return candidates
 
 
 def extract_json(content: str) -> Any:
     """从模型输出里提取 JSON。
 
-    先试整体解析，失败再剥代码块围栏，再试找第一个 `{`/`[` 到最后一个。
+    顺序：去掉思考块 → 整体解析 → 剥代码块围栏 → 按括号配对逐个试。
     仍失败则抛错 —— 不返回空列表掩盖问题。
     """
     if not content:
         raise ValueError("模型返回空内容")
 
-    text = content.strip()
+    text = strip_think(content.strip())
 
     try:
         return json.loads(text)
@@ -115,14 +209,11 @@ def extract_json(content: str) -> Any:
         except json.JSONDecodeError:
             pass
 
-    for opener, closer in (("{", "}"), ("[", "]")):
-        start = text.find(opener)
-        end = text.rfind(closer)
-        if start != -1 and end > start:
-            try:
-                return json.loads(text[start:end + 1])
-            except json.JSONDecodeError:
-                continue
+    for candidate in _find_json_candidates(text):
+        try:
+            return json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
 
     raise ValueError(f"无法从模型输出中解析 JSON：{text[:200]}")
 
