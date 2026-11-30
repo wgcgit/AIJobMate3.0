@@ -7,7 +7,9 @@
 落到哪一档由本模块说了算 —— 所以这张表必须被逐档锁住。
 """
 
+import json
 import os
+import re
 import sys
 
 import pytest
@@ -234,6 +236,180 @@ class TestAlignmentProducesTheGroups:
         assert groups["aspects"]
 
 
+class TestOverlapSignalIsCountedOnce:
+    """I1 —— **「既是细项又是同义词」的信号只能算 1 项。**
+
+    词表里有 328 / 1346 条条目的某个 `required_signals`
+    同时也是它自己的同义词（例：「消息队列开发」的细项里有一条「消息队列」，
+    同义词里也有「消息队列」）。这种信号命中时，
+    旧口径把它数了两次（一次当细项、一次当身份加成）——
+    「命中 ≥2 才算满足」那条线被**一个信号**顶穿。
+    """
+
+    GROUPS = {
+        "aspects": ["消息队列", "异步解耦", "削峰填谷", "消息可靠投递"],
+        "identity": ["消息队列开发", "消息队列"],
+    }
+
+    def test_the_overlapping_signal_alone_counts_one(self):
+        """只命中那个重叠信号 → 1 项，不是 2 项。"""
+        assert count_hit_signals(["消息队列"], self.GROUPS) == 1
+
+    def test_the_overlapping_signal_does_not_add_the_identity_item(self):
+        """细项与身份写法同时命中，但身份那一项就是同一个信号的重叠部分
+        → 仍然只算 1 项（不额外加身份项）。"""
+        assert count_hit_signals(["消息队列", "消息队列开发"], self.GROUPS) == 1
+
+    def test_two_real_fine_items_still_count_two(self):
+        """**不许把口径修成「一律不给身份项」** —— 两个不同细项仍是 2 项。"""
+        assert count_hit_signals(["消息队列", "削峰填谷"], self.GROUPS) == 2
+
+    def test_the_same_fine_item_reported_twice_counts_one(self):
+        """同一个细项报两遍不算两项命中。"""
+        assert count_hit_signals(["消息队列", "消息队列"], self.GROUPS) == 1
+
+    def test_identity_only_hit_still_gives_the_identity_item(self):
+        """没有命中重叠信号时，身份写法照旧合成一项
+        （12-C 的口径不许被这次修复连坐）。"""
+        groups = {
+            "aspects": ["MySQL建表", "索引优化"],
+            "identity": ["MySQL数据库开发", "mysql"],
+        }
+        assert count_hit_signals(["MySQL建表", "mysql"], groups) == 2
+
+
+class TestTag35Example:
+    """I1 —— 评审给的例子：**tag 35「消息队列开发」**。
+
+    简历「负责消息队列的搭建与运维」——
+    旧口径数成 2 项（细项「消息队列」算一次 + 身份加成再一次）→ 判「满足/4」；
+    按 PRD 字面（命中 `required_signals` = 1 条）应是「部分满足/2」。
+    """
+
+    @staticmethod
+    def _index():
+        from app.services.vocabulary import TagEntry, VocabularyIndex
+
+        # **词表里真实的那一条**（seed_vocabulary.sql 的 id=35）。
+        return VocabularyIndex([
+            TagEntry(
+                id=35, name="消息队列开发", family_id="后端开发",
+                required_signals=["消息队列", "异步解耦", "削峰填谷", "消息可靠投递"],
+                synonyms=["消息队列"],
+            ),
+        ])
+
+    @staticmethod
+    def _requirement():
+        return StructuredRequirement(
+            req_code="R01", text="具备消息队列开发经验", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            capability="消息队列开发", rubric={},
+        )
+
+    @staticmethod
+    def _evidence():
+        return EvidenceBlock(
+            ev_code="E01", raw_quote="负责消息队列的搭建与运维",
+            source="工作经历",
+            time_range={"start_year": 2023, "end_year": 2025, "recent_3y": True,
+                        "stale_3_to_5y": False, "all_before_5y": False},
+            role="主导", action="", tech="", scale=None, result_quant=None,
+            span={"start": 0, "end": 10}, confidence="high", verified=1,
+        )
+
+    def test_the_resume_proves_one_fine_item(self):
+        from app.services.alignment import align_requirements
+        from app.services.judging import judge_requirement
+
+        req = self._requirement()
+        align_requirements([req], self._index())
+        out = judge_requirement(req, [self._evidence()])
+        assert out.hit_signal_count == 1
+
+    def test_the_state_is_partial_not_satisfied(self):
+        from app.services.alignment import align_requirements
+        from app.services.judging import judge_requirement
+
+        req = self._requirement()
+        align_requirements([req], self._index())
+        out = judge_requirement(req, [self._evidence()])
+        assert out.state == "部分满足"
+        assert out.score == 2
+
+
+# ---- 词表种子（离线解析，不连库） --------------------------------
+#
+# 全量词表级的断言要用真实的 1346 条条目。
+# 种子就在仓库里（`backend/seed/`）—— 谁 clone 下来都能跑，不写死本机路径。
+_SEED_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "seed")
+_VOCAB_SEED = os.path.join(_SEED_DIR, "seed_vocabulary.sql")
+_SYN_SEED = os.path.join(_SEED_DIR, "seed_synonyms_v31.sql")
+
+_VOCAB_ROW = re.compile(
+    r"\(\s*(\d+),\s*'([^']*)',\s*'([^']*)',\s*'([^']*)',\s*'((?:[^'\\]|\\.)*)',\s*"
+    r"'((?:[^'\\]|\\.)*)',\s*(\d+),\s*'((?:[^'\\]|\\.)*)',\s*'((?:[^'\\]|\\.)*)',\s*"
+    r"'(\w+)',\s*(\d)\)"
+)
+_SYN_ROW = re.compile(r"\(\s*(\d+),\s*'((?:[^'\\]|\\.)*)'\s*\)")
+
+
+def _load_vocabulary_seed():
+    """解析仓库里的词表种子 → {tag_id: {name, aspects, synonyms}}。"""
+    tags = {}
+    with open(_VOCAB_SEED, encoding="utf-8") as fh:
+        content = fh.read()
+    for m in _VOCAB_ROW.finditer(content):
+        tid = int(m.group(1))
+        name = m.group(5).replace("\\\\", "\\")
+        try:
+            aspects = json.loads(m.group(8).replace("\\\\", "\\"))
+        except ValueError:
+            aspects = []
+        tags[tid] = {"name": name, "aspects": list(aspects), "synonyms": []}
+    with open(_SYN_SEED, encoding="utf-8") as fh:
+        content = fh.read()
+    for m in _SYN_ROW.finditer(content):
+        tid = int(m.group(1))
+        if tid in tags:
+            tags[tid]["synonyms"].append(m.group(2).replace("\\\\", "\\"))
+    return tags
+
+
+class TestVocabularyLevelOverlapNeverCrossesTheLine:
+    """I1 —— **全量词表级**：命中一次「既是细项又是同义词」的信号，
+    永远跨不过「≥2 判满足」那条线。
+
+    这条断言盯的是**词表本身**：每一条存在重叠的条目，
+    命中那个重叠信号都只算 1 项。旧口径下这些条目**条条**会虚高成 2 项。
+    """
+
+    def test_no_overlapping_entry_reaches_two_from_one_signal(self):
+        tags = _load_vocabulary_seed()
+        assert len(tags) > 1000, "前提：词表种子解析出来了"
+        checked = 0
+        for tid, t in tags.items():
+            aspects = set(t["aspects"])
+            identity = set([t["name"]] + t["synonyms"])
+            overlap = aspects & identity
+            if not overlap:
+                continue
+            checked += 1
+            groups = {"aspects": list(aspects), "identity": list(identity)}
+            for sig in overlap:
+                n = count_hit_signals([sig], groups)
+                assert n < 2, (tid, t["name"], sig, n)
+                # **生产形状**：简历里那个词同时落进标签标准名
+                # （信号匹配是词项级的，「消息队列」会命中「消息队列开发」）。
+                # 标签名本身也是细项时不算这一项 —— 那已经是两项细项了。
+                if t["name"] not in aspects:
+                    n2 = count_hit_signals([sig, t["name"]], groups)
+                    assert n2 < 2, (tid, t["name"], sig, n2)
+        # 前提：重叠条目 328 条（评审实测口径）。
+        assert checked >= 300, f"重叠条目数异常：{checked}"
+
+
 class TestApplyAnchorTable:
     """逐档验证。每一档都要能被唯一地构造出来。"""
 
@@ -261,6 +437,37 @@ class TestApplyAnchorTable:
         facts = AnchorFacts(hit_signals=["Java"], role="主导",
                             is_recent=True, has_time_info=True)
         assert apply_anchor_table(facts) == ("部分满足", 2)
+
+    def test_s1_zero_hits(self):
+        """**命中 0 项 → s=1**（Task 12 修复轮 §3.1）。
+
+        12-A 之后会出现「命中 0 项」的新情形：候选集非空、模型一条都没采纳。
+        检索**找到了**证据但一条都没算数 —— 那是「证据存在但基本不构成
+        当前能力证明」，正是 s=1 的语义（贡献 0、计入 J 分母）。
+
+        旧口径把它和「命中 1 项」混在同一支（`n <= 1`），
+        靠「没有时间信息就不按不近期扣分」那条兜底碰巧给了 2 分 ——
+        那是碰巧，不是口径。
+        """
+        facts = AnchorFacts(hit_signals=[], role="主导",
+                            is_recent=False, has_time_info=False)
+        assert apply_anchor_table(facts) == ("部分满足", 1)
+
+    def test_zero_and_one_hits_are_not_the_same_band(self):
+        """**0 项与 1 项必须分开**（M2）。"""
+        zero = AnchorFacts(hit_signals=[], role="主导",
+                           is_recent=True, has_time_info=True)
+        one = AnchorFacts(hit_signals=["Java"], role="主导",
+                          is_recent=True, has_time_info=True)
+        assert apply_anchor_table(zero) == ("部分满足", 1)
+        assert apply_anchor_table(one) == ("部分满足", 2)
+
+    def test_zero_hits_is_never_satisfied(self):
+        facts = AnchorFacts(hit_signals=[], role="主导",
+                            is_recent=True, has_time_info=True)
+        state, score = apply_anchor_table(facts)
+        assert state == "部分满足"
+        assert score == 1
 
     def test_s2_bystander_with_recent_contact(self):
         facts = AnchorFacts(hit_signals=["Java", "Spring"], role="旁观",

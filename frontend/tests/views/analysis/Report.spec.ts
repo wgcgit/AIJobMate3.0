@@ -353,3 +353,49 @@ describe('报告页降级标记', () => {
     expect(wrapper.text()).not.toContain('已标注受影响的条目')
   })
 })
+
+describe('报告页命中口径', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('应把命中数是怎么来的说清楚', async () => {
+    // hits_basis 是「命中 0 项」的两种成因（检索为空 / 模型全否）的唯一说明
+    const report = makeReport({
+      judgements: [
+        judgementWithTrace({
+          judge_path: 'model',
+          hits_basis: '检索范围内找到 2 条候选证据，模型一条都没采纳，命中数按 0 项计'
+        })
+      ]
+    })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('命中口径：')
+    expect(wrapper.text()).toContain('模型一条都没采纳')
+  })
+
+  it('没有轨迹的条目不该出现命中口径', async () => {
+    const report = makeReport({ judgements: [judgementWithTrace(null)] })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).not.toContain('命中口径：')
+  })
+
+  it('不许把整个 search_trace 渲染出来', async () => {
+    // search_trace 里还有模型原文（model_reasoning_raw）与 accepted_detail[].why
+    const report = makeReport({
+      judgements: [
+        judgementWithTrace({
+          judge_path: 'model',
+          hits_basis: '模型采纳 1 条证据，按词表细项口径命中 2 项信号',
+          model_reasoning_raw: '这段模型原文不许出现在报告里'
+        })
+      ]
+    })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('模型采纳 1 条证据')
+    expect(wrapper.text()).not.toContain('这段模型原文不许出现在报告里')
+  })
+})

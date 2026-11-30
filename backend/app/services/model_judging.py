@@ -417,30 +417,37 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
 # ---------------------------------------------------------------- 校验
 
 
-def check_verdict_consistency(model: ModelJudgement) -> None:
-    """**结论必须与证据自洽** —— 自相矛盾就抛。
+def check_verdict_consistency(model: ModelJudgement) -> Optional[str]:
+    """**结论必须与证据自洽** —— 自相矛盾就**记一条差异**，不抛。
 
     `counts` 全是 false 却没有一条证据算数 → 命中信号数为 0 →
     锚定表口径里「满足」要求命中 ≥2 项，模型自己说的就不成立。
 
-    真跑里见过：两条证据都 `counts=false`，模型却给「部分满足 / 3 分」。
-    系统按设计采信锚定表并记下差异 —— 但**自相矛盾的输出不该进对账**，
-    它应该在门口就被挡掉，否则对账记录里全是噪音。
+    **为什么不抛**（Task 12 修复轮 I2）：
 
-    **挡掉的方式是抛异常** —— 由调用方退回纯计算。
-    不猜一个默认值：猜出来的默认值会被当成模型的判断，而它其实什么都没说。
+    1. 本模块**自己写下的约定**是「分数不合理不抛，留到对账记差异」。
+       对「部分满足却给 3 分」刻意不抛、对「counts 全 false 却判满足」却抛，
+       是自相矛盾。
+    2. 抛异常会把「模型的判断与锚定表不一致」变成「模型调用失败」 ——
+       两件完全不同的事。PRD §失败处理里「模型判定失败」会触发降级标记与
+       顶部告警；为了一个语义不一致惊动用户，代价太大。
+       抛出去还把模型写的推理、证据、理由全丢了。
 
-    **一条证据都没给（`evidence` 为空）不挡。** 那不是「全否」，
-    是「没报」—— 锚定表会按命中 0 项算，差异照常记进对账。
+    **返回差异说明（没有差异返回 None）**，由 `reconcile()` 记进对账 ——
+    与「部分满足却给 3 分」走同一条路。
+
+    **一条证据都没给（`evidence` 为空）不记。** 那不是「全否」，
+    是「没报」—— 锚定表会按命中 0 项算。
     """
     if model.verdict != "满足":
-        return
+        return None
     if not model.evidence:
-        return
+        return None
     if any(item.counts for item in model.evidence):
-        return
-    raise ValueError(
-        "模型给出的状态与它自己的证据矛盾：counts 全为 false 却判「满足」"
+        return None
+    return (
+        "模型判「满足」，但它自己给的证据 counts 全是 false —— "
+        "一条都没算数，命中信号数为 0，按锚定表落档"
     )
 
 
@@ -457,18 +464,26 @@ def _map_and_verify(
     reported: Sequence[str],
     requirement_signals: Sequence[str],
     haystack: str,
+    groups: Optional[Dict[str, List[str]]] = None,
 ) -> Tuple[List[str], List[Tuple[str, str]]]:
     """把模型报的信号映射回要求的规范信号，并验证原文命中。
 
     返回 (保留下来的规范信号, [(被丢掉的模型原话, 丢它的原因), ...])。
 
     **映射**：模型可以用自己的话说（报 "Java"，而要求信号是 "Java开发"），
-    系统只认要求信号列表里的**规范写法** ——
-    这样两条路径（纯计算 / 模型）的命中数才可比。
+    系统只认要求信号列表里的**规范写法**。
+
+    **映射按「身份」取，不按「位置」取**（Task 12 修复轮 I3）：
+    先看模型报的那个词**属于哪一组**（细项 ↔ 细项、身份写法 ↔ 身份写法），
+    再**只在那一组里**找规范写法。
+    旧口径取的是「信号全集顺序里第一个逐字相同的信号」——
+    顺序不该决定语义。词表里「Redis」（细项）与「redis」（同义词）
+    归一化后是同一个词，按顺序取会取到哪一边全看信号列表怎么排；
+    按身份取，模型报「redis」就落在身份写法上，报「Redis」就落在细项上。
 
     **验证**：用与纯计算路径**同一个**匹配函数
     （`vocabulary.signal_matches`）。模型路径不比纯计算路径更严，
-    也不比它更松 —— 否则「降级」会给出不同的命中数。
+    也不比它更松。
 
     **一个模型信号只对应一个规范信号。** 否则报一次 "Java"
     可能同时映射到 "Java开发" 和 "Java语言"，命中数会虚高。
@@ -497,19 +512,23 @@ def _map_and_verify(
         # 找得到却对不上证据 → 「模型眼花了」；找不到 → 「模型编的」。
         in_universe = False
 
-        # **精确的规范写法优先。**
+        # **按身份定组** —— 模型报的这个词是细项还是身份写法。
+        # 认不出来（模型用了自己的说法）时退回整份信号全集。
+        candidates, group = _candidates_of_group(
+            raw, r, requirement_signals, groups)
+
+        # **同一组里的精确写法优先。**
         # 「mysql」就是信号全集里的一个词（某个标签的同义词）——
         # 报告「mysql」指的是**那个身份写法**，不是某个细项。
         # 不优先精确匹配的话，「mysql」会被映射到排在它前面的「MySQL建表」
-        # （子串相关），于是「同一个能力的多种写法」被算成了不同的细项，
-        # 两条路径的命中数就对不上了（Task 12 的同口径不变量）。
-        exact = _exact_canonical(r, requirement_signals)
+        # （子串相关），于是「同一个能力的多种写法」被算成了不同的细项。
+        exact = _exact_canonical(r, candidates)
         if exact is not None and signal_matches(nq, exact[1], terms):
             mapped = exact[0]
             in_universe = True
 
         if mapped is None:
-            for sig in requirement_signals:
+            for sig in candidates:
                 ns = normalize_for_match(sig)
                 if not ns:
                     continue
@@ -534,15 +553,59 @@ def _map_and_verify(
     return kept, dropped
 
 
-def _exact_canonical(
+def _candidates_of_group(
+    reported_raw: str,
     normalized_reported: str,
     requirement_signals: Sequence[str],
+    groups: Optional[Dict[str, List[str]]] = None,
+) -> Tuple[List[str], str]:
+    """模型报的这个词属于哪一组 —— 返回 (候选规范写法, 组别)。
+
+    组别 ∈ `aspect`（细项）/ `identity`（身份写法）/ `all`（认不出来）。
+
+    **判据是「它是不是这一组里的写法」，不是「它在信号全集里排第几」。**
+
+    - 逐字（原始写法）先判：词表里「Redis」（细项）与「redis」（同义词）
+      归一化后是同一个词，按顺序取会取到哪一边全看信号列表怎么排。
+    - 逐字对不上再按归一化写法判（模型报的大小写与词表不同）。
+    - **既是细项又是身份写法的信号归细项组** —— 与 I1 的计数口径一致
+      （那种信号按细项算一次）。
+    - 认不出来（模型用了自己的说法，如报 "Java" 而信号是 "Java开发"）
+      → 退回整份信号全集，按全集顺序找相关写法。
+    """
+    if not groups:
+        return list(requirement_signals), "all"
+
+    aspects = [s for s in (groups.get("aspects") or []) if s]
+    identity = [s for s in (groups.get("identity") or []) if s]
+
+    if reported_raw in aspects:
+        return aspects, "aspect"
+    if reported_raw in identity:
+        return identity, "identity"
+
+    aspect_norm = {normalize_for_match(a) for a in aspects}
+    identity_norm = {normalize_for_match(i) for i in identity}
+    if normalized_reported in aspect_norm:
+        return aspects, "aspect"
+    if normalized_reported in identity_norm:
+        return identity, "identity"
+
+    return list(requirement_signals), "all"
+
+
+def _exact_canonical(
+    normalized_reported: str,
+    candidates: Sequence[str],
 ) -> Optional[Tuple[str, str]]:
     """找**逐字相同**的规范信号 —— 返回 (规范写法, 归一化写法)。
 
     没有就返回 None（走关系匹配那条路）。
+
+    `candidates` 已经是**按身份筛过**的那一组（见 `_candidates_of_group`）——
+    这里不再按位置决定语义，只在组内取第一个逐字相同的。
     """
-    for sig in requirement_signals:
+    for sig in candidates:
         ns = normalize_for_match(sig)
         if ns and ns == normalized_reported:
             return sig, ns
@@ -553,18 +616,22 @@ def map_signals(
     reported: Sequence[str],
     requirement_signals: Sequence[str],
     haystack: str,
+    groups: Optional[Dict[str, List[str]]] = None,
 ) -> Tuple[List[str], List[str]]:
     """把模型报的信号映射回要求的规范信号，并验证原文命中。
 
     返回 (保留下来的规范信号, 被丢掉的模型原话)。
 
     **映射**：模型可以用自己的话说（报 "Java"，而要求信号是 "Java开发"），
-    系统只认要求信号列表里的**规范写法** ——
-    这样两条路径（纯计算 / 模型）的命中数才可比。
+    系统只认要求信号列表里的**规范写法**。
+
+    **`groups` 是计数分组（细项 / 身份写法）** —— 给了它，映射就按
+    「身份」取：模型报的词属于哪一组，就只在那组里找规范写法
+    （Task 12 修复轮 I3）。不给（`None`）则退回旧口径：按信号全集顺序找。
 
     **验证**：用与纯计算路径**同一个**匹配函数
     （`vocabulary.signal_matches`）。模型路径不比纯计算路径更严，
-    也不比它更松 —— 否则「降级」会给出不同的命中数。
+    也不比它更松。
 
     **一个模型信号只对应一个规范信号。** 否则报一次 "Java"
     可能同时映射到 "Java开发" 和 "Java语言"，命中数会虚高。
@@ -582,7 +649,8 @@ def map_signals(
     免得后来者以为它才是主线、照着它的两元组返回值去写，
     结果把「模型编的 / 模型眼花了」这个区分丢在门外。
     """
-    kept, dropped = _map_and_verify(reported, requirement_signals, haystack)
+    kept, dropped = _map_and_verify(
+        reported, requirement_signals, haystack, groups)
     return kept, [raw for raw, _reason in dropped]
 
 
@@ -612,6 +680,9 @@ def validate_citations(
     """
     by_code = {m.evidence.ev_code: m for m in candidates}
     requirement_signals = effective_signals(requirement)
+    # **计数分组随要求带下来** —— 映射按「身份」取要用它
+    # （模型报的词属于细项就只往细项组里找，属于身份写法就只往身份组里找）。
+    groups = extract_counting_groups(requirement)
 
     accepted: List[AcceptedEvidence] = []
     rejected: List[Dict] = []
@@ -650,7 +721,7 @@ def validate_citations(
         # 只拿原文验证会漏掉 tech 里的信号，命中数就系统性偏少了。
         haystack = evidence_haystack(by_code[item.ev_code].evidence)
         kept, lost = _map_and_verify(
-            item.hit_signals, requirement_signals, haystack)
+            item.hit_signals, requirement_signals, haystack, groups)
         for raw, reason in lost:
             dropped.append({
                 "ev_code": item.ev_code,
@@ -674,10 +745,16 @@ def reconcile(
     model: ModelJudgement,
     canonical_state: str,
     canonical_score: Optional[int],
+    discrepancy: str = "",
 ) -> Dict:
     """对账：模型说的与锚定表算的对不上时，采信锚定表。
 
     返回差异记录，落进检索轨迹。
+
+    `discrepancy` 是**语义层面的自相矛盾**（如「counts 全 false 却判满足」）——
+    它与「模型说的分数与锚定表算的不一致」是两回事：
+    前者是模型自己前后打架，后者是模型与规则不一致。
+    两者都记进同一份对账记录，但分开写，看的人能分清。
     """
     allowed = STATE_SCORE_RANGE.get(model.verdict, set())
     score_valid = model.score in allowed
@@ -694,6 +771,8 @@ def reconcile(
             f"模型判断「{model.verdict}／{model.score} 分」与锚定表算出的"
             f"「{canonical_state}／{canonical_score} 分」不一致，已采信锚定表"
         )
+    if discrepancy:
+        note = f"{note}；{discrepancy}" if note else discrepancy
 
     return {
         "model_verdict": model.verdict,
@@ -703,6 +782,9 @@ def reconcile(
         "canonical_score": canonical_score,
         "agreed": agreed,
         "note": note,
+        # **自相矛盾单独一条** —— 它不是「模型与规则不一致」，
+        # 是模型自己前后打架，排查时要能一眼看见。
+        "discrepancy": discrepancy,
     }
 
 
@@ -753,8 +835,10 @@ def judge_requirement_with_model(
         schema_hint=JUDGE_SCHEMA_HINT,
     )
     model = parse_judge_response(raw)
-    # **自相矛盾的结论在门口就被挡掉** —— 不让它进对账当噪音。
-    check_verdict_consistency(model)
+    # **自相矛盾的结论记成一条差异，不抛** —— 抛了就等于把
+    # 「模型判断与锚定表不一致」说成「模型调用失败」，
+    # 模型的推理、证据、理由全丢掉，用户只看到「模型判定失败」。
+    discrepancy = check_verdict_consistency(model)
 
     accepted, rejected, dropped = validate_citations(
         model, candidates.all, requirement)
@@ -777,7 +861,7 @@ def judge_requirement_with_model(
         # 覆盖度被压到地板以下 → 报告里既没有分数也没有档位。
         #
         # **把「命中 0 项」这个事实交给锚定表**（`apply_anchor_table`
-        # 本来就有 `n ≤ 1` 的分支）—— 状态与分数仍然由同一张表说了算，
+        # 有专门给 0 项的那一支）—— 状态与分数仍然由同一张表说了算，
         # 两条路径不各算各的。
         role = ""
         facts = compute_anchors(requirement, [], role)
@@ -795,7 +879,7 @@ def judge_requirement_with_model(
         hit_count = 0
         hits_basis = "等价检索没有找到候选证据，命中数按 0 项计"
 
-    diff = reconcile(model, state, score)
+    diff = reconcile(model, state, score, discrepancy)
 
     accepted_codes = {a.evidence.ev_code for a in accepted}
     cited = [
@@ -865,6 +949,9 @@ def judge_requirement_with_model(
         "canonical_state": diff["canonical_state"],
         "canonical_score": diff["canonical_score"],
         "agreed": diff["agreed"],
+        # **自相矛盾的差异单独一条** —— 它不是「模型与规则不一致」，
+        # 是模型自己前后打架（counts 全 false 却判满足）。
+        "verdict_discrepancy": diff["discrepancy"],
         "judging_prompt_version": JUDGING_PROMPT_VERSION,
         "pure_hit_count": pure_hit_count,
     })
@@ -883,13 +970,18 @@ def judge_requirement_with_model(
         reason=compose_reason(
             state, score, role, hit_count,
             model_reasoning=safe_reasoning,
-            # **「检索范围内找到 N 条」数的是候选集** ——
-            # 模型引用了候选集之外的证据不算「检索范围内找到了」。
-            rejected_count=len(candidates.all),
+            # **两个数分开给**：被采纳的候选数与被否决的候选数。
+            # 「检索范围内找到 N 条」里的 N 是候选集**总数** ——
+            # 模型引用了候选集之外的证据不算「检索范围内找到了」；
+            # 但措辞里「都不足以证明」只在该说的时候说
+            # （有被采纳的证据时不说 —— Task 12 修复轮 M1）。
+            rejected_count=max(len(candidates.all) - len(accepted), 0),
+            accepted_count=len(accepted),
         ),
         missing=build_missing(
             requirement, state, score, hit_count, role,
-            rejected_count=len(candidates.all),
+            rejected_count=max(len(candidates.all) - len(accepted), 0),
+            accepted_count=len(accepted),
         ),
         hit_signal_count=hit_count,
         search_trace=trace,

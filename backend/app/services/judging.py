@@ -531,6 +531,7 @@ def compose_reason(
     hit_count: int,
     model_reasoning: str = "",
     rejected_count: int = 0,
+    accepted_count: int = 0,
 ) -> str:
     """报告里显示的判定理由。
 
@@ -546,14 +547,18 @@ def compose_reason(
     那句话在用户读来是「系统没找到」，而事实是「找到了，都没算数」——
     两件事。文案与事实打架，用户只会觉得系统坏了。
     这种情形用 `_rejected_note` 那句（与未证明分支共用一份，不抄第二份）。
+
+    `rejected_count` 是**被模型否决的候选数**，`accepted_count` 是
+    **被模型采纳的候选数** —— 两个数分开，文案才说得准
+    （Task 12 修复轮 M1：数字与措辞不许自相矛盾）。
     """
     if state == "简历未证明":
         base = "简历中未找到相关描述，可展开查看检索范围"
         if rejected_count:
-            base += "\n" + _rejected_note(rejected_count)
+            base += "\n" + _rejected_note(rejected_count, accepted_count)
         return base
-    if state == "部分满足" and hit_count == 0 and rejected_count > 0:
-        summary = _rejected_note(rejected_count)
+    if state == "部分满足" and hit_count == 0 and (rejected_count or accepted_count):
+        summary = _rejected_note(rejected_count, accepted_count)
     else:
         summary = _build_reason(state, score, role, hit_count)
     if model_reasoning:
@@ -565,20 +570,31 @@ def compose_reason(
     return summary
 
 
-def _rejected_note(rejected_count: int) -> str:
+def _rejected_note(rejected_count: int, accepted_count: int = 0) -> str:
     """「检索范围内找到 N 条相关经历，但都不足以证明本条要求」。
 
     **这一句只有一份。** 「简历未证明」分支与「模型全否但检索有结果」
     分支说的是同一件事 —— 检索找到了证据，证据没算数 ——
     抄两份就会漂：改了一处，报告里两种状态的话就不一样了。
+
+    **有被采纳的证据时不能说「都不足以证明」**（Task 12 修复轮 M1）：
+    数字与措辞必须对得上。模型采纳了 1 条、否了 2 条时，
+    旧口径写成「找到 3 条，但都不足以证明」—— 与事实相反
+    （那 1 条被采纳了，只是它的信号没在原文里核验上）。
     """
+    if accepted_count:
+        return (
+            f"检索范围内找到 {rejected_count + accepted_count} 条相关经历，"
+            f"其中被采纳的 {accepted_count} 条未产生命中项，"
+            f"其余 {rejected_count} 条不足以证明本条要求"
+        )
     return f"检索范围内找到 {rejected_count} 条相关经历，但都不足以证明本条要求"
 
 
 def build_missing(
     requirement: StructuredRequirement,
     state: str, score: Optional[int], hit_count: int, role: str,
-    rejected_count: int = 0,
+    rejected_count: int = 0, accepted_count: int = 0,
 ) -> str:
     """缺失点，一句话。
 
@@ -603,7 +619,7 @@ def build_missing(
             return ""
         return "缺少可量化的成果或达标的规模证明"
     if state == "部分满足":
-        if hit_count == 0 and rejected_count > 0:
+        if hit_count == 0 and (rejected_count or accepted_count):
             return "缺少能直接证明本条要求的相关描述"
         if hit_count <= 1:
             return "缺少第二个证据信号"

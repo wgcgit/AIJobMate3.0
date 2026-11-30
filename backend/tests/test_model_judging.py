@@ -2295,9 +2295,16 @@ class TestPromptV5Rules:
 
 
 class TestVerdictConsistencyIsChecked:
-    """12-B —— **结论与证据自洽**：矛盾就拦下。
+    """12-B / 修复轮 I2 —— **结论与证据自洽**：矛盾要**记进对账**，不抛。
 
     真跑里见过：两条证据都 `counts=false`，模型却给「部分满足 / 3 分」。
+
+    ⚠️ **这一轮的改动（Task 12 修复轮 I2）：原来这里是抛异常的。**
+    抛异常会把「模型的判断与锚定表不一致」变成「模型调用失败」——
+    PRD §失败处理里那会触发降级标记与顶部告警，
+    为了一个语义不一致惊动用户，代价太大；模型的推理、证据、理由也全丢了。
+    本模块自己写下的约定就是「不合理不抛，留到对账记差异」。
+    改成：**返回一条差异说明**，由 `reconcile()` 记进对账记录。
     """
 
     PAYLOAD = {
@@ -2314,9 +2321,29 @@ class TestVerdictConsistencyIsChecked:
             _req(), cands, [c.evidence for c in cands.strict],
             _StubLLM(payload))
 
-    def test_all_false_with_satisfied_is_blocked(self):
-        with pytest.raises(ValueError):
-            self._run(dict(self.PAYLOAD))
+    def test_all_false_with_satisfied_is_not_blocked(self):
+        """**不抛异常** —— 这一条照常出结果。"""
+        out = self._run(dict(self.PAYLOAD))
+        assert out.state == "部分满足"
+
+    def test_the_state_comes_from_the_anchor_table(self):
+        """状态与分数按锚定表算：命中 0 项 → 部分满足 / 1 分（§3.1）。"""
+        out = self._run(dict(self.PAYLOAD))
+        assert out.state == "部分满足"
+        assert out.score == 1
+        assert out.hit_signal_count == 0
+
+    def test_the_discrepancy_is_kept_in_the_trace(self):
+        """差异要**查得到** —— 对账里能查到这条记录。"""
+        out = self._run(dict(self.PAYLOAD))
+        trace = out.search_trace or {}
+        assert trace["verdict_discrepancy"]
+        assert "counts" in trace["verdict_discrepancy"]
+
+    def test_the_model_reasoning_is_not_thrown_away(self):
+        """抛异常会连模型的推理、证据、理由一起丢 —— 现在不许丢。"""
+        out = self._run(dict(self.PAYLOAD))
+        assert "模型推理" in out.reason
 
     def test_one_true_with_satisfied_is_fine(self):
         payload = {
@@ -2338,10 +2365,25 @@ class TestVerdictConsistencyIsChecked:
         assert out.state == "部分满足"
 
     def test_check_function_is_public(self):
+        """**校验层还在** —— 它的作用从「抛」改成「产出一条差异记录」。"""
         from app.services.model_judging import check_verdict_consistency
 
-        with pytest.raises(ValueError):
-            check_verdict_consistency(parse_judge_response(dict(self.PAYLOAD)))
+        model = parse_judge_response(dict(self.PAYLOAD))
+        diff = check_verdict_consistency(model)
+        assert diff
+        assert "满足" in diff
+
+    def test_check_function_returns_nothing_when_the_output_is_fine(self):
+        from app.services.model_judging import check_verdict_consistency
+
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java"], "why": "主导过"},
+            ],
+            "reasoning": "x", "verdict": "满足", "score": 4,
+        }
+        assert check_verdict_consistency(parse_judge_response(payload)) is None
 
 
 class TestBothPathsCountTheSame:
@@ -2421,3 +2463,126 @@ class TestBothPathsCountTheSame:
 
         out = judge_requirement(self._req(), [self._ev()])
         assert out.hit_signal_count == 3
+
+
+# ---------------------------------------------------------------- Task 12 修复轮
+
+
+class TestMappingFollowsTheIdentityGroup:
+    """I3 —— **映射按「身份」取，不按「位置」取。**
+
+    词表里「Redis」（细项）与「redis」（同义词）归一化后是同一个词。
+    旧口径取「信号全集顺序里第一个逐字相同的信号」——
+    细项排在前面，于是模型报的同义词被映射成了**细项**：
+    「同一个能力的多种写法」被算成了不同的细项，
+    命中数与分组口径对不上。
+    """
+
+    GROUPS = {
+        "aspects": ["Redis", "Redis集群"],
+        "identity": ["redis", "缓存中间件"],
+    }
+
+    UNIVERSE = ["Redis", "Redis集群", "redis", "缓存中间件"]
+
+    def _req(self):
+        return StructuredRequirement(
+            req_code="R01", text="熟悉 Redis 缓存", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            capability="Redis缓存开发",
+            signals=list(self.UNIVERSE),
+            rubric={},
+            search_trace={"counting_groups": self.GROUPS},
+        )
+
+    def test_identity_spelling_maps_into_the_identity_group(self):
+        """模型报「redis」（同义词）→ 映射结果落在**身份组**。"""
+        kept, dropped = map_signals(
+            ["redis"], self.UNIVERSE, "使用 redis 做缓存", self.GROUPS)
+        assert kept == ["redis"]
+        assert dropped == []
+        assert kept[0] in self.GROUPS["identity"]
+        assert kept[0] not in self.GROUPS["aspects"]
+
+    def test_aspect_maps_into_the_aspect_group(self):
+        """模型报「Redis」（细项）→ 映射结果落在**细项组**。"""
+        kept, _dropped = map_signals(
+            ["Redis"], self.UNIVERSE, "使用 Redis 做缓存", self.GROUPS)
+        assert kept == ["Redis"]
+        assert kept[0] in self.GROUPS["aspects"]
+
+    def test_a_legal_synonym_is_not_dropped(self):
+        """**合法同义词不许被误丢** —— 丢了命中数就系统性偏少。"""
+        kept, dropped = map_signals(
+            ["缓存中间件"], self.UNIVERSE, "使用缓存中间件做缓存", self.GROUPS)
+        assert kept == ["缓存中间件"]
+        assert dropped == []
+
+    def test_the_production_path_maps_by_group(self):
+        """**生产路径**（`validate_citations`）也按身份取。"""
+        req = self._req()
+        cand = _cand("E01", quote="使用 redis 做缓存")
+        m = _model([("E01", True, ["redis"], "用过")])
+        accepted, _rejected, _dropped = validate_citations(m, [cand], req)
+        assert accepted[0].hit_signals == ["redis"]
+
+    def test_without_groups_the_old_behaviour_is_kept(self):
+        """**没有分组时按旧口径**（信号全集顺序）——
+        没对齐过的要求不许因为这次修复改变行为。"""
+        kept, _dropped = map_signals(["redis"], self.UNIVERSE, "使用 redis 做缓存")
+        assert kept == ["Redis"]
+
+
+class TestRejectedNoteMatchesTheNumbers:
+    """M1 —— 「检索范围内找到 N 条」的**数字与措辞不许自相矛盾**。
+
+    旧口径：N 数的是候选集总数（里面混着模型已经采纳的证据），
+    措辞却是「但都不足以证明本条要求」——
+    「采纳了 1 条、否了 2 条」会写成「找到 3 条，但都不足以证明」，
+    与事实相反。
+    """
+
+    def _run(self, payload, codes=("E01", "E02", "E03")):
+        cands = CandidateSet(strict=[_cand(c) for c in codes], similar=[])
+        return judge_requirement_with_model(
+            _req(), cands, [c.evidence for c in cands.strict],
+            _StubLLM(payload))
+
+    def test_one_accepted_two_rejected_does_not_say_all_are_insufficient(self):
+        """采纳 1 条、否了 2 条 → 文案里**不许**出现「都不足以证明」。"""
+        out = self._run({
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Redis"], "why": "沾边"},
+                {"ev_code": "E02", "counts": False, "hit_signals": [], "why": "对不上"},
+                {"ev_code": "E03", "counts": False, "hit_signals": [], "why": "对不上"},
+            ],
+            "reasoning": "只有一条沾边", "verdict": "部分满足", "score": 1,
+        })
+        assert "都不足以证明" not in out.reason
+        assert "检索范围内找到 3 条相关经历" in out.reason
+
+    def test_all_rejected_keeps_the_shared_sentence(self):
+        """全否时那句话照旧 —— 两条路径共用同一份实现，不许改口。"""
+        out = self._run({
+            "evidence": [
+                {"ev_code": "E01", "counts": False, "hit_signals": [], "why": "对不上"},
+                {"ev_code": "E02", "counts": False, "hit_signals": [], "why": "对不上"},
+                {"ev_code": "E03", "counts": False, "hit_signals": [], "why": "对不上"},
+            ],
+            "reasoning": "都没算数", "verdict": "部分满足", "score": 1,
+        })
+        assert "检索范围内找到 3 条相关经历，但都不足以证明本条要求" in out.reason
+
+    def test_missing_does_not_say_the_second_signal(self):
+        """命中 0 项时也不许说「缺少第二个证据信号」。"""
+        out = self._run({
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Redis"], "why": "沾边"},
+                {"ev_code": "E02", "counts": False, "hit_signals": [], "why": "对不上"},
+                {"ev_code": "E03", "counts": False, "hit_signals": [], "why": "对不上"},
+            ],
+            "reasoning": "只有一条沾边", "verdict": "部分满足", "score": 1,
+        })
+        assert "缺少第二个证据信号" not in out.missing

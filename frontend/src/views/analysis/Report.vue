@@ -125,6 +125,15 @@
           <p v-if="j.reason" class="judge-reason">{{ j.reason }}</p>
           <p v-if="j.missing" class="judge-missing">缺失：{{ j.missing }}</p>
 
+          <!-- 命中口径：命中数是怎么来的（「命中 0 项」有检索为空与模型全否
+               两种完全不同的成因）。**只读 hits_basis 这一个键** ——
+               search_trace 里还有模型原文（model_reasoning_raw）与
+               accepted_detail[].why，不许整个渲染出来。
+               位置就在已有的理由区下面，不新开区域。 -->
+          <p v-if="hitsBasisText(j)" class="judge-basis">
+            命中口径：{{ hitsBasisText(j) }}
+          </p>
+
           <!-- 降级标记：search_trace 只在兜底判定的条目上有 fallback_error
                或 sampling_fallback_error，正常判定出来的条目 search_trace
                是 null 或没有这两个键。
@@ -367,6 +376,18 @@ function fallbackText(j: any): string {
   const t = j?.search_trace
   if (!t) return ''
   return t.fallback_error || t.sampling_fallback_error || ''
+}
+
+// 命中口径的文案 —— **只读 hits_basis 这一个键**，不许把整个 search_trace
+// 渲染出来（里面有模型原文 model_reasoning_raw，可能含禁词）。
+//
+// 它回答的是「命中数是怎么来的」：模型采纳了几条证据、算成几项命中，
+// 还是「检索到了但一条都没采纳」。没有它，用户只看到档位，
+// 看不到档位是怎么来的。
+function hitsBasisText(j: any): string {
+  const t = j?.search_trace
+  if (!t) return ''
+  return t.hits_basis || ''
 }
 
 // 降级告警的文案。
@@ -684,6 +705,14 @@ async function sendFeedback() {
   margin-top: 4px;
   font-size: 13px;
   color: #B45309;
+}
+
+/* 命中口径：解释命中数是怎么来的 —— 跟降级标记同一档，
+   灰色一点（它是解释，不是提示） */
+.judge-basis {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #64748B;
 }
 
 /* 矛盾提示 —— 用警示色，但不用「不可投」那套红，

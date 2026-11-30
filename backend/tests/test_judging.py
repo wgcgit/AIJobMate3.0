@@ -487,6 +487,26 @@ class TestZeroHitsButRetrievedEvidence:
         assert "检索范围内找到" not in out
         assert out == "简历中未找到相关描述，可展开查看检索范围"
 
+    def test_accepted_and_rejected_are_not_mixed_up(self):
+        """M1 —— **数字与措辞不许自相矛盾**。
+
+        旧口径：N 数的是候选集总数（混着被采纳的证据），
+        措辞却是「但都不足以证明」——
+        「采纳 1 条、否了 2 条」会写成「找到 3 条，但都不足以证明」。
+        """
+        out = compose_reason("部分满足", 1, "", 0,
+                             rejected_count=2, accepted_count=1)
+        assert "都不足以证明" not in out
+        assert "检索范围内找到 3 条相关经历" in out
+        assert "其余 2 条不足以证明本条要求" in out
+
+    def test_the_two_paths_still_share_one_sentence(self):
+        """**同一句话只有一份** —— 抄两份就会漂。"""
+        unproven = compose_reason("简历未证明", None, "", 0, rejected_count=2)
+        partial = compose_reason("部分满足", 2, "", 0, rejected_count=2)
+        assert self.NOTE in unproven
+        assert self.NOTE in partial
+
     def test_pure_path_with_empty_retrieval_is_still_unproven(self):
         """**纯计算路径一个字都不许动** —— 检索为空仍然是「简历未证明 / None」。"""
         out = judge_requirement(_req(), [])
