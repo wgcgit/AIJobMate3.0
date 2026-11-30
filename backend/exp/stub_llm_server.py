@@ -36,7 +36,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from stub_fixtures import THINK_BLOCK, chat_payload_for  # noqa: E402
+from stub_fixtures import (  # noqa: E402
+    STAGE_BY_SCHEMA,
+    THINK_BLOCK,
+    chat_payload_for,
+    failing_stages,
+)
 
 #: 后端把 schema_hint 拼进 user message 时用的那句标记 ✓ ✓
 #: —— 跟 `app/services/llm.py` 里那句**一模一样** ✓ ✓（改那边就得改这边 ✓ ✗）
@@ -78,9 +83,10 @@ def detect_schema(content: str) -> str:
     return ""
 
 
-def build_chat_response(content: str, model: str) -> dict:
+def build_chat_response(content: str, model: str, schema_hint: str | None = None) -> dict:
     """拼一个 OpenAI 兼容的 chat.completion 响应 ✓ ✓。"""
-    schema_hint = detect_schema(content)
+    if schema_hint is None:
+        schema_hint = detect_schema(content)
     payload = chat_payload_for(schema_hint, content)
     text = THINK_BLOCK + json.dumps(payload, ensure_ascii=False)
     return {
@@ -153,7 +159,24 @@ class StubHandler(BaseHTTPRequestHandler):
                 if m.get("role") == "user":
                     content = m.get("content") or ""
                     break
-            self._send(build_chat_response(content, req.get("model") or "stub"))
+            # ⚠️ **失败开关** ✓ ✓ —— 认完阶段再看要不要故意失败 ✓ ✓
+            # → 返回 500 → 后端的模型调用真的抛异常 ✓ ✓
+            # → 后端就会走**真的兜底路径** ✓ ✓ → 报告里带 `fallback_error` ✓ ✓
+            # ⚠️ **默认全关** ✓ ✓ —— 不设环境变量时这个桩跟以前一模一样 ✓ ✓。
+            schema_hint = detect_schema(content)
+            stage = STAGE_BY_SCHEMA.get(schema_hint)
+            if stage and stage in failing_stages():
+                self._send(
+                    {
+                        "error": {
+                            "message": f"stub: {stage} 阶段故意失败",
+                            "type": "stub_failure",
+                        }
+                    },
+                    status=500,
+                )
+                return
+            self._send(build_chat_response(content, req.get("model") or "stub", schema_hint))
             return
 
         if self.path.rstrip("/").endswith("/embeddings"):

@@ -77,6 +77,95 @@ test.describe('@live：真模型跑一次完整评分', () => {
     expectNoConsoleErrors(errors)
   })
 
+  /**
+   * **多行 reason 真的分行显示** ✓ ✓ —— **真模型 + 真浏览器** ✓ ✓
+   *
+   * ⚠️ **为什么单开一条** ✓ ✓ —— 这条要**自己跑一次评分** ✓ ✓
+   * → 上一条已经跑过一次了 ✓ ✗ → 再跑一次就是**多花一次真模型的调用** ✓ ✗
+   * → 而**这一条跟别的用例不共用产物** ✓ ✓（报告是按 JD 哈希存的 ✓ ✓）。
+   *
+   * ⚠️ **断言的是「看得见」** ✓ ✓ —— 不是「样式写没写」✓ ✓
+   * → jsdom 测不了这个 ✓ ✗ → **真浏览器里量行盒** ✓ ✓。
+   */
+  test('多行 reason 真的分行显示（真模型 ✓ ✓）', async ({ page }) => {
+    test.slow()
+    const errors = collectConsoleErrors(page)
+    const seed = readSeed()
+    await login(page, seed)
+
+    await page.goto('/analysis')
+    await page.waitForLoadState('networkidle')
+    const areas = page.locator('textarea')
+    await areas.nth(0).fill(makeJd(new Date().toISOString()))
+    await areas.nth(1).fill(RESUME)
+    await page.getByRole('button', { name: '开始评分' }).click()
+    await page.waitForURL(/\/process/, { timeout: 30_000 })
+    await page.waitForSelector('button:has-text("查看报告")', { timeout: 180_000 })
+    await page.getByRole('button', { name: '查看报告' }).click()
+    await page.waitForURL(/\/report\/\d+/, { timeout: 20_000 })
+    await page.waitForLoadState('networkidle')
+
+    const reasons = page.locator('.judge-reason')
+    await expect(reasons.first()).toBeVisible({ timeout: 30_000 })
+    const total = await reasons.count()
+
+    // ---- 找一条**文本里带换行**的 reason ✓ ✓
+    let multi = null
+    let text = ''
+    for (let i = 0; i < total; i++) {
+      const t = (await reasons.nth(i).textContent()) ?? ''
+      if (t.includes('\n')) {
+        multi = reasons.nth(i)
+        text = t
+        break
+      }
+    }
+    expect(multi, '真模型这一条报告里没有**多行**的 judge-reason').not.toBeNull()
+
+    const whiteSpace = await multi!.evaluate((n) => getComputedStyle(n).whiteSpace)
+    expect(whiteSpace, '.judge-reason 的 white-space 不是 pre-line').toBe('pre-line')
+
+    const lines = await multi!.evaluate((node) => {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      return range.getClientRects().length
+    })
+    expect(lines, '`.judge-reason` 只排成了一行 —— 换行没生效').toBeGreaterThanOrEqual(2)
+
+    // ---- 换行符后面那个字**真的在下一行的行首** ✓ ✓
+    const afterBreak = await multi!.evaluate((node) => {
+      const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT)
+      const first = walker.nextNode() as Text | null
+      if (!first) return null
+      const nl = first.data.indexOf('\n')
+      if (nl < 0) return null
+      let i = nl + 1
+      while (i < first.data.length && /\s/.test(first.data[i])) i++
+      if (i >= first.data.length) return null
+      const range = document.createRange()
+      range.setStart(first, i)
+      range.setEnd(first, i + 1)
+      const style = getComputedStyle(node)
+      const boxLeft = node.getBoundingClientRect().left
+      const paddingLeft = parseFloat(style.paddingLeft || '0') || 0
+      return {
+        x: range.getBoundingClientRect().left,
+        contentLeft: boxLeft + paddingLeft,
+        char: first.data[i]
+      }
+    })
+    expect(afterBreak, '这条 reason 里没有换行符').not.toBeNull()
+    expect(
+      afterBreak!.x,
+      `换行符后面的字「${afterBreak!.char}」落在 x=${afterBreak!.x}，` +
+      `内容区左边是 x=${afterBreak!.contentLeft} —— 换行没生效`
+    ).toBeLessThan(afterBreak!.contentLeft + 5)
+
+    console.log(`  ✓ 真模型多行 reason：${lines} 行 / white-space=${whiteSpace} / ${text.split('\n')[0]}`)
+    await page.screenshot({ path: test.info().outputPath('live-judge-reason-multiline.png') })
+    expectNoConsoleErrors(errors)
+  })
+
   test('真模型这一条：结构化**不能静默降级** ✓ ✓', async ({ page }) => {
     test.slow()
     const seed = readSeed()

@@ -235,6 +235,62 @@ THINK_BLOCK = (
 )
 
 
+# ---------------------------------------------------------------- 失败开关
+
+#: **判定阶段故意失败**的环境变量 ✓ ✓
+FAIL_JUDGING_ENV = "STUB_JUDGING_FAIL"
+
+#: **结构化阶段故意失败**的环境变量 ✓ ✓
+FAIL_STRUCTURING_ENV = "STUB_STRUCTURING_FAIL"
+
+#: 阶段名 → 桩服务要失败的那个阶段 ✓ ✓
+STAGE_JUDGING = "judging"
+STAGE_STRUCTURING = "structuring"
+
+#: **schema 提示词 → 阶段名** ✓ ✓ —— 桩服务按这个表决定该不该失败 ✓ ✓
+#:
+#: ⚠️ **判定的 schema 里也有 `evidence`** ✓ ✗ —— 所以判定排在证据前面 ✓ ✓
+#: （跟 `detect_schema` 的认法一致 ✓ ✓）。
+STAGE_BY_SCHEMA: dict[str, str] = {
+    "requirements": STAGE_STRUCTURING,
+    "judging": STAGE_JUDGING,
+    "evidence": "evidence",
+}
+
+
+def _env_truthy(value: str | None) -> bool:
+    """环境变量是不是「开」✓ ✓ —— 只认几个明确的写法 ✓ ✓。"""
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def failing_stages() -> set[str]:
+    """**这个进程里，哪些阶段要故意失败** ✓ ✓
+
+    ## 为什么要有这个 ✓
+
+    报告页上「**降级标记**」和「**顶部告警文案**」这两处，
+    **只有模型调用真的失败时才会出现** ✓ ✗ —— 桩模型平时一切正常 ✓ ✓
+    → 平时根本看不到那两处渲染 ✓ ✗ → **没验过** ✓ ✗。
+
+    → 所以给桩加一个**开关** ✓ ✓ → 让它在指定阶段**返回错误** ✓ ✓
+    → 后端就会走**真的兜底路径** ✓ ✓ → 报告里带 `fallback_error` ✓ ✓。
+
+    ## ⚠️ **默认全关** ✓ ✓
+
+    → 快档 e2e 与 CI 都跑这个桩 ✓ ✓ → 一旦默认开着，**它们的行为就变了** ✓ ✗
+    → 所以只有**显式设了环境变量**才失败 ✓ ✓。
+
+    ⚠️ **只影响 HTTP 桩服务** ✓ ✓ —— 进程内的 `StubLLM`（种子脚本用的那份）**不受影响** ✓ ✓
+    → 种子报告不会因为开关而变形 ✓ ✓ → 别的用例不会跟着红 ✓ ✓。
+    """
+    out: set[str] = set()
+    if _env_truthy(os.environ.get(FAIL_JUDGING_ENV)):
+        out.add(STAGE_JUDGING)
+    if _env_truthy(os.environ.get(FAIL_STRUCTURING_ENV)):
+        out.add(STAGE_STRUCTURING)
+    return out
+
+
 def chat_payload_for(schema_hint: str, content: str = "") -> dict[str, Any]:
     """按 schema 提示词挑一份固定输出 ✓ ✓。
 
