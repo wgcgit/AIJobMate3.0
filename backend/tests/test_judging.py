@@ -1,0 +1,319 @@
+"""判定层测试 —— 锁住 PRD §三态判定的五档锚定表与门槛三态
+
+这些是 V3.1 相对 V2.0 最实质的改进，也是最容易在实现中走样的地方，
+所以每条锚定规则都要有对应断言。
+"""
+
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.services.evidence import EvidenceBlock  # noqa: E402
+from app.services.judging import (  # noqa: E402
+    judge_requirement,
+    match_evidence,
+)
+from app.services.structuring import StructuredRequirement  # noqa: E402
+
+
+def _req(
+    code="R01", text="熟悉 Java 开发", level="core",
+    signals=None, is_gate=False, gate_rule=None, rubric=None,
+    capability=None,
+):
+    return StructuredRequirement(
+        req_code=code,
+        text=text,
+        level=level,
+        paragraph="要求段",
+        wording="优先",
+        count=1,
+        signals=signals if signals is not None else ["Java", "Spring", "MySQL"],
+        is_gate=is_gate,
+        gate_rule=gate_rule,
+        rubric=rubric or {},
+        capability=capability,
+    )
+
+
+def _ev(
+    code="E01", quote="使用 Java 与 Spring Cloud 开发订单系统",
+    role="主导", recent=True, quant=None, scale=None, action="", tech="",
+    tr=None,
+):
+    if tr is None:
+        tr = {"start_year": 2024, "end_year": 2025, "recent_3y": recent,
+              "stale_3_to_5y": False, "all_before_5y": not recent}
+    return EvidenceBlock(
+        ev_code=code, raw_quote=quote, source="工作经历",
+        time_range=tr, role=role, action=action, tech=tech,
+        scale=scale, result_quant=quant, span={"start": 0, "end": 10},
+        confidence="high", verified=1,
+    )
+
+
+# ---------------------------------------------------------------- 状态判定
+
+
+class TestState:
+    def test_no_evidence_is_unproven(self):
+        out = judge_requirement(_req(), [])
+        assert out.state == "简历未证明"
+        assert out.score is None
+        assert out.cited_ev == []
+
+    def test_one_signal_is_partial(self):
+        """命中 1 条信号 → 部分满足。"""
+        ev = _ev(quote="使用 Java 开发订单系统")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "部分满足"
+
+    def test_two_signals_recent_is_satisfied(self):
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "满足"
+
+    def test_two_signals_but_stale_is_partial(self):
+        """命中 ≥2 但 3–5 年前 → 部分满足。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统",
+                 tr={"start_year": 2020, "end_year": 2022, "recent_3y": False,
+                     "stale_3_to_5y": True, "all_before_5y": False})
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "部分满足"
+
+    def test_two_signals_but_bystander_is_partial(self):
+        """命中 ≥2 但角色=旁观 → 部分满足。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统", role="旁观")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "部分满足"
+
+
+# ---------------------------------------------------------------- 五档锚定
+
+
+class TestFiveAnchorTable:
+    """逐档验证锚定表。每一档都要能被唯一地构造出来。"""
+
+    def test_s5_dominant_recent_with_quant(self):
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统",
+                 role="主导", quant="QPS 从 500 提升到 3000")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "满足"
+        assert out.score == 5
+
+    def test_s5_dominant_recent_with_scale(self):
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统",
+                 role="主导", scale={"value": "支撑日活百万级用户", "unit": "指标"})
+        out = judge_requirement(_req(rubric={"min_scale": "百万"}), [ev])
+        assert out.score == 5
+
+    def test_s4_dominant_recent_without_quant(self):
+        """主导 + 近 3 年 + 命中 ≥2，但无量化成果 → 4 分。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统", role="主导")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "满足"
+        assert out.score == 4
+
+    def test_s3_participant_recent(self):
+        """参与（非主导）+ 命中 ≥2 + 近 3 年 → 3 分。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统", role="参与")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "满足"
+        assert out.score == 3
+
+    def test_s2_single_signal(self):
+        """命中 1 条信号 → 2 分（有接触但证据不足）。"""
+        ev = _ev(quote="使用 Java 开发订单系统", role="主导")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "部分满足"
+        assert out.score == 2
+
+    def test_s2_bystander_with_recent_contact(self):
+        """命中 ≥2 但旁观且近 3 年内 → 2 分。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统", role="旁观")
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "部分满足"
+        assert out.score == 2
+
+    def test_s2_stale_usage(self):
+        """命中 ≥2 但 3–5 年前 → 2 分。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统", role="主导",
+                 tr={"start_year": 2020, "end_year": 2022, "recent_3y": False,
+                     "stale_3_to_5y": True, "all_before_5y": False})
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "部分满足"
+        assert out.score == 2
+
+    def test_s1_no_recent_contact(self):
+        """命中 ≤1 且无近期接触 → 1 分。"""
+        ev = _ev(quote="使用 Java 开发订单系统", role="主导",
+                 tr={"start_year": 2015, "end_year": 2016, "recent_3y": False,
+                     "stale_3_to_5y": False, "all_before_5y": True})
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "部分满足"
+        assert out.score == 1
+
+    def test_s1_all_evidence_before_five_years(self):
+        """全部证据来自 5 年前 → 1 分。"""
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统", role="主导",
+                 tr={"start_year": 2015, "end_year": 2016, "recent_3y": False,
+                     "stale_3_to_5y": False, "all_before_5y": True})
+        out = judge_requirement(_req(), [ev])
+        assert out.score == 1
+
+    def test_score_never_outside_1_to_5(self):
+        for role in ("主导", "参与", "旁观"):
+            for quote in ("Java", "Java 与 Spring", "Java 与 Spring 与 MySQL"):
+                out = judge_requirement(_req(), [_ev(quote=quote, role=role)])
+                assert out.score is None or 1 <= out.score <= 5
+
+    def test_state_score_correspondence_is_valid(self):
+        """state 与 score 必须一一对应（PRD 落库校验器强制）。"""
+        from app.services.scoring import validate_state_score
+        for role in ("主导", "参与", "旁观"):
+            for quote in ("Java", "Java 与 Spring", "Java 与 Spring 与 MySQL"):
+                out = judge_requirement(_req(), [_ev(quote=quote, role=role)])
+                validate_state_score(out.state, out.score)
+
+
+# ---------------------------------------------------------------- 门槛三态
+
+
+class TestGateThreeStates:
+    """PRD §聚合与护栏第 3 条：只有「不通过」触发不可投。"""
+
+    def _gate_req(self, required=None, negative=None, min_scale=None):
+        return _req(
+            is_gate=True,
+            gate_rule={
+                "required_signals": required if required is not None else ["本科学历"],
+                "negative_signals": negative or [],
+                "min_scale": min_scale,
+                "bypassable": True,
+            },
+            signals=["本科学历", "学士"],
+        )
+
+    def test_gate_unmentioned_when_no_evidence(self):
+        req = self._gate_req()
+        out = judge_requirement(req, [])
+        assert out.gate_state == "未提及"
+        assert out.state == "简历未证明"
+
+    def test_gate_passed_when_signal_hit(self):
+        req = self._gate_req()
+        ev = _ev(quote="本科学历，计算机科学与技术专业")
+        out = judge_requirement(req, [ev])
+        assert out.gate_state == "通过"
+
+    def test_gate_failed_on_negative_signal(self):
+        """命中 negative_signals → 不通过。
+
+        negative_signals 是「简历里出现即构成冲突」的表述。
+        门槛要求「全日制本科」时，冲突表述是「非全日制」「自考」这类词。
+        """
+        req = self._gate_req(negative=["非全日制", "自考本科"])
+        ev = _ev(quote="本科为自考非全日制本科")
+        out = judge_requirement(req, [ev])
+        assert out.gate_state == "不通过"
+
+    def test_negated_signal_does_not_false_trigger(self):
+        """反向保护：要求词本身出现在否定表述里时，不得误判为不通过。
+
+        「全日制本科」出现在「非全日制本科」中 —— 这段简历说的是「非全日制」，
+        不是冲突，而是对「全日制」要求的**否定**，应当判不通过的是
+        「非全日制」这条信号，而不是「全日制本科」。
+        """
+        req = self._gate_req(negative=["全日制本科"])
+        ev = _ev(quote="本科为自考非全日制本科")
+        out = judge_requirement(req, [ev])
+        assert out.gate_state != "不通过"
+
+    def test_gate_failed_on_quant_below_floor(self):
+        """量化值低于硬性下限 → 不通过。"""
+        req = self._gate_req(required=["管理规模"], min_scale="10人")
+        ev = _ev(quote="带领 3 人小组完成订单系统重构", quant="管理 3 人团队")
+        out = judge_requirement(req, [ev])
+        assert out.gate_state == "不通过"
+
+    def test_unmentioned_gate_does_not_block(self):
+        """PRD 用例 1b：简历不提 → 不置顶不可投。"""
+        req = self._gate_req()
+        out = judge_requirement(req, [])
+        assert out.gate_state == "未提及"
+        assert out.gate_state != "不通过"
+
+    def test_non_gate_requirement_has_no_gate_state(self):
+        req = _req(is_gate=False)
+        out = judge_requirement(req, [_ev()])
+        assert out.gate_state is None
+
+    def test_gate_reason_is_populated(self):
+        req = self._gate_req()
+        out = judge_requirement(req, [])
+        assert out.gate_reason
+
+
+# ---------------------------------------------------------------- 匹配逻辑
+
+
+class TestMatching:
+    def test_match_by_signal(self):
+        req = _req(signals=["Java", "Spring"])
+        ev = _ev(quote="使用 Java 与 Spring 开发")
+        matched = match_evidence(req, [ev])
+        assert len(matched) == 1
+        assert matched[0].signal_count == 2
+
+    def test_no_match_returns_empty(self):
+        req = _req(signals=["Rust", "Zig"])
+        matched = match_requirement = match_evidence(req, [_ev()])
+        assert matched == []
+
+    def test_match_by_capability_name(self):
+        """能力名出现在证据里也算命中。"""
+        req = _req(signals=[], capability="Java开发")
+        ev = _ev(quote="独立完成 Java开发相关模块")
+        matched = match_evidence(req, [ev])
+        assert len(matched) == 1
+
+    def test_matched_cites_evidence_codes(self):
+        req = _req()
+        ev = _ev(code="E07", quote="使用 Java 与 Spring 开发")
+        out = judge_requirement(req, [ev])
+        assert out.cited_ev == ["E07"]
+
+    def test_cited_ev_capped_at_five(self):
+        req = _req()
+        evs = [_ev(code=f"E{i:02d}", quote="使用 Java 与 Spring 开发") for i in range(8)]
+        out = judge_requirement(req, evs)
+        assert len(out.cited_ev) <= 5
+
+
+# ---------------------------------------------------------------- 文案规范
+
+
+class TestCopy:
+    """PRD §文案规范：禁止「你不具备」「缺失该能力」这类表述。"""
+
+    BANNED = ["你不具备", "缺失该能力", "能力不足", "未达到要求", "不可投"]
+
+    def test_unproven_copy_is_neutral(self):
+        out = judge_requirement(_req(), [])
+        for w in self.BANNED:
+            assert w not in out.reason
+            assert w not in out.missing
+        assert "检索范围" in out.reason
+
+    def test_partial_copy_says_what_is_missing(self):
+        ev = _ev(quote="使用 Java 开发")
+        out = judge_requirement(_req(), [ev])
+        assert "缺少" in out.missing
+
+    def test_satisfied_copy_cites_evidence(self):
+        ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统")
+        out = judge_requirement(_req(), [ev])
+        assert "证据" in out.reason

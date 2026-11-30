@@ -1,0 +1,274 @@
+"""证据抽取 —— 把简历拆成带定位的证据块
+
+PRD §数据表 evidence：source、time_range、role、action、tech、scale、result_quant、
+raw_quote、span、confidence、verified。
+
+两个硬要求：
+1. `raw_quote` 必须逐字来自简历原文，判定阶段要回查（PRD §分支：引用不在原文 → 降级）
+2. `role` 必须是 主导/参与/旁观 三选一 —— 它是 s 五档锚定表的第一判据
+
+`verified` 在这里就标出来：抽取后立刻回查原文，比等到判定阶段再回查更早暴露问题。
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+from app.services.llm import LLMClient
+
+# 主导 / 参与 / 旁观的判定关键词（用于回查兜底）
+_ROLE_KEYWORDS = {
+    "主导": ["主导", "负责", "独立", "搭建", "从0到1", "从 0 到 1", "牵头", "主导设计",
+             "主R", "owner", "总体设计", "制定", "推动落地", "核心开发", "主力"],
+    "参与": ["参与", "协助", "配合", "配合完成", "共同", "协作", "团队开发", "辅助", "联调"],
+    "旁观": ["了解", "接触", "试用", "跟进", "旁听", "旁站"],
+}
+
+# 量化结果识别
+_QUANT = re.compile(
+    r"(提升|降低|下降|增长|减少|节省|优化|达到|超过|完成|支撑|服务|处理|支持)\s*"
+    r"[\d.]+\s*[%％]?"
+    r"|[\d.]+\s*[%％]"
+    r"|\d+\s*(万|亿|千|百)?\s*(人|用户|客户|条|次|单|QPS|TPS|DAU|MAU|UV|PV|行|个|台|万元|元)"
+    r"|\d+\s*(倍|年|个月|天|周)"
+)
+
+# 时间区间识别
+_TIME_RANGE = re.compile(
+    r"(20\d{2}|19\d{2})\s*[.\-/年~至到]\s*(20\d{2}|19\d{2}|今|现在|至今)?"
+    r"|(20\d{2})\s*年\s*(\d{1,2})\s*月"
+    r"|(20\d{2})\s*年"
+)
+
+_YEAR = re.compile(r"(19|20)\d{2}")
+
+
+@dataclass
+class EvidenceBlock:
+    """简历证据块"""
+    ev_code: str
+    raw_quote: str
+    source: str = ""
+    time_range: Optional[Dict] = None
+    role: Optional[str] = None
+    action: Optional[str] = None
+    tech: Optional[str] = None
+    scale: Optional[Dict] = None
+    result_quant: Optional[str] = None
+    span: Optional[Dict] = None
+    confidence: str = "medium"
+    verified: int = 0
+    signals: List[str] = field(default_factory=list)
+
+
+# ---------------------------------------------------------------- 解析工具
+
+
+def find_quote_span(resume_text: str, quote: str) -> Optional[Dict]:
+    """在简历原文中定位引用。找不到返回 None —— 不伪造位置。"""
+    if not quote:
+        return None
+    q = quote.strip()
+    if not q:
+        return None
+    idx = resume_text.find(q)
+    if idx != -1:
+        return {"start": idx, "end": idx + len(q)}
+
+    # 逐行找（模型常做了空白归一）
+    for line in resume_text.split("\n"):
+        if q and (q in line or line.strip() in q):
+            i = resume_text.find(line)
+            if i != -1:
+                return {"start": i, "end": i + len(line)}
+    return None
+
+
+def detect_role(text: str) -> str:
+    """从文本判定角色主导程度。找不到明确信号时按「参与」处理。
+
+    「参与」是保守默认值：把主导判低会让分数偏低（V2.0 的老毛病之一），
+    把参与判高会让分数虚高。宁可中性。
+    """
+    for role, keys in _ROLE_KEYWORDS.items():
+        if any(k in text for k in keys):
+            return role
+    return "参与"
+
+
+def detect_time_range(text: str, now_year: int = 2026) -> Optional[Dict]:
+    """抽取时间区间，算出是否最近 3 年内。"""
+    m = _TIME_RANGE.search(text)
+    if not m:
+        return None
+    years = [int(y) for y in _YEAR.findall(text)]
+    if not years:
+        return None
+    start_year = min(years)
+    end_year = max(years) if len(years) > 1 else now_year
+    recent_3y = end_year >= now_year - 3
+    stale = end_year < now_year - 3
+    return {
+        "start_year": start_year,
+        "end_year": end_year,
+        "recent_3y": recent_3y,
+        "stale_3_to_5y": (now_year - 5) <= end_year < (now_year - 3),
+        "all_before_5y": stale,
+    }
+
+
+def detect_result_quant(text: str) -> Optional[str]:
+    """抽取量化结果。"""
+    m = _QUANT.search(text)
+    return m.group(0).strip() if m else None
+
+
+def detect_scale(text: str) -> Optional[Dict]:
+    """抽取规模信息（人数/量级/团队规模）。"""
+    patterns = [
+        (re.compile(r"(\d+)\s*(人|名)(团队|成员|同学|工程师)?", re.I), "人"),
+        (re.compile(r"(日活|月活|DAU|MAU|日均|峰值|QPS|TPS)\s*[:：]?\s*([\d.]+\s*[万亿千百]?)", re.I), "指标"),
+        (re.compile(r"([\d.]+\s*[万亿千百]?)\s*(条|单|次|行|笔|个)", re.I), "计数"),
+    ]
+    for pattern, unit in patterns:
+        m = pattern.search(text)
+        if m:
+            return {"value": m.group(0).strip(), "unit": unit, "raw": m.group(0)}
+    return None
+
+
+# ---------------------------------------------------------------- 提示词
+
+
+EVIDENCE_SYSTEM = """你是资深的技术招聘分析师，负责从简历中抽取**可验证的证据**。
+
+核心要求：
+1. `raw_quote` 必须**逐字**复制自简历原文。不要改写、不要润色、不要合并。
+   如果你要引用的内容在原文里找不到，就不要抽这条证据。
+2. 每条证据只覆盖**一个**动作或成果。不要把三件事写进一条。
+3. `role` 判定主导/参与/旁观：
+   - 主导：独立负责、主导设计、牵头、从0到1、核心开发、制定方案并落地
+   - 参与：参与、协助、配合、协作、联调、共同完成
+   - 旁观：了解、接触、试用、跟进、旁听
+   判不出就填「参与」。
+4. `result_quant` 只填原文里**明确写了数字**的成果。没写数字就填 null，不要推测。
+5. `time_range` 填原文出现的时间。没有时间就填 null，不要编。
+6. 不要抽取纯个人信息（姓名、联系方式、学历院校名称本身）。
+7. 证据条数控制在 10–40 条。宁少勿滥 —— 抽出来的每条都必须是原文能回查的。
+
+输出字段：
+- ev_code：E01、E02…
+- raw_quote：逐字原文
+- source：所在区块（工作经历 / 项目经验 / 专业技能 / 教育背景 / 其他）
+- time_range：{"start_year": 2022, "end_year": 2024, "recent_3y": true} 或 null
+- role：主导 / 参与 / 旁观
+- action：做了什么（简明）
+- tech：涉及的技术/工具（简明，无则 null）
+- scale：{"value": "...", "unit": "..."} 或 null
+- result_quant：原文里的量化结果，无则 null
+- confidence：high / medium / low（证据描述清晰度）
+"""
+
+
+def build_evidence_prompt(resume_text: str) -> str:
+    return f"""从下面简历中抽取证据块。
+
+简历正文：
+---
+{resume_text}
+---
+
+按如下 JSON 输出（严格 JSON，不要解释文字）：
+
+{{
+  "evidence": [
+    {{
+      "ev_code": "E01",
+      "raw_quote": "逐字原文片段",
+      "source": "工作经历",
+      "time_range": {{"start_year": 2022, "end_year": 2024}},
+      "role": "主导",
+      "action": "主导了支付网关的重构",
+      "tech": "Java, Spring Cloud, MySQL",
+      "scale": null,
+      "result_quant": "接口 P99 从 800ms 降至 120ms",
+      "confidence": "high"
+    }}
+  ]
+}}
+"""
+
+
+# ---------------------------------------------------------------- 抽取
+
+
+def extract_evidence(
+    resume_text: str,
+    llm: LLMClient,
+) -> Tuple[List[EvidenceBlock], List[str]]:
+    """抽取简历证据。
+
+    返回 (证据列表, 异常日志)。抽取后立刻回查原文标记 verified。
+    """
+    notes: List[str] = []
+    raw = llm.chat_json(
+        system=EVIDENCE_SYSTEM,
+        user=build_evidence_prompt(resume_text),
+        schema_hint="""{
+  "evidence": [
+    {"ev_code": "E01", "raw_quote": "...", "source": "...", "time_range": null,
+     "role": "主导|参与|旁观", "action": "...", "tech": null, "scale": null,
+     "result_quant": null, "confidence": "high|medium|low"}
+  ]
+}""",
+    )
+
+    items = raw.get("evidence") if isinstance(raw, dict) else None
+    if not isinstance(items, list):
+        raise ValueError("证据抽取输出不含 evidence 数组")
+
+    blocks: List[EvidenceBlock] = []
+    for i, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        quote = (item.get("raw_quote") or "").strip()
+        if not quote:
+            continue
+
+        span = find_quote_span(resume_text, quote)
+        if span is None:
+            # PRD §分支与失败处理：引用不在原文 → 该条降级为推测或不渲染
+            notes.append(f"第 {i + 1} 条证据的引用未能在简历中回查，已剔除")
+            continue
+
+        role = item.get("role")
+        if role not in ("主导", "参与", "旁观"):
+            role = detect_role(quote + " " + (item.get("action") or ""))
+
+        tr = item.get("time_range")
+        if not isinstance(tr, dict):
+            tr = detect_time_range(quote)
+
+        conf = item.get("confidence")
+        if conf not in ("high", "medium", "low"):
+            conf = "medium"
+
+        blocks.append(EvidenceBlock(
+            ev_code=f"E{i + 1:02d}",
+            raw_quote=quote,
+            source=(item.get("source") or "")[:50],
+            time_range=tr,
+            role=role,
+            action=(item.get("action") or None),
+            tech=(item.get("tech") or None),
+            scale=item.get("scale") if isinstance(item.get("scale"), dict) else detect_scale(quote),
+            result_quant=item.get("result_quant") or detect_result_quant(quote),
+            span=span,
+            confidence=conf,
+            verified=1,
+        ))
+
+    if not blocks:
+        raise ValueError("未抽到任何可回查的证据")
+
+    return blocks, notes

@@ -1,0 +1,345 @@
+"""权重、归一化、地板、聚合、门槛 —— PRD §权重 与 §聚合与护栏 的实现
+
+本模块是纯计算，无 IO、无 LLM 调用，便于单元测试与复算。
+所有数值规则来自 PRD（含《V3.1-六条修补方案》的修补 1、2、5）。
+
+硬约束（不得偏离）：
+- E 系数 clamp 到 [0.85, 1.15]，保证层级序恒成立
+- must 地板用 k = 1.5M/O 一次精确求解，不用固定系数
+- 用户系数调整后必须重新施加一次地板
+- 门槛三态：只有「不通过」触发不可投
+- 覆盖度 < 0.60 不出分
+"""
+
+from dataclasses import dataclass, field
+from typing import List, Optional, Tuple
+
+# ---------------------------------------------------------------- 常量
+
+# 层级基分 B —— 重要性的唯一载体
+BASE_WEIGHT = {
+    "must": 3.0,
+    "core": 2.0,
+    "nice": 1.0,
+    "plus": 0.5,
+}
+
+# 层级序（从高到低），用于保序断言
+LEVEL_ORDER = ["must", "core", "nice", "plus"]
+
+# 证据强度系数 E 的 clamp 区间 —— 取该区间时层级序在数学上恒成立
+E_MIN, E_MAX = 0.85, 1.15
+
+# 因子取值
+PARAGRAPH_FACTOR = {          # 段落位置 P
+    "职责段": 1.00,
+    "要求段": 1.00,
+    "公司介绍": 0.92,
+    "福利与其他": 0.90,
+}
+WORDING_FACTOR = {            # 措辞强度 M
+    "必须": 1.08,
+    "优先": 1.00,
+    "了解": 0.92,
+}
+FREQUENCY_STEP = 0.05        # 出现次数 F：1 + 0.05 * (n - 1)
+FREQUENCY_CAP = 1.10
+
+MUST_WEIGHT_FLOOR = 0.40      # must 权重地板
+COVERAGE_FLOOR = 0.60        # 覆盖度护栏
+
+# s 五档锚定表：贡献系数 = (s - 1) / 4
+SCORE_CONTRIBUTION = {5: 1.00, 4: 0.75, 3: 0.50, 2: 0.25, 1: 0.00}
+
+# state 与 score 的一一对应，落库校验器强制
+STATE_SCORE_RANGE = {
+    "满足": {3, 4, 5},
+    "部分满足": {1, 2},
+    "简历未证明": {None},
+}
+
+
+# ---------------------------------------------------------------- 权重计算
+
+
+def clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def paragraph_factor(paragraph: str) -> float:
+    """段落位置 P。未知段落按最低值处理。"""
+    return PARAGRAPH_FACTOR.get(paragraph, 0.90)
+
+
+def frequency_factor(count: int) -> float:
+    """出现次数 F：1 + 0.05 * (n - 1)，上限 1.10"""
+    n = max(1, count)
+    return min(1.0 + FREQUENCY_STEP * (n - 1), FREQUENCY_CAP)
+
+
+def wording_factor(wording: str) -> float:
+    """措辞强度 M。未知措辞按中性 1.00 处理。"""
+    return WORDING_FACTOR.get(wording, 1.00)
+
+
+def evidence_coefficient(paragraph: str, count: int, wording: str) -> float:
+    """E = clamp(P * F * M, 0.85, 1.15)
+
+    clamp 不是修辞，是让层级序恒成立的手段：
+    must 下界 3.0*0.85=2.55 > core 上界 2.0*1.15=2.30 > nice 上界 1.15 > plus 上界 0.575
+    """
+    raw = paragraph_factor(paragraph) * frequency_factor(count) * wording_factor(wording)
+    return clamp(raw, E_MIN, E_MAX)
+
+
+def raw_weight(level: str, paragraph: str, count: int, wording: str) -> Tuple[float, float]:
+    """返回 (原始权重, E 系数)
+
+    原始权重 = B * E。B 是重要性的唯一载体，E 只在同一层级内微调。
+    """
+    if level not in BASE_WEIGHT:
+        raise ValueError(f"未知层级：{level}")
+    e = evidence_coefficient(paragraph, count, wording)
+    return BASE_WEIGHT[level] * e, e
+
+
+def demote_level(level: str) -> str:
+    """层级降一级（PRD §权重：source_span 不在职责段/要求段时）"""
+    idx = LEVEL_ORDER.index(level)
+    return LEVEL_ORDER[min(idx + 1, len(LEVEL_ORDER) - 1)]
+
+
+def assert_level_order(weights: List[Tuple[str, float]]) -> None:
+    """逐层保序断言：任何一项的权重都严格大于任何低一层级的项。
+
+    不成立视为结构化异常，调用方应将该项降级并记异常日志。
+    """
+    by_level: dict = {}
+    for level, weight in weights:
+        by_level.setdefault(level, []).append(weight)
+
+    for upper, lower in zip(LEVEL_ORDER, LEVEL_ORDER[1:]):
+        if upper in by_level and lower in by_level:
+            min_upper = min(by_level[upper])
+            max_lower = max(by_level[lower])
+            if min_upper <= max_lower:
+                raise ValueError(
+                    f"层级序被破坏：{upper} 最低 {min_upper:.4f} 未严格大于 {lower} 最高 {max_lower:.4f}"
+                )
+
+
+# ---------------------------------------------------------------- 归一化与地板
+
+
+def normalize(weights: List[float]) -> List[float]:
+    """归一化到合计为 1。全零输入返回等分。"""
+    total = sum(weights)
+    if total <= 0:
+        n = len(weights)
+        return [1.0 / n] * n if n else []
+    return [w / total for w in weights]
+
+
+def solve_floor_coefficient(must_total: float, other_total: float, floor: float = MUST_WEIGHT_FLOOR) -> Optional[float]:
+    """解方程求压缩系数 k，使 must 占比恰好等于 floor。
+
+    M / (M + k*O) = floor  =>  k = M * (1 - floor) / (floor * O)
+
+    只触发一次、精确达标，不迭代、不用固定系数（修补 2）。
+    返回 None 表示无需压缩。
+    """
+    if must_total <= 0 or other_total <= 0:
+        return None
+
+    if must_total / (must_total + other_total) >= floor:
+        return None
+
+    k = must_total * (1.0 - floor) / (floor * other_total)
+    # 此时 k < 1 恒成立（由上面的占比条件推出），但仍做保护
+    return min(1.0, max(0.0, k))
+
+
+def apply_must_floor(
+    levels: List[str],
+    weights: List[float],
+    floor: float = MUST_WEIGHT_FLOOR,
+) -> Tuple[List[float], Optional[float], bool]:
+    """施加 must 权重地板。
+
+    返回 (归一化后权重, k, anomaly)。anomaly 为 True 表示 k < 0.25，
+    即单个 must 项压倒了全部其余要求，属结构化异常（此时报告显示不显示档位）。
+    """
+    must_total = sum(w for lv, w in zip(levels, weights) if lv == "must")
+    other_total = sum(w for lv, w in zip(levels, weights) if lv != "must")
+
+    k = solve_floor_coefficient(must_total, other_total, floor)
+    if k is None:
+        return normalize(weights), None, False
+
+    compressed = [
+        w * k if lv != "must" else w for lv, w in zip(levels, weights)
+    ]
+    anomaly = k < 0.25
+    return normalize(compressed), k, anomaly
+
+
+def must_ratio(levels: List[str], weights: List[float]) -> float:
+    """must 项在总权重中的占比"""
+    total = sum(weights)
+    if total <= 0:
+        return 0.0
+    return sum(w for lv, w in zip(levels, weights) if lv == "must") / total
+
+
+# ---------------------------------------------------------------- 用户系数
+
+
+def apply_user_coefficients(
+    levels: List[str],
+    weights: List[float],
+    coefficients: dict,
+    is_gate: List[bool],
+) -> List[float]:
+    """施加用户系数。
+
+    用户系数只作用于「非门槛且非 must」的项；must 与门槛项一律忽略。
+    PRD 用例 7：拖门槛项权重 → 置灰不可调。
+    """
+    out = []
+    for lv, w, gate in zip(levels, weights, is_gate):
+        if lv == "must" or gate:
+            out.append(w)
+        else:
+            out.append(w * coefficients.get(lv, 1.0))
+    return out
+
+
+# ---------------------------------------------------------------- 聚合
+
+
+@dataclass
+class JudgementResult:
+    """单条要求的判定结果（聚合的输入）"""
+
+    req_code: str
+    level: str
+    weight: float
+    state: str                # 满足 / 部分满足 / 简历未证明
+    score: Optional[int] = None   # 1-5，未证明为 None
+    gate_state: Optional[str] = None   # 通过 / 不通过 / 未提及（仅门槛项）
+    is_gate: bool = False
+
+
+@dataclass
+class AggregateResult:
+    """聚合结果"""
+
+    score: Optional[float]           # S，无覆盖度时为 None
+    coverage: float                  # C
+    band: Optional[str] = None
+    coverage_insufficient: bool = False
+    gate_conclusion: str = "可投"     # 不可投 / 可投 / 未提及
+    gate_counts: dict = field(default_factory=dict)
+    must_weight_ratio: float = 0.0
+    judged_codes: List[str] = field(default_factory=list)
+
+
+def aggregate(
+    results: List[JudgementResult],
+    weights: List[float],
+    levels: List[str],
+    coverage_floor: float = COVERAGE_FLOOR,
+) -> AggregateResult:
+    """聚合：覆盖度 C 与加权分 S。
+
+    C = Σ_{i∈J} w_i / Σ_i w_i
+    S = 100 × Σ_{i∈J} w_i·(s_i−1)/4 / Σ_{i∈J} w_i
+
+    J = 已判定的项（含 s=1 计入分母、贡献 0）。
+    「简历未证明」的项完全不进 J，只影响覆盖度。
+    门槛「未提及」的项计入全量分母，但不进入分子。
+    """
+    total_weight = sum(weights)
+    if total_weight <= 0 or not results:
+        return AggregateResult(
+            score=None,
+            coverage=0.0,
+            coverage_insufficient=True,
+            must_weight_ratio=0.0,
+        )
+
+    judged_idx = [i for i, r in enumerate(results) if r.state != "简历未证明"]
+    judged_weight = sum(weights[i] for i in judged_idx)
+
+    coverage = judged_weight / total_weight if total_weight > 0 else 0.0
+
+    # 门槛三态统计
+    gate_counts = {"通过": 0, "不通过": 0, "未提及": 0}
+    has_failed = False
+    has_unmentioned = False
+    for r in results:
+        if not r.is_gate:
+            continue
+        gs = r.gate_state or "未提及"
+        gate_counts[gs] = gate_counts.get(gs, 0) + 1
+        if gs == "不通过":
+            has_failed = True
+        elif gs == "未提及":
+            has_unmentioned = True
+
+    if has_failed:
+        gate_conclusion = "不可投"
+    elif has_unmentioned:
+        gate_conclusion = "未提及"
+    else:
+        gate_conclusion = "可投"
+
+    # S
+    score = None
+    if judged_weight > 0:
+        acc = 0.0
+        for i in judged_idx:
+            s = results[i].score
+            if s is None:
+                continue
+            acc += weights[i] * ((s - 1) / 4.0)
+        raw_score = 100.0 * acc / judged_weight
+        # PRD §聚合与护栏第 2 条：覆盖度低于 0.60 时不出分数与分档，只给已判定项的矩阵。
+        # 分数仍然算出来（用于日志与内部核对），但不对外输出。
+        if coverage >= coverage_floor:
+            score = raw_score
+
+    return AggregateResult(
+        score=score,
+        coverage=coverage,
+        coverage_insufficient=coverage < coverage_floor,
+        gate_conclusion=gate_conclusion,
+        gate_counts=gate_counts,
+        must_weight_ratio=must_ratio(levels, weights),
+        judged_codes=[results[i].req_code for i in judged_idx],
+    )
+
+
+# ---------------------------------------------------------------- 分档
+
+
+def assign_band(score: Optional[float], thresholds: dict, enabled: bool) -> Optional[str]:
+    """分档。锚定集未达标时开关关闭，不出档位（PRD §上线门槛第 1 条）。"""
+    if not enabled or score is None:
+        return None
+    for name, threshold in sorted(thresholds.items(), key=lambda kv: -kv[1]):
+        if score >= threshold:
+            return name
+    return thresholds and min(thresholds, key=lambda k: thresholds[k]) or None
+
+
+# ---------------------------------------------------------------- 校验
+
+
+def validate_state_score(state: str, score: Optional[int]) -> None:
+    """state 与 score 一一对应校验器。违反即抛错（不静默修正）。"""
+    allowed = STATE_SCORE_RANGE.get(state)
+    if allowed is None:
+        raise ValueError(f"未知状态：{state}")
+    if score not in allowed:
+        raise ValueError(f"状态 {state} 与分数 {score} 不匹配，允许 {sorted(x for x in allowed if x is not None)}")

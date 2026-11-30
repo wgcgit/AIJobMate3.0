@@ -1,0 +1,151 @@
+from pydantic import BaseModel
+from typing import Optional, List, Dict, Any
+from datetime import datetime
+
+
+class AnalysisRequest(BaseModel):
+    """创建匹配任务入参
+
+    PRD 输入规格：JD 不少于 100 字、不超过 5000 字；简历不超过 10 页或 2 万字；文件不超过 10MB。
+    """
+
+    jd_content: str
+    resume_content: str
+    job_id: Optional[int] = None
+    resume_id: Optional[int] = None
+    job_name: Optional[str] = None
+    company_name: Optional[str] = None
+    resume_name: Optional[str] = None
+
+
+class TaskCreatedResponse(BaseModel):
+    job_id: int
+    idempotent_key: str
+    cached: bool
+    status: str
+    rerun_remaining_seconds: Optional[int] = None
+
+
+class ProgressResponse(BaseModel):
+    job_id: int
+    status: str
+    completed: int
+    total: int
+    stage: Optional[str] = None
+    message: Optional[str] = None
+
+
+class RequirementItem(BaseModel):
+    """要求清单项（权重可见可调）"""
+
+    req_code: str
+    text: str
+    capability: Optional[str] = None
+    family_id: Optional[str] = None
+    level: str
+    weight: float
+    weight_detail: Dict[str, Any] = {}
+    is_gate: bool = False
+    gate_state: Optional[str] = None       # 通过 / 不通过 / 未提及
+    adjustable: bool = True                # must 与门槛项不可调
+    source_span: Optional[Dict[str, Any]] = None
+    signals: List[str] = []
+    substitutes: List[str] = []
+
+
+class RequirementListResponse(BaseModel):
+    job_id: int
+    requirements: List[RequirementItem]
+    alpha_used: float = 0.0
+    config_version: Optional[str] = None
+
+
+class WeightAdjustRequest(BaseModel):
+    req_code: str
+    coefficient: float          # 0.5 / 1.0 / 1.5
+
+
+class WeightAdjustResponse(BaseModel):
+    req_code: str
+    new_weight: float
+    score: Optional[float]      # 覆盖度不足时为 null
+    coverage: float
+    must_weight_ratio: float
+    requirement_weights: Dict[str, float]
+
+
+class EvidenceItem(BaseModel):
+    ev_code: str
+    raw_quote: str
+    span: Optional[Dict[str, Any]] = None
+    role: Optional[str] = None
+    time_range: Optional[Dict[str, Any]] = None
+    scale: Optional[Dict[str, Any]] = None
+    result_quant: Optional[str] = None
+    source: Optional[str] = None
+
+
+class JudgementItem(BaseModel):
+    req_code: str
+    text: str
+    level: str
+    weight: float
+    state: str
+    score: Optional[int] = None
+    cited_evidence: List[EvidenceItem] = []
+    reason: Optional[str] = None
+    missing: Optional[str] = None
+    search_trace: Optional[Dict[str, Any]] = None
+    gate_state: Optional[str] = None
+    gate_reason: Optional[str] = None
+
+
+class GateItem(BaseModel):
+    req_code: str
+    text: str
+    state: str              # 通过 / 不通过 / 未提及
+    reason: Optional[str] = None
+    conflict_quote: Optional[str] = None
+    bypassable: Optional[bool] = None
+
+
+class HighlightItem(BaseModel):
+    req_code: str
+    text: str
+    score: Optional[int] = None
+    quote: Optional[str] = None
+
+
+class ReportResponse(BaseModel):
+    report_id: int
+    job_id: int
+    status: str
+    score: Optional[float] = None
+    score_range: Optional[List[float]] = None
+    coverage: Optional[float] = None
+    band: Optional[str] = None
+    band_enabled: bool = False
+    gate_conclusion: Optional[str] = None      # 不可投 / 可投 / N 项硬性条件在简历中未提及，无法确认
+    gate_summary: Dict[str, int] = {}
+    gate_items: List[GateItem] = []
+    judgements: List[JudgementItem] = []
+    highlights: List[HighlightItem] = []
+    stability: Optional[Dict[str, Any]] = None
+    high_cost: bool = False
+    degraded: bool = False
+    coverage_insufficient: bool = False
+    unparsed_note: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
+class FeedbackRequest(BaseModel):
+    judgement_id: int
+    type: str
+    user_note: Optional[str] = None
+
+
+class FeedbackResponse(BaseModel):
+    id: int
+    judgement_id: int
+    status: str
+    score_unchanged: bool = True
