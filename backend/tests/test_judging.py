@@ -16,6 +16,8 @@ from app.services.judging import (  # noqa: E402
     BANNED_PHRASES,
     SIMILAR_RECALL_K,
     build_candidates,
+    build_missing,
+    compose_reason,
     effective_signals,
     evidence_haystack,
     judge_requirement,
@@ -445,8 +447,56 @@ class TestCopy:
         assert "证据" in out.reason
 
 
-# ---------------------------------------------------------------- 候选集
+class TestZeroHitsButRetrievedEvidence:
+    """「命中 0 项，但检索到了经历」的文案 —— Task 12-A。
 
+    模型把候选证据全否了，但**检索是找到了东西的**。
+    写「只命中 0 项信号，证据不足」，用户读到的是「系统没找到」；
+    事实是「找到了，都没算数」。文案与事实打架，用户只会觉得系统坏了。
+    """
+
+    NOTE = "检索范围内找到 2 条相关经历，但都不足以证明本条要求"
+
+    def test_reason_does_not_say_only_zero_signals(self):
+        out = compose_reason("部分满足", 2, "", 0, rejected_count=2)
+        assert "只命中 0 项信号" not in out
+        assert "证据不足" not in out
+        assert self.NOTE in out
+
+    def test_missing_does_not_say_the_second_signal(self):
+        """「缺少第二个证据信号」是在说「已经有一个、缺第二个」——
+        事实是「一个都没算数」。"""
+        out = build_missing(_req(), "部分满足", 2, 0, "", rejected_count=2)
+        assert "缺少第二个证据信号" not in out
+        assert out
+
+    def test_unproven_and_partial_share_one_sentence(self):
+        """**同一句话只有一份** —— 抄两份就会漂。
+
+        「简历未证明」分支与「命中 0 项但检索有结果」分支说的是同一件事，
+        两处逐字相同才说明是共用了一份实现。
+        """
+        unproven = compose_reason("简历未证明", None, "", 0, rejected_count=2)
+        partial = compose_reason("部分满足", 2, "", 0, rejected_count=2)
+        assert self.NOTE in unproven
+        assert self.NOTE in partial
+
+    def test_no_note_when_nothing_was_retrieved(self):
+        """检索为空 → 没有「检索范围内找到 N 条」这句（确实没找到）。"""
+        out = compose_reason("简历未证明", None, "", 0, rejected_count=0)
+        assert "检索范围内找到" not in out
+        assert out == "简历中未找到相关描述，可展开查看检索范围"
+
+    def test_pure_path_with_empty_retrieval_is_still_unproven(self):
+        """**纯计算路径一个字都不许动** —— 检索为空仍然是「简历未证明 / None」。"""
+        out = judge_requirement(_req(), [])
+        assert out.state == "简历未证明"
+        assert out.score is None
+        assert out.reason == "简历中未找到相关描述，可展开查看检索范围"
+        assert out.missing == "简历中未找到相关描述"
+
+
+# ---------------------------------------------------------------- 候选集
 
 class TestCandidateSet:
     """候选集 = 严格命中 ∪ 词面相似 Top-K。

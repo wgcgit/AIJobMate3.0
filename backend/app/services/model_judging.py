@@ -41,6 +41,8 @@ from app.services.anchors import (
     AcceptedEvidence,
     apply_anchor_table,
     compute_anchors,
+    count_hit_signals,
+    extract_counting_groups,
     select_best,
 )
 from app.services.evidence import EvidenceBlock
@@ -64,7 +66,7 @@ from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import normalize_for_match, query_terms, signal_matches
 
 # 提示词版本 —— 改了提示词就要 bump，落库时能追溯
-JUDGING_PROMPT_VERSION = "v4"
+JUDGING_PROMPT_VERSION = "v5"
 
 VALID_VERDICTS: Tuple[str, ...] = ("满足", "部分满足", "简历未证明")
 
@@ -235,7 +237,7 @@ def _parse_counts(raw: Any) -> bool:
 
     `bool("false")` 是 `True` —— 模型明明说了这条证据**不算**，
     `bool()` 把它读成算数。模型说不算的证据被算成算数，
-    正好与提示词自己的「宁可少认，不可乱认」相反。
+    正好与提示词自己的「宁可漏认，不可乱认」相反。
 
     映射表：
 
@@ -320,14 +322,28 @@ JUDGING_SYSTEM = """你是资深的技术招聘分析师，负责对**一条**�
    英文词项要看**词边界**：紧挨着别的字母不算同一个词，
    所以「SpringBoot」里并不包含独立的「Spring」。
    对不上的词不要填 —— 填了也会被丢掉。
+5. `hit_signals` 要**列全**：这条证据能对上的信号，**全部**列出来，
+   不要只列第一个想到的那一个。只报一项，锚定表就以为你只看到一项，
+   判定会凭空掉一档。
+   但**同一个能力只列一种写法** —— 信号列表里同一个能力往往有多种写法
+   （例如 `mysql`、`MySQL数据库开发`、`mysql数据库` 说的是同一件事），
+   **只列最贴切的那一种**。你报的是「能力」，不是「写法」。
+6. 证据**只差一点也算命中**：少一个词、少一层描述，
+   只要对得上的是同一件事，就算命中，
+   并在 `why` 里**说清差在哪**（缺了什么、弱在哪、为什么仍然算命中）。
+   把一条只差一点的相关经历整条丢掉，等于把「有接触但证据不足」
+   说成「简历里没有」—— 那是两句不同的话。
+7. **结论必须与证据自洽**：`counts` 全是 false 时，
+   `verdict` **不能**是「满足」—— 一条都不算数就没有任何命中信号。
 
 **输出顺序：先写证据（evidence），再写推理（reasoning），最后落结论（verdict/score）。**
 
 `counts` 什么时候为 true：
 - 这条经历**实际做过**这件事，而不只是「知道」「接触过」「列在技能栏里」。
 - 经历的动作与要求**对得上**：要求设计架构，经历是「参与接口联调」就对不上。
-- 拿不准就填 false。宁可少认，不可乱认 —— 判错了系统还有兜底，
+- **拿不准就填 false** —— **乱认**比漏认更糟：判错了系统还有兜底，
   乱认会直接让用户看到不该看的档位。
+  （但**只差一点的不算漏认**，见第 6 条。）
 
 `verdict` 只能是「满足」「部分满足」「简历未证明」三个之一。
 `score` 是 1–5 的整数；「简历未证明」时填 null。
@@ -350,6 +366,10 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
     模型把 `false` 写成字符串 `"false"`、把 5 写成 `"5"` ——
     那是模型表达得糙，不是模型胡说。抛了反而把整条判定打回纯计算。
     读法见 `_parse_counts` / `_parse_score` 的映射表。
+
+    **「结论与证据自相矛盾」不在这里判** —— 它不是结构问题，
+    归 `check_verdict_consistency`（校验层）管。
+    解析层只管「读得出来」，语义自洽归语义那一层。
     """
     if not isinstance(raw, dict):
         raise ValueError("模型判定输出不是 JSON 对象")
@@ -395,6 +415,34 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
 
 
 # ---------------------------------------------------------------- 校验
+
+
+def check_verdict_consistency(model: ModelJudgement) -> None:
+    """**结论必须与证据自洽** —— 自相矛盾就抛。
+
+    `counts` 全是 false 却没有一条证据算数 → 命中信号数为 0 →
+    锚定表口径里「满足」要求命中 ≥2 项，模型自己说的就不成立。
+
+    真跑里见过：两条证据都 `counts=false`，模型却给「部分满足 / 3 分」。
+    系统按设计采信锚定表并记下差异 —— 但**自相矛盾的输出不该进对账**，
+    它应该在门口就被挡掉，否则对账记录里全是噪音。
+
+    **挡掉的方式是抛异常** —— 由调用方退回纯计算。
+    不猜一个默认值：猜出来的默认值会被当成模型的判断，而它其实什么都没说。
+
+    **一条证据都没给（`evidence` 为空）不挡。** 那不是「全否」，
+    是「没报」—— 锚定表会按命中 0 项算，差异照常记进对账。
+    """
+    if model.verdict != "满足":
+        return
+    if not model.evidence:
+        return
+    if any(item.counts for item in model.evidence):
+        return
+    raise ValueError(
+        "模型给出的状态与它自己的证据矛盾：counts 全为 false 却判「满足」"
+    )
+
 
 # 丢信号的两个原因 —— **必须能分开看见**。
 #
@@ -448,19 +496,32 @@ def _map_and_verify(
         # 这个词在信号全集里找得到对应项吗？
         # 找得到却对不上证据 → 「模型眼花了」；找不到 → 「模型编的」。
         in_universe = False
-        for sig in requirement_signals:
-            ns = normalize_for_match(sig)
-            if not ns:
-                continue
-            # 映射：模型的说法与规范信号相关即可
-            if not (signal_matches(ns, r) or signal_matches(r, ns)):
-                continue
+
+        # **精确的规范写法优先。**
+        # 「mysql」就是信号全集里的一个词（某个标签的同义词）——
+        # 报告「mysql」指的是**那个身份写法**，不是某个细项。
+        # 不优先精确匹配的话，「mysql」会被映射到排在它前面的「MySQL建表」
+        # （子串相关），于是「同一个能力的多种写法」被算成了不同的细项，
+        # 两条路径的命中数就对不上了（Task 12 的同口径不变量）。
+        exact = _exact_canonical(r, requirement_signals)
+        if exact is not None and signal_matches(nq, exact[1], terms):
+            mapped = exact[0]
             in_universe = True
-            # 验证：规范信号在引用的文本里命中不了 → 不是这条证据的证据
-            if not signal_matches(nq, ns, terms):
-                continue
-            mapped = sig
-            break
+
+        if mapped is None:
+            for sig in requirement_signals:
+                ns = normalize_for_match(sig)
+                if not ns:
+                    continue
+                # 映射：模型的说法与规范信号相关即可
+                if not (signal_matches(ns, r) or signal_matches(r, ns)):
+                    continue
+                in_universe = True
+                # 验证：规范信号在引用的文本里命中不了 → 不是这条证据的证据
+                if not signal_matches(nq, ns, terms):
+                    continue
+                mapped = sig
+                break
         if mapped is None:
             reason = (
                 DROP_REASON_NOT_IN_EVIDENCE
@@ -471,6 +532,21 @@ def _map_and_verify(
             kept.append(mapped)
 
     return kept, dropped
+
+
+def _exact_canonical(
+    normalized_reported: str,
+    requirement_signals: Sequence[str],
+) -> Optional[Tuple[str, str]]:
+    """找**逐字相同**的规范信号 —— 返回 (规范写法, 归一化写法)。
+
+    没有就返回 None（走关系匹配那条路）。
+    """
+    for sig in requirement_signals:
+        ns = normalize_for_match(sig)
+        if ns and ns == normalized_reported:
+            return sig, ns
+    return None
 
 
 def map_signals(
@@ -662,6 +738,14 @@ def judge_requirement_with_model(
 
     **`required_signals_hit` 与 `anchor_order` 与纯计算路径同一套** ——
     两条路径除了「证据算数不算数」之外，口径必须完全一致。
+
+    **三种落档情形**（状态与分数都由锚定表算）：
+
+    | 情形 | 状态 | 依据 |
+    |---|---|---|
+    | 模型采纳了证据 | 锚定表算 | 有证据，看角色与时效 |
+    | 候选集非空、模型一条都没采纳 | 锚定表算（命中 0 项） | 检索**找到了**证据 —— PRD 的「简历未证明」是「检索后仍无任何证据」 |
+    | 候选集为空 | 简历未证明 / None | 检索为空 |
     """
     raw = llm.chat_json(
         system=JUDGING_SYSTEM,
@@ -669,6 +753,8 @@ def judge_requirement_with_model(
         schema_hint=JUDGE_SCHEMA_HINT,
     )
     model = parse_judge_response(raw)
+    # **自相矛盾的结论在门口就被挡掉** —— 不让它进对账当噪音。
+    check_verdict_consistency(model)
 
     accepted, rejected, dropped = validate_citations(
         model, candidates.all, requirement)
@@ -678,13 +764,36 @@ def judge_requirement_with_model(
         role = (best.evidence.role or "参与") if best else "参与"
         facts = compute_anchors(requirement, accepted, role)
         state, score = apply_anchor_table(facts, required_signals_hit)
+        hit_count = facts.hit_signal_count
+        hits_basis = (
+            f"模型采纳 {len(accepted)} 条证据，按词表细项口径命中 {hit_count} 项信号"
+        )
+    elif candidates.all:
+        # **候选集非空、但模型一条都没采纳** —— 不写死「简历未证明」。
+        #
+        # PRD §三态判定：「简历未证明 = 完成等价检索后**仍无任何对应证据**」。
+        # 检索**找到了**候选证据，模型否掉它们 ≠ 检索为空。
+        # 写死「简历未证明」的后果：这一条不进 J（覆盖度分母里没有它），
+        # 覆盖度被压到地板以下 → 报告里既没有分数也没有档位。
+        #
+        # **把「命中 0 项」这个事实交给锚定表**（`apply_anchor_table`
+        # 本来就有 `n ≤ 1` 的分支）—— 状态与分数仍然由同一张表说了算，
+        # 两条路径不各算各的。
+        role = ""
+        facts = compute_anchors(requirement, [], role)
+        state, score = apply_anchor_table(facts, required_signals_hit)
+        hit_count = facts.hit_signal_count
+        hits_basis = (
+            f"检索范围内找到 {len(candidates.all)} 条候选证据，模型一条都没采纳，"
+            "命中数按 0 项计"
+        )
     else:
-        # 一条都不算数 → 简历未证明。
-        # 这是**合法结果**，不是失败：模型确实认为候选集里没有能证明
-        # 本条要求的经历。分数留空（未证明无分）。
+        # **检索为空** —— 真正的「简历未证明」（PRD 的字面口径）。
         role = ""
         facts = None
         state, score = "简历未证明", None
+        hit_count = 0
+        hits_basis = "等价检索没有找到候选证据，命中数按 0 项计"
 
     diff = reconcile(model, state, score)
 
@@ -694,8 +803,6 @@ def judge_requirement_with_model(
         for m in candidates.all
         if m.evidence.ev_code in accepted_codes
     ][:5]
-
-    hit_count = facts.hit_signal_count if facts else 0
 
     # **模型自由文本要过禁词守卫才能进报告。**
     # 模型路径把外部模型的文字直接放进用户可见的 `reason`，
@@ -708,8 +815,12 @@ def judge_requirement_with_model(
     # 模型少报一项就掉一档；轨迹里没有纯计算的命中数，
     # 「掉了一档」这件事在轨迹里解释不了。
     # 口径用**并集** —— 与 `compute_anchors` 的 `hit_signal_count` 一致。
+    # **计数单位与 `compute_anchors` 完全一致** —— 同一个计数函数
+    # （`anchors.count_hit_signals`），两边各数一遍就会漂。
     pure_matched = match_evidence(requirement, evidences)
-    pure_hit_count = len({s for m in pure_matched for s in m.hit_signals})
+    pure_hit_signals = sorted({s for m in pure_matched for s in m.hit_signals})
+    pure_hit_count = count_hit_signals(
+        pure_hit_signals, extract_counting_groups(requirement))
 
     # **被采纳证据命中了哪几项信号、模型怎么说的** ——
     # 命中数直接决定档位，用户却看不到是哪几项信号撑起来的。
@@ -744,6 +855,10 @@ def judge_requirement_with_model(
         "model_reasoning_withheld": bool(blocked_terms),
         "model_reasoning_blocked_terms": list(blocked_terms),
         "hit_signal_count": hit_count,
+        # **命中数是怎么来的** —— 轨迹里要能一眼看懂。
+        # 「命中 0 项」有两种完全不同的成因（检索为空 / 模型全否），
+        # 不说清楚的话，看轨迹的人会以为是同一个意思。
+        "hits_basis": hits_basis,
         "model_verdict": diff["model_verdict"],
         "model_score": diff["model_score"],
         "model_score_valid": diff["model_score_valid"],
@@ -768,9 +883,14 @@ def judge_requirement_with_model(
         reason=compose_reason(
             state, score, role, hit_count,
             model_reasoning=safe_reasoning,
-            rejected_count=len(rejected),
+            # **「检索范围内找到 N 条」数的是候选集** ——
+            # 模型引用了候选集之外的证据不算「检索范围内找到了」。
+            rejected_count=len(candidates.all),
         ),
-        missing=build_missing(requirement, state, score, hit_count, role),
+        missing=build_missing(
+            requirement, state, score, hit_count, role,
+            rejected_count=len(candidates.all),
+        ),
         hit_signal_count=hit_count,
         search_trace=trace,
         conflict=bool(requirement.conflict),

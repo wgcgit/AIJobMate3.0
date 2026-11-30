@@ -17,6 +17,29 @@
 
 一条证据命中 1 个信号、另一条命中另一个信号，
 这是「命中了 2 项信号」—— 取最大值会算成 1，把满足判成部分满足。
+
+**命中信号数的计数单位是词表的 `required_signals`（细项）**
+
+PRD §三态判定写的是「命中 required_signals ≥ 2 条」。
+信号全集里混着三类东西：**细项**（`required_signals`）、
+**身份写法**（标签名 + 同义词）、以及派生信号。
+同一个 MySQL 能力有「MySQL建表 / 索引优化 / SQL编写 / 事务调优 /
+执行计划分析」五个细项，外加「MySQL数据库开发 / mysql / sql /
+mysql数据库」四种身份写法 —— 一起数就是 9 项独立命中，
+那是把**同一个能力**数成了九遍。
+
+所以计数口径是：
+
+    命中数 = |命中 ∩ 细项| + (1 if 命中 ∩ 身份写法 else 0)
+
+**身份写法合成一项** —— 它们是同一个能力（等价检索路径），
+不是一个能力命中了几次。
+
+**分组从对齐阶段来，判定层不许自己查库。** 分组随要求一起带下来
+（`search_trace[COUNTING_GROUPS_KEY]`），落库白拿（`search_trace`
+本来就是 JSON 列），判定层读它不用新开依赖。
+读不到分组时（老数据、没对齐过的要求）退回旧口径（命中数 = |命中|），
+**不许崩、不许静默算成 0**。
 """
 
 import re
@@ -25,6 +48,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
+
+# 计数分组在 `search_trace` 里的键名 —— 对齐阶段写，判定层读。
+COUNTING_GROUPS_KEY = "counting_groups"
 
 # 角色优先级 —— PRD §三态判定：「命中证据按 role 取最高者（主导 > 参与 > 旁观）」
 ROLE_RANK: Dict[str, int] = {"主导": 3, "参与": 2, "旁观": 1}
@@ -67,10 +93,61 @@ class AnchorFacts:
     has_time_info: bool = False
     has_quant: bool = False
     scale_ok: bool = False
+    # **计数分组**（细项 / 身份写法）—— 有它才按 PRD 的字面口径数命中。
+    counting_groups: Optional[Dict[str, List[str]]] = None
 
     @property
     def hit_signal_count(self) -> int:
-        return len(self.hit_signals)
+        return count_hit_signals(self.hit_signals, self.counting_groups)
+
+
+def extract_counting_groups(
+    requirement: StructuredRequirement,
+) -> Optional[Dict[str, List[str]]]:
+    """从要求项的检索轨迹里取出计数分组。
+
+    **分组是随要求一起带下来的**（对齐阶段写进 `search_trace`），
+    判定层不查库 —— 查库就等于判定层自己认一遍词表，
+    两条路径迟早会长出两套口径。
+
+    **读不到就返回 None** —— 调用方退回旧口径（命中数 = |命中|）。
+    老数据、没对齐过的要求都没有这个键；不能崩，更不能静默算成 0。
+    """
+    trace = requirement.search_trace or {}
+    if not isinstance(trace, dict):
+        return None
+    groups = trace.get(COUNTING_GROUPS_KEY)
+    if not isinstance(groups, dict):
+        return None
+    aspects = [str(s).strip() for s in (groups.get("aspects") or []) if str(s).strip()]
+    identity = [str(s).strip() for s in (groups.get("identity") or []) if str(s).strip()]
+    if not aspects and not identity:
+        return None
+    return {"aspects": aspects, "identity": identity}
+
+
+def count_hit_signals(
+    hit_signals: Sequence[str],
+    groups: Optional[Dict[str, List[str]]] = None,
+) -> int:
+    """命中信号数 —— **PRD §三态判定的字面口径**。
+
+        命中数 = |命中 ∩ 细项| + (1 if 命中 ∩ 身份写法 else 0)
+
+    **没有分组时退回旧口径**（命中数 = |命中|）：
+    老数据、没对齐过的要求读不到分组，退回旧口径而不是算成 0。
+
+    **这是唯一的一份实现。** 纯计算路径（`compute_anchors`）与
+    模型路径（`pure_hit_count`）都调它 —— 两边各数一遍就会漂。
+    """
+    if not groups:
+        return len(hit_signals)
+    aspects = set(groups.get("aspects") or [])
+    identity = set(groups.get("identity") or [])
+    n = sum(1 for s in hit_signals if s in aspects)
+    if any(s in identity for s in hit_signals):
+        n += 1
+    return n
 
 
 def select_best(
@@ -159,6 +236,8 @@ def compute_anchors(
         has_time_info=has_time_info,
         has_quant=has_quant,
         scale_ok=scale_meets(requirement, [item.evidence for item in accepted]),
+        # **计数分组随要求带下来** —— 判定层不查库。
+        counting_groups=extract_counting_groups(requirement),
     )
 
 

@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+from app.services.anchors import COUNTING_GROUPS_KEY
 from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import TagEntry, VocabularyIndex
 
@@ -68,13 +69,22 @@ def align_requirements(
                 # 检索轨迹要挂到要求项上 —— PRD §三态判定：
                 # 「判定前必须跑等价检索，检索轨迹落库」。
                 # 挂在 AlignmentResult 上没人看得到，最终得进报告。
-                r.search_trace = trace.to_dict()
+                r.search_trace = {
+                    **trace.to_dict(),
+                    # **计数分组随要求一起带下去**（PRD §三态判定的字面口径）。
+                    # 落进 `search_trace` 是白拿的 —— 它本来就是 JSON 列，
+                    # 不用加数据库列；判定层读它也不用新开依赖。
+                    COUNTING_GROUPS_KEY: _counting_groups_of(index, best.tag_id, r),
+                }
                 result.aligned += 1
                 continue
 
             result.unaligned.append(r.req_code)
             r.signals = _fallback_signals(r)
-            r.search_trace = trace.to_dict()
+            r.search_trace = {
+                **trace.to_dict(),
+                COUNTING_GROUPS_KEY: _fallback_counting_groups(r),
+            }
         else:
             result.unaligned.append(r.req_code)
             r.signals = _fallback_signals(r)
@@ -104,6 +114,69 @@ def _signals_of(index: VocabularyIndex, tag_id: int) -> List[str]:
         if s and s not in signals:
             signals.append(s)
     return signals
+
+
+def _counting_groups_of(
+    index: VocabularyIndex,
+    tag_id: int,
+    r: StructuredRequirement,
+) -> Optional[Dict[str, List[str]]]:
+    """词表条目的计数分组 —— PRD §三态判定的字面口径。
+
+    | 组 | 内容 | 怎么数 |
+    |---|---|---|
+    | 细项 `aspects` | 条目的 `required_signals` | 各自算一项 |
+    | 身份写法 `identity` | 标签名 + 同义词 | **合成一项**（同一个能力） |
+
+    **按 `tag_id` 取，不按名字取。** 同一个标签名可能出现在两个族里
+    （「SQL性能优化」在「后端开发」与「数据分析」各有一份），
+    名字相同但 `required_signals` 不同 —— 按名字找会取错那一份。
+
+    **门槛的正向信号不算细项。** `gate_rule.required_signals` 是
+    「这条硬性条件怎么算通过」的判据，不是证据细项 ——
+    它照样参与匹配（信号全集一个字都不改），
+    但不参与「命中了几项证据信号」的计数。
+    门槛的状态由门槛三态判定说了算，不用命中数。
+    """
+    entry = index.by_id.get(tag_id)
+    if entry is None:
+        return None
+    aspects: List[str] = []
+    for s in entry.required_signals:
+        if s and s not in aspects:
+            aspects.append(s)
+    identity: List[str] = []
+    for s in [entry.name] + list(entry.synonyms) + ([r.capability] if r.capability else []):
+        if s and s not in identity:
+            identity.append(s)
+    return {"aspects": aspects, "identity": identity}
+
+
+def _fallback_counting_groups(r: StructuredRequirement) -> Dict[str, List[str]]:
+    """挂靠不上时的计数分组 —— 派生信号各自算一项，没有身份组。
+
+    未挂靠标签的要求（R16 之类）**没有身份写法**：
+    派生信号不是「同一个能力的多种写法」，是若干个独立的切出来的短语。
+    这里的「全部派生信号」= 这条要求判定时实际可用的信号全集
+    （派生信号 + 门槛正向信号 + 能力名）——
+    没有词表条目可依时，这条要求的**全部**可用信号都是细项。
+    """
+    aspects: List[str] = []
+    for s in (list(r.signals or []) + _gate_signals(r)
+              + ([r.capability] if r.capability else [])):
+        if s and s not in aspects:
+            aspects.append(s)
+    return {"aspects": aspects, "identity": []}
+
+
+def _gate_signals(r: StructuredRequirement) -> List[str]:
+    """门槛的正向信号（只用于挂靠不上时的兜底分组）。
+
+    挂靠到词表时它们**不算**细项 —— 门槛判据不是证据细项。
+    """
+    if not (r.is_gate and r.gate_rule):
+        return []
+    return [s for s in (r.gate_rule.get("required_signals") or []) if s]
 
 
 def _fallback_signals(r: StructuredRequirement) -> List[str]:

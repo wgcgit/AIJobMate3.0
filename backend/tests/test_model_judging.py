@@ -794,11 +794,14 @@ class TestPromptVersion:
     v2 → v3：信号规则从「原文能对上」改为「原文／动作／技术能对上」。
     v3 → v4：`reasoning` 只写证据与推断，不再要求模型写结论
     （结论由系统给出，模型再写一遍就会与锚定表打架）。
+    v4 → v5：三条新约束 —— ① `hit_signals` 要列全，但同一能力的多种写法
+    只列最贴切的一种；② 证据只差一点也算命中（在 `why` 里说清差在哪）；
+    ③ `counts` 全 false 时 `verdict` 不得是「满足」。
 
     **以后每次改提示词正文，都要同时 bump 这里的期望值。**
     """
 
-    EXPECTED_VERSION = "v4"
+    EXPECTED_VERSION = "v5"
 
     def test_version_is_bumped(self):
         assert JUDGING_PROMPT_VERSION == self.EXPECTED_VERSION
@@ -1161,7 +1164,17 @@ class TestJudgeRequirementWithModel:
         assert "证据" in out.reason
 
     def test_all_rejected_is_unproven(self):
-        """模型全否 → 简历未证明（合法结果，不是失败）。"""
+        """**Task 12-A 改了这条行为** —— 这里守的是新口径。
+
+        旧口径：模型全否 → 写死「简历未证明 / None」。
+        新口径：候选集**非空**时，模型全否 ≠ 检索为空 ——
+        PRD §三态判定的「简历未证明」是「完成等价检索后**仍无任何对应证据**」。
+        检索找到了 1 条候选证据，那就是「找到了，都没算数」，
+        交给锚定表按「命中 0 项」算 → 部分满足 / 2 分。
+
+        真正的「简历未证明」是**候选集为空** —— 见
+        `TestUnprovenWhenRetrievalIsEmpty`。
+        """
         payload = {
             "evidence": [
                 {"ev_code": "E01", "counts": False,
@@ -1172,8 +1185,11 @@ class TestJudgeRequirementWithModel:
         }
         out = judge_requirement_with_model(
             _req(), self._cands(), self._evs(), _StubLLM(payload))
-        assert out.state == "简历未证明"
-        assert out.score is None
+        assert out.state == "部分满足"
+        assert out.score in (1, 2)
+        # **文案不许说「只命中 0 项信号」** —— 那是「系统没找到」的说法，
+        # 而事实是「找到了，都没算数」。
+        assert "只命中 0 项信号" not in out.reason
         assert "1 条相关经历" in out.reason
 
     def test_llm_error_propagates(self):
@@ -1303,7 +1319,16 @@ class TestUnprovenMissingIsIdenticalAcrossPaths:
         assert self._pure().missing == "简历中未找到相关描述"
 
     def test_model_path_missing_equals_pure_path_missing(self):
-        """模型路径未证明 → `missing` 与纯计算路径**逐字相等**。"""
+        """模型路径未证明 → `missing` 与纯计算路径**逐字相等**。
+
+        **Task 12-A 之后，模型路径的「未证明」只有一个入口：检索为空。**
+        候选集非空而模型全否 → 交给锚定表按「命中 0 项」算（部分满足 / 2 分），
+        不再是「简历未证明」—— 那是 PRD 的字面口径：
+        「简历未证明 = 完成等价检索后仍无任何对应证据」。
+
+        所以这里用**空候选集**：模型引用了一条候选集之外的证据
+        （会被引用校验挡掉），检索范围内一条都没找到 → 真的「未证明」。
+        """
         payload = {
             "evidence": [
                 {"ev_code": "E01", "counts": False,
@@ -1312,10 +1337,9 @@ class TestUnprovenMissingIsIdenticalAcrossPaths:
             "reasoning": "没有能证明本条的经历",
             "verdict": "简历未证明", "score": None,
         }
-        cand = _cand(quote="负责跨部门协调与团队管理")
         out = judge_requirement_with_model(
-            _req(), CandidateSet(strict=[cand], similar=[]),
-            [cand.evidence], _StubLLM(payload))
+            _req(), CandidateSet(strict=[], similar=[]),
+            [], _StubLLM(payload))
 
         assert out.state == "简历未证明"
         pure = self._pure()
@@ -2122,3 +2146,278 @@ class TestPureHitCountUsesUnion:
         assert max(len(m.hit_signals) for m in matched) == 1
         assert len({s for m in matched for s in m.hit_signals}) == 2
 
+
+
+# ---------------------------------------------------------------- Task 12
+
+
+class TestRejectedAllIsNotUnproven:
+    """12-A —— **模型把候选证据全否了 ≠ 检索为空。**
+
+    PRD §三态判定：「简历未证明 = 完成等价检索后**仍无任何对应证据**」。
+    检索找到了候选证据、模型否掉它们 —— 那是「找到了，都没算数」，
+    不是「没找到」。
+
+    写死「简历未证明」的后果：这一条不进 J → 覆盖度被压到 0.60 地板以下
+    → 报告里既没有分数也没有档位（Task 11a 实测：覆盖度 0.4624）。
+    """
+
+    PAYLOAD = {
+        "evidence": [
+            {"ev_code": "E01", "counts": False,
+             "hit_signals": [], "why": "技能栏列过，没看到实际做过"},
+            {"ev_code": "E02", "counts": False,
+             "hit_signals": [], "why": "说的是别的能力"},
+        ],
+        "reasoning": "两条都没能证明本条要求",
+        "verdict": "简历未证明", "score": None,
+    }
+
+    def _run(self):
+        cands = CandidateSet(
+            strict=[_cand("E01"), _cand("E02")], similar=[])
+        evs = [c.evidence for c in cands.strict]
+        out = judge_requirement_with_model(
+            _req(), cands, evs, _StubLLM(dict(self.PAYLOAD)))
+        return out, cands
+
+    def test_state_is_not_unproven(self):
+        out, _ = self._run()
+        assert out.state != "简历未证明"
+        assert out.state == "部分满足"
+
+    def test_score_is_not_none(self):
+        """状态与分数一一对应（全局约束 #7）：部分满足 ↔ {1, 2}。"""
+        out, _ = self._run()
+        assert out.score in (1, 2)
+
+    def test_hit_count_stays_zero(self):
+        """**命中数仍然是 0** —— 模型确实一个信号都没报。
+
+        不许为了好看改成 1：那是伪造证据。
+        """
+        out, _ = self._run()
+        assert out.hit_signal_count == 0
+        assert (out.search_trace or {})["hit_signal_count"] == 0
+
+    def test_reason_does_not_say_zero_signals(self):
+        out, _ = self._run()
+        assert "只命中 0 项信号" not in out.reason
+        assert "检索范围内找到 2 条相关经历" in out.reason
+
+    def test_missing_does_not_say_second_signal(self):
+        out, _ = self._run()
+        assert "缺少第二个证据信号" not in out.missing
+
+
+class TestHitsBasisIsRecorded:
+    """12-A —— 轨迹里要能看懂**命中数是怎么来的**。
+
+    「命中 0 项」有两种完全不同的成因：检索为空 / 模型全否。
+    不说清楚的话，看轨迹的人会以为是同一件事。
+    """
+
+    def test_basis_says_the_model_rejected_everything(self):
+        cands = CandidateSet(strict=[_cand("E01")], similar=[])
+        out = judge_requirement_with_model(
+            _req(), cands, [c.evidence for c in cands.strict],
+            _StubLLM({
+                "evidence": [{"ev_code": "E01", "counts": False,
+                              "hit_signals": [], "why": "对不上"}],
+                "reasoning": "x", "verdict": "简历未证明", "score": None,
+            }))
+        basis = (out.search_trace or {})["hits_basis"]
+        assert basis
+        assert "没采纳" in basis
+        assert "0" in basis
+
+    def test_basis_says_the_retrieval_was_empty(self):
+        out = judge_requirement_with_model(
+            _req(), CandidateSet(), [],
+            _StubLLM({
+                "evidence": [], "reasoning": "x",
+                "verdict": "简历未证明", "score": None,
+            }))
+        basis = (out.search_trace or {})["hits_basis"]
+        assert basis
+        assert "检索" in basis
+
+
+class TestUnprovenWhenRetrievalIsEmpty:
+    """12-A —— **真正的「简历未证明」只剩一个入口：检索为空。**
+
+    纯计算路径一个字都不许动：检索为空 → 未证明 / None。
+    """
+
+    def test_model_path_with_empty_candidates_is_unproven(self):
+        out = judge_requirement_with_model(
+            _req(), CandidateSet(), [],
+            _StubLLM({
+                "evidence": [], "reasoning": "x",
+                "verdict": "简历未证明", "score": None,
+            }))
+        assert out.state == "简历未证明"
+        assert out.score is None
+
+    def test_pure_path_with_empty_retrieval_is_unproven(self):
+        from app.services.judging import judge_requirement
+
+        ev = _cand(quote="负责跨部门协调与团队管理").evidence
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "简历未证明"
+        assert out.score is None
+
+
+class TestPromptV5Rules:
+    """12-B —— 提示词 v5 的三条新约束。"""
+
+    def test_prompt_asks_for_all_matching_signals(self):
+        """模型每条证据只报 1 个信号 → 锚定表看到的命中数常常是 1，
+        跨不过「命中 ≥2 才算满足」那条线。"""
+        assert "列全" in JUDGING_SYSTEM
+
+    def test_prompt_says_one_spelling_per_capability(self):
+        """同一个能力可能有多种写法（mysql / MySQL数据库开发 / mysql数据库）——
+        只列最贴切的那一种。这是 12-C 的配套：模型报的是「能力」，不是「写法」。"""
+        assert "只列最贴切的那一种" in JUDGING_SYSTEM
+        assert "同一个能力" in JUDGING_SYSTEM
+
+    def test_prompt_says_a_near_miss_still_counts(self):
+        """证据只差一点也算命中，在 `why` 里说清差在哪。"""
+        assert "只差一点" in JUDGING_SYSTEM
+        assert "说清差在哪" in JUDGING_SYSTEM
+
+    def test_prompt_forbids_satisfied_when_counts_all_false(self):
+        assert "自洽" in JUDGING_SYSTEM
+
+    def test_version_is_v5(self):
+        assert JUDGING_PROMPT_VERSION == "v5"
+
+
+class TestVerdictConsistencyIsChecked:
+    """12-B —— **结论与证据自洽**：矛盾就拦下。
+
+    真跑里见过：两条证据都 `counts=false`，模型却给「部分满足 / 3 分」。
+    """
+
+    PAYLOAD = {
+        "evidence": [
+            {"ev_code": "E01", "counts": False, "hit_signals": [], "why": "x"},
+            {"ev_code": "E02", "counts": False, "hit_signals": [], "why": "y"},
+        ],
+        "reasoning": "x", "verdict": "满足", "score": 5,
+    }
+
+    def _run(self, payload):
+        cands = CandidateSet(strict=[_cand("E01"), _cand("E02")], similar=[])
+        return judge_requirement_with_model(
+            _req(), cands, [c.evidence for c in cands.strict],
+            _StubLLM(payload))
+
+    def test_all_false_with_satisfied_is_blocked(self):
+        with pytest.raises(ValueError):
+            self._run(dict(self.PAYLOAD))
+
+    def test_one_true_with_satisfied_is_fine(self):
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "x", "verdict": "满足", "score": 4,
+        }
+        out = self._run(payload)
+        assert out.state == "满足"
+
+    def test_all_false_with_partial_is_fine(self):
+        """矛盾只针对「满足」—— 部分满足与命中 0 项是一致的（12-A）。"""
+        payload = dict(self.PAYLOAD)
+        payload["verdict"] = "部分满足"
+        payload["score"] = 2
+        out = self._run(payload)
+        assert out.state == "部分满足"
+
+    def test_check_function_is_public(self):
+        from app.services.model_judging import check_verdict_consistency
+
+        with pytest.raises(ValueError):
+            check_verdict_consistency(parse_judge_response(dict(self.PAYLOAD)))
+
+
+class TestBothPathsCountTheSame:
+    """12-C —— **两条路径在同一份证据上的命中数必须一致。**
+
+    同口径不变量：模型路径与纯计算路径除了「证据算数不算数」之外，
+    口径必须完全一致 —— 否则「降级」就变成「换了一套口径」。
+    """
+
+    GROUPS = {
+        "aspects": ["MySQL建表", "索引优化"],
+        "identity": ["MySQL数据库开发", "mysql", "mysql数据库"],
+    }
+
+    def _req(self):
+        return StructuredRequirement(
+            req_code="R11", text="熟悉 MySQL 数据库设计与性能优化",
+            level="core", paragraph="要求段", wording="优先", count=1,
+            capability="MySQL数据库开发",
+            signals=["MySQL建表", "索引优化", "MySQL数据库开发",
+                     "mysql", "mysql数据库"],
+            rubric={},
+            search_trace={"counting_groups": self.GROUPS},
+        )
+
+    def _ev(self):
+        return EvidenceBlock(
+            ev_code="E05",
+            raw_quote="使用 MySQL 建表并负责索引优化，mysql数据库 运维",
+            source="工作经历",
+            time_range={"start_year": 2023, "end_year": 2025,
+                        "recent_3y": True, "stale_3_to_5y": False,
+                        "all_before_5y": False},
+            role="主导", action="负责 MySQL 性能优化", tech="MySQL",
+            scale=None, result_quant=None,
+            span={"start": 0, "end": 10}, confidence="high", verified=1,
+        )
+
+    def test_the_same_capability_is_not_counted_five_times(self):
+        """**旧口径数成 5 项**（5 种写法），新口径数成 3 项
+        （2 个细项 + 1 项身份写法）。"""
+        from app.services.judging import match_evidence
+
+        req = self._req()
+        ev = self._ev()
+        matched = match_evidence(req, [ev])
+        raw = {s for m in matched for s in m.hit_signals}
+        assert len(raw) == 5, "前提：5 种写法都命中了"
+        assert len(raw & set(self.GROUPS["aspects"])) == 2
+        assert raw & set(self.GROUPS["identity"])
+
+    def test_model_and_pure_paths_report_the_same_hit_count(self):
+        req = self._req()
+        ev = self._ev()
+        cand = MatchedEvidence(evidence=ev, hit_signals=[], signal_count=0,
+                               is_recent=True, is_stale=False)
+        payload = {
+            "evidence": [
+                {"ev_code": "E05", "counts": True,
+                 "hit_signals": ["MySQL建表", "索引优化", "MySQL数据库开发",
+                                 "mysql", "mysql数据库"],
+                 "why": "全是 MySQL 的活"},
+            ],
+            "reasoning": "x", "verdict": "满足", "score": 4,
+        }
+        out = judge_requirement_with_model(
+            req, CandidateSet(strict=[cand], similar=[]), [ev],
+            _StubLLM(payload))
+        trace = out.search_trace or {}
+        assert trace["hit_signal_count"] == 3
+        assert trace["pure_hit_count"] == 3
+        assert trace["hit_signal_count"] == trace["pure_hit_count"]
+        assert out.hit_signal_count == 3
+
+    def test_pure_path_uses_the_same_count(self):
+        from app.services.judging import judge_requirement
+
+        out = judge_requirement(self._req(), [self._ev()])
+        assert out.hit_signal_count == 3

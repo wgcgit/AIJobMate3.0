@@ -541,13 +541,21 @@ def compose_reason(
     （「简历中未找到相关描述，可展开查看检索范围」），
     模型的话不替换它 —— 但要补一句「检索到几条但都不算数」，
     因为那是用户最想知道的信息。
+
+    **「命中 0 项但检索到了经历」不能写成「只命中 0 项信号，证据不足」。**
+    那句话在用户读来是「系统没找到」，而事实是「找到了，都没算数」——
+    两件事。文案与事实打架，用户只会觉得系统坏了。
+    这种情形用 `_rejected_note` 那句（与未证明分支共用一份，不抄第二份）。
     """
     if state == "简历未证明":
         base = "简历中未找到相关描述，可展开查看检索范围"
         if rejected_count:
-            base += f"\n检索范围内找到 {rejected_count} 条相关经历，但都不足以证明本条要求"
+            base += "\n" + _rejected_note(rejected_count)
         return base
-    summary = _build_reason(state, score, role, hit_count)
+    if state == "部分满足" and hit_count == 0 and rejected_count > 0:
+        summary = _rejected_note(rejected_count)
+    else:
+        summary = _build_reason(state, score, role, hit_count)
     if model_reasoning:
         # **模型那段加标签。** 没有标签时，用户在同一段里读到
         # 「简历里主导过 Java」与「证据不足」这样的两句打架的话，
@@ -557,9 +565,20 @@ def compose_reason(
     return summary
 
 
+def _rejected_note(rejected_count: int) -> str:
+    """「检索范围内找到 N 条相关经历，但都不足以证明本条要求」。
+
+    **这一句只有一份。** 「简历未证明」分支与「模型全否但检索有结果」
+    分支说的是同一件事 —— 检索找到了证据，证据没算数 ——
+    抄两份就会漂：改了一处，报告里两种状态的话就不一样了。
+    """
+    return f"检索范围内找到 {rejected_count} 条相关经历，但都不足以证明本条要求"
+
+
 def build_missing(
     requirement: StructuredRequirement,
     state: str, score: Optional[int], hit_count: int, role: str,
+    rejected_count: int = 0,
 ) -> str:
     """缺失点，一句话。
 
@@ -573,6 +592,9 @@ def build_missing(
     两条路径同一个逻辑结果（未证明）却给出不同的「缺失」文案，
     用户看到的就是「模型调通了报告里没有缺失行，模型没调成就有」——
     同一个逻辑结果，长出两种样子。
+
+    **「命中 0 项但检索到了经历」不能说「缺少第二个证据信号」** ——
+    那是在说「已经有一个、缺第二个」，事实是「一个都没算数」。
     """
     if state == "简历未证明":
         return "简历中未找到相关描述"
@@ -581,6 +603,8 @@ def build_missing(
             return ""
         return "缺少可量化的成果或达标的规模证明"
     if state == "部分满足":
+        if hit_count == 0 and rejected_count > 0:
+            return "缺少能直接证明本条要求的相关描述"
         if hit_count <= 1:
             return "缺少第二个证据信号"
         if role == "旁观":

@@ -15,10 +15,13 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.anchors import (  # noqa: E402
+    COUNTING_GROUPS_KEY,
     AcceptedEvidence,
     AnchorFacts,
     apply_anchor_table,
     compute_anchors,
+    count_hit_signals,
+    extract_counting_groups,
     select_best,
 )
 from app.services.evidence import EvidenceBlock  # noqa: E402
@@ -74,6 +77,161 @@ class TestUnionSignalCount:
     def test_empty_accepted_is_zero(self):
         facts = compute_anchors(_req(), [], "参与")
         assert facts.hit_signal_count == 0
+
+
+class TestPrdSignalCounting:
+    """命中数的计数单位 = 词表的 `required_signals`（PRD §三态判定）。
+
+    PRD 的字面口径：「命中 required_signals ≥ 2 条」。
+    信号全集里混着两类东西：
+
+    - **细项**（`required_signals`）—— 各自算一项
+    - **身份写法**（标签名 + 同义词）—— 说的是同一个能力，**合成一项**
+
+    不分组的话，同一个 MySQL 能力（「MySQL建表 / 索引优化 / SQL编写 …」
+    加「MySQL数据库开发 / mysql / sql / mysql数据库」）会被数成六七项独立命中，
+    于是一条要求「命中 6 项」就判成「满足」—— 满足的门槛被自己架空了。
+
+        命中数 = |命中 ∩ 细项| + (1 if 命中 ∩ 身份写法 else 0)
+    """
+
+    GROUPS = {
+        "aspects": ["MySQL建表", "索引优化"],
+        "identity": ["MySQL数据库开发", "mysql", "mysql数据库"],
+    }
+
+    def test_multiple_spellings_of_one_capability_count_as_one(self):
+        """同一个能力的 4 种写法 → 只算 1 项身份。
+
+        旧口径数成 4 项 —— 于是「命中 ≥2」这条满足线被同一个能力顶穿。
+        """
+        hits = ["MySQL数据库开发", "mysql", "mysql数据库"]
+        assert count_hit_signals(hits, self.GROUPS) == 1
+
+    def test_one_aspect_plus_identity_counts_two(self):
+        """一个细项 + 一个身份写法 = 2 项 —— 刚好够「满足」。"""
+        hits = ["MySQL建表", "mysql", "mysql数据库"]
+        assert count_hit_signals(hits, self.GROUPS) == 2
+
+    def test_two_distinct_aspects_count_two(self):
+        """两个不同细项 → 2 项（身份写法一项都不命中就不加）。"""
+        hits = ["MySQL建表", "索引优化"]
+        assert count_hit_signals(hits, self.GROUPS) == 2
+
+    def test_aspects_and_identity_are_counted_independently(self):
+        """两个细项 + 三种身份写法 = 3 项，不是 5 项。"""
+        hits = ["MySQL建表", "索引优化", "MySQL数据库开发", "mysql", "mysql数据库"]
+        assert count_hit_signals(hits, self.GROUPS) == 3
+
+    def test_old_counting_without_groups_is_kept(self):
+        """**读不到分组时退回旧口径**（命中数 = |命中|）。
+
+        老数据、没对齐过的要求都没有分组 ——
+        退回旧口径，不许崩，更不许静默算成 0。
+        """
+        assert count_hit_signals(["a", "b", "c"], None) == 3
+        assert count_hit_signals(["a", "b", "c"], {}) == 3
+
+    def test_groups_are_read_out_of_the_search_trace(self):
+        """分组随要求带下来（`search_trace`），判定层不查库。"""
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 MySQL", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=["MySQL建表", "mysql"], rubric={},
+            search_trace={COUNTING_GROUPS_KEY: self.GROUPS},
+        )
+        groups = extract_counting_groups(req)
+        assert groups is not None
+        assert groups["aspects"] == ["MySQL建表", "索引优化"]
+        assert groups["identity"] == ["MySQL数据库开发", "mysql", "mysql数据库"]
+
+    def test_missing_groups_are_reported_as_missing(self):
+        """没有分组 → None（不是空分组）—— 空分组会让命中数静默变 0。"""
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 MySQL", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=["MySQL建表"], rubric={},
+        )
+        assert extract_counting_groups(req) is None
+
+    def test_compute_anchors_counts_with_the_groups(self):
+        """`compute_anchors` 用分组口径数命中 —— 两条路径都走它。"""
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 MySQL", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=["MySQL建表", "mysql"], rubric={},
+            search_trace={COUNTING_GROUPS_KEY: self.GROUPS},
+        )
+        a = AcceptedEvidence(_ev("E01", quote="使用 MySQL 建表"), ["MySQL建表"])
+        b = AcceptedEvidence(_ev("E02", quote="用 mysql 做运维"), ["mysql"])
+        facts = compute_anchors(req, [a, b], "主导")
+        # 旧口径是 2（两项命中）；新口径是 1 项细项 + 1 项身份 = 2。
+        assert facts.hit_signal_count == 2
+        # 三种身份写法一起命中时**只算 1 项身份**：
+        # 命中了 3 个信号（旧口径 3），实际只是 1 个细项 + 1 个身份 = 2。
+        c = AcceptedEvidence(_ev("E03", quote="mysql数据库"), ["mysql数据库"])
+        d = AcceptedEvidence(_ev("E04", quote="MySQL数据库开发"), ["MySQL数据库开发"])
+        facts2 = compute_anchors(req, [a, c, d], "主导")
+        assert len(facts2.hit_signals) == 3
+        assert facts2.hit_signal_count == 2
+
+
+class TestAlignmentProducesTheGroups:
+    """**分组由对齐阶段产生** —— 判定层不许自己查库。
+
+    查库就等于判定层自己认一遍词表：词表一改，两边长出两套口径，
+    「降级」就变成了「换了一套口径」。
+    """
+
+    @staticmethod
+    def _index():
+        from app.services.vocabulary import TagEntry, VocabularyIndex
+
+        # **同名的两份词条** —— 「SQL性能优化」在两个族里各有一份，
+        # 名字相同但 `required_signals` 不同。
+        # 按名字找会取错那一份（Task 12 的口径复核就是这么发现的）。
+        return VocabularyIndex([
+            TagEntry(id=1, name="SQL性能优化", family_id="后端开发",
+                     required_signals=["SQL编写", "执行计划分析"],
+                     synonyms=["sql性能"]),
+            TagEntry(id=2, name="SQL性能优化", family_id="数据分析",
+                     required_signals=["慢查询优化", "SQL编写"],
+                     synonyms=["sql性能", "慢查询"]),
+        ])
+
+    def test_groups_follow_the_aligned_tag_id(self):
+        """分组取的是**挂靠到的那一条**（按 tag_id），不是同名的另一条。"""
+        from app.services.alignment import align_requirements
+
+        req = StructuredRequirement(
+            req_code="R01", text="具备慢查询治理经验", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            capability="SQL性能优化", family_id="数据分析", rubric={},
+        )
+        align_requirements([req], self._index())
+        assert req.capability_tag_id == 2
+        groups = extract_counting_groups(req)
+        assert groups is not None
+        assert groups["aspects"] == ["慢查询优化", "SQL编写"]
+        assert "执行计划分析" not in groups["aspects"]
+        # 身份写法 = 标签名 + 同义词，合成一项
+        assert groups["identity"] == ["SQL性能优化", "sql性能", "慢查询"]
+
+    def test_unaligned_requirement_has_aspects_but_no_identity(self):
+        """挂靠不上 → 派生信号各自算一项，**没有身份组**。"""
+        from app.services.alignment import align_requirements
+
+        req = StructuredRequirement(
+            req_code="R16", text="本科及以上学历，计算机相关专业", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            capability="本科学历", rubric={},
+        )
+        result = align_requirements([req], self._index())
+        assert req.req_code in result.unaligned
+        groups = extract_counting_groups(req)
+        assert groups is not None
+        assert groups["identity"] == []
+        assert groups["aspects"]
 
 
 class TestApplyAnchorTable:
