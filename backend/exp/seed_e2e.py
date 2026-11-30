@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.db.database import SessionLocal  # noqa: E402
 from app.core.security import get_password_hash  # noqa: E402
+from app.models.job import Job  # noqa: E402
+from app.models.snapshot import JobSnapshot  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.analysis import run_analysis  # noqa: E402
 from app.services.persistence import persist_analysis  # noqa: E402
@@ -46,6 +48,9 @@ E2E_PASSWORD = "E2E_Local_2026!"
 JOB_NAME = "E2E 冒烟 · 高级后端工程师（交易系统）"
 COMPANY_NAME = "E2E 冒烟 · 某电商平台"
 RESUME_NAME = "E2E 冒烟 · 张工-后端工程师"
+
+#: ⚠️ **故意多建的那条 JD** ✓ ✓ —— 名字要一眼看出是「故意的」✓ ✓
+ID_DRIFT_JOB_NAME = "E2E 冒烟 · （故意的）多一条 JD，用来错开 id 空间"
 
 
 def ensure_user(db) -> User:
@@ -69,6 +74,51 @@ def ensure_user(db) -> User:
         user.role = "admin"
         db.commit()
     return user
+
+
+def ensure_id_drift(db, user) -> int:
+    """**故意让两个 id 空间错开** ✓ ✓ —— 这是本文件**最要紧**的一步 ✓ ✓
+
+    ## 为什么 ✓
+
+    V3.1 里有**两个 id 空间** ✓ ✓：`jobs.id` 与 `job_snapshots.id` ✓ ✓
+    → 报告页的 URL 用的是**后者** ✓ ✓
+    → 而 `POST /analysis` 修之前返回的是**前者** ✓ ✗ → 报告页 **404** ✓ ✗
+
+    ## 怎么让它们错开 ✓
+
+    两个表**各自从 1 开始递增** ✓ ✗ → 同样多的情况下**两边 id 一样** ✓ ✗
+    → 那个 bug 就**藏得住** ✓ ✗ → e2e 跑的是**干净库**（CI 每次新建 ✓ ✓）
+    → **测不出来** ✓ ✗
+
+    → 所以让 **`jobs` 表的行数 > `job_snapshots` 表的行数** ✓ ✓
+    → 这样「提交返回的 `jobs.id`」必然**大于**「报告的 `job_snapshot_id`」 ✓ ✓
+    → 旧行为（返回 `jobs.id`）→ 报告页**必然 404** ✓ ✓ → **e2e 真抓得到** ✓ ✓
+
+    ## 为什么用循环而不是写死条数 ✓
+
+    「多一条」**只在第一次跑的时候**成立 ✓ ✗
+    → 每次跑 e2e 都会**各多一行**（提交建 1 个 Job + 1 个 JobSnapshot ✓ ✓）
+    → 差值**一直保持 1** ✓ ✓ → 但**重复跑**之后**谁也不保证** ✓ ✗
+    → 循环到**真的错开为止** ✓ ✓ → **幂等** ✓ ✓ → **不管库是干净的还是跑过十遍的** ✓ ✓
+
+    ⚠️ **别删这个函数** ✓ ✗ —— 删了 e2e 就**又变成假绿**了 ✓ ✗
+    """
+    created = 0
+    for _ in range(20):  # ⚠️ **上限** ✓ ✓ —— 不许无限循环 ✓ ✓
+        n_jobs = db.query(Job).count()
+        n_snaps = db.query(JobSnapshot).count()
+        if n_jobs > n_snaps:
+            return created
+        db.add(Job(
+            user_id=user.id,
+            job_name=f"{ID_DRIFT_JOB_NAME} #{n_jobs + 1}",
+            company_name=COMPANY_NAME,
+            content=JD,
+        ))
+        db.commit()
+        created += 1
+    return created
 
 
 def main() -> int:
@@ -103,6 +153,11 @@ def main() -> int:
             resume_name=RESUME_NAME,
         )
         db.commit()
+
+        # ⚠️ **落库之后**再错开 ✓ ✓ —— **顺序要紧** ✓ ✓
+        # → 种子自己这份报告**建了一个 JobSnapshot** ✓ ✗
+        # → 如果**先**错开再落库 ✓ ✗ → 差值被**填平** ✓ ✗ → 又变成**假绿** ✓ ✗
+        ensure_id_drift(db, user)
 
         # ⚠️ **报告页的 URL id 是 `job_snapshot_id`** ✓ ✓ —— **不是 `report_id`** ✓ ✗
         # → 后端 `get_report` 按 `ReportSnapshot.job_snapshot_id == job_id` 查 ✓ ✓

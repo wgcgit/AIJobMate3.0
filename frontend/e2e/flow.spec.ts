@@ -50,17 +50,17 @@ const RESUME =
 
 test.describe('主链路：提交 → 进度 → 报告', () => {
   /**
-   * ⚠️⚠️ **这个用例现在标着 `fixme`** ✓ ✓ —— **它撞上了一个真 bug** ✓ ✓
+   * ⚠️ **这条用例之前撞上过一个真 bug** ✓ ✓ —— **现在修好了** ✓ ✓
    *
-   * ## bug 是什么 ✓
+   * ## 那个 bug 是什么 ✓
    *
    * **报告页的 URL id 用的不是同一个 id 空间** ✓ ✓：
    *
    * | 来源 | 那个 id 是什么 |
    * |---|---|
-   * | `POST /analysis` 返回的 `job_id` | **`jobs` 表的 id** ✓ ✓ |
-   * | `GET /analysis/reports` 每条的 `job_id` | **`job_snapshots` 表的 id** ✓ ✓ |
-   * | `GET /analysis/report/{id}` 按什么查 | **`job_snapshots.id`** ✓ ✓ |
+   * | `POST /analysis` 返回的 `job_id` | ⚠️ **修之前**是 `jobs` 表的 id ✓ ✗ |
+   * | `GET /analysis/reports` 每条的 `job_id` | `job_snapshots` 表的 id ✓ ✓ |
+   * | `GET /analysis/report/{id}` 按什么查 | `job_snapshots.id` ✓ ✓ |
    *
    * → 提交页拿到的是 **`jobs.id`** ✓ ✗ → 拿它去查报告 → **404** ✓ ✗
    * → **报告页打不开** ✓ ✗ → **主链路断在最后一步** ✓ ✗。
@@ -71,11 +71,13 @@ test.describe('主链路：提交 → 进度 → 报告', () => {
    * → 一旦用户**手动建过 JD**（`jobs` 表多一行 ✓ ✗）或者**跑过种子脚本** ✓ ✗
    * → 两边就**错开了** ✓ ✗ → **主链路就断了** ✓ ✗。
    *
-   * ## 修好之后 ✓
+   * ## 怎么修的 ✓
    *
-   * 去掉这一行的 `test.fixme` ✓ ✓ —— 用例就会**正式计入** ✓ ✓。
+   * **提交时就建 JD 快照** ✓ ✓ → 返回**快照 id** ✓ ✓ → `persist_analysis` **复用**它 ✓ ✓
+   * → **不动表结构** ✓ ✓ → 五个调用点**全在同一个 id 空间** ✓ ✓。
+   *
+   * 回归测试在 `backend/tests/test_analysis_id_space.py` ✓ ✓（用 SQLite 内存库 ✓ ✓）。
    */
-  test.fixme('撞上真 bug：提交返回的 job_id 与报告页查的 job_snapshot_id 不是同一个 id 空间 → 报告页 404')
   test('填 JD 与简历 → 评分 → 看到四块报告', async ({ page }) => {
     const errors = collectConsoleErrors(page)
     const seed = readSeed()

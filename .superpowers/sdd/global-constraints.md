@@ -29,7 +29,7 @@
 | 9 | **门槛三态** —— 只有「不通过」触发不可投；「未提及」不触发 | `test_judging.py::TestGateThreeStates::*`（8）、`test_scoring.py::TestGateThreeStates::*`（4）、`test_prd_acceptance.py::TestPrdCase1GateThreeStates::*`（4）、`test_pipeline.py::TestAggregation::*`、`test_report_response.py::TestGateConclusion::*`（4） |
 | 10 | **覆盖度 < 0.60 不出分** —— 只给矩阵 | `test_prd_acceptance.py::TestPrdCase3LowCoverage::test_no_score_when_coverage_too_low`；`test_report_response.py::TestCoverageInsufficient::*`；`test_scoring.py::TestAggregate::test_coverage_below_floor_gives_no_score` |
 | 11 | **引用不在原文 → 降级或不渲染** —— 逐字校验 | `test_prd_acceptance.py::TestPrdCase6InvalidCitation::test_evidence_not_in_resume_is_dropped` |
-| 12 | **无定位不展示** —— `source_span` 缺失的项不渲染 | ⚠️ **没人守** —— 见下 §五 |
+| 12 | **无定位不展示** —— `source_span` 缺失的项不渲染 | ✅ `test_report_response.py::TestLocationlessItemsAreNotRendered::*`（4 条）—— **2026-11-30 补上** ✓ |
 | 13 | **禁止「你不具备」** —— 未提及/未证明不得这样写 | `test_judging.py::TestCopy::test_unproven_copy_is_neutral` |
 | 14 | **判定逐项独立，不合并** —— 降级时也不得合并调用 | ⚠️ **半条** —— `test_pipeline.py::TestJudgements::test_judgement_per_requirement`；「降级时」那半条见 §五 |
 
@@ -37,7 +37,7 @@
 
 | # | 约束 | 守着它的用例 |
 |---|---|---|
-| 15 | **调用上限 60，软告警 45** | ⚠️ **半条** —— `test_llm_meter.py::TestCallMeter::*`（机制）、`test_pipeline.py::TestCostGuardrails::test_over_budget_marks_degraded`；**60 / 45 这两个数没被钉** —— 见 §五 |
+| 15 | **调用上限 60，软告警 45** | ✅ `test_llm_meter.py::TestCallMeter::*`（机制）、`test_pipeline.py::TestCostGuardrails::test_over_budget_marks_degraded`；**`test_hard_constraints.py::TestPrdNumbersArePinned::*`（5 条）+ `TestMeterIsWiredToThoseNumbers`（1 条）** —— **2026-11-30 补上** ✓ |
 
 ## 四、流程与展示（PRD N7、N8、§分析结论）
 
@@ -51,17 +51,19 @@
 
 ## 五、⚠️ 缺口（**没有人守着的规矩**）
 
-### 5.1 硬约束 12：无定位不展示 —— **真缺口**
+### 5.1 硬约束 12：无定位不展示 —— ✅ **已补**（2026-11-30）
 
-`source_span` 全链路**只被搬运**，**没有任何一层按它过滤**：
-- `app/services/structuring.py:320/386` —— 结构化时填上
-- `app/services/persistence.py:189`、`app/api/v1/analysis.py:483` —— 原样传给前端
-- `frontend/src/views/analysis/Report.vue:150` —— **无条件渲染** `ev.raw_quote`
-
+**原来的缺口** ✓ —— `source_span` 全链路**只被搬运**，**没有任何一层按它过滤** ✓ ✗
 → **改坏了不会红** ✓ ✗
 
-**建议** —— 报告装配时过滤掉 `source_span` 为空的项（后端一处）✓ ✓
-→ 护栏在服务端 ✓ → **所有消费者**都受益 ✓ ✓
+**怎么补的** ✓ —— **护栏在服务端** ✓ ✓（`app/api/v1/analysis.py::build_report_response` ✓ ✓）：
+- 要求项**没有 `source_span` 就不进 `judgement_items`** ✓ ✓
+- ⚠️ **门槛项例外** ✓ ✓ —— 门槛结论由 `gate_items` 算出 ✓ ✓
+  → 过滤门槛会**把「不可投」翻成「可投」** ✓ ✗ → **那比漏展示更糟** ✓ ✓
+  → 所以**门槛必须展示** ✓ ✓ → 这条例外**写进了用例** ✓ ✓
+
+**守着它的用例** ✓ ✓ —— `backend/tests/test_report_response.py::TestLocationlessItemsAreNotRendered`（4 条 ✓ ✓）
+→ `coverage` **不受**这个过滤影响 ✓ ✓（少展示一项 ≠ 证据变多 ✓ ✓）
 
 ### 5.2 硬约束 14：降级时不得合并调用 —— **半条**
 
@@ -70,17 +72,17 @@
 → **逐项判定独立调模型那条线落地之后** ✓ → 这条规则才真正有牙齿 ✓
 → 那时候必须补：**降级路径下每条要求仍是一次独立调用** ✓ ✓
 
-### 5.3 硬约束 15：60 / 45 这两个数没被钉
+### 5.3 硬约束 15：60 / 45 这两个数没被钉 —— ✅ **已补**（2026-11-30）
 
-机制有 ✓ ✓ → 但**没有一条断言写着「60 就是 60」「45 就是 45」** ✓ ✗
+**原来的缺口** ✓ —— 机制有 ✓ ✓ → 但**没有一条断言写着「60 就是 60」「45 就是 45」** ✓ ✗
 → 有人把 `LLM_CALL_BUDGET` 改成 600 ✓ ✗ → **用例全绿** ✓ ✗ → **预算悄悄翻了十倍** ✓ ✗
 
-**建议** —— 补一条直接读配置的断言 ✓ ✓：
-```python
-def test_budget_constants_are_the_prd_ones():
-    assert settings.LLM_CALL_BUDGET == 60
-    assert settings.LLM_CALL_WARN == 45
-```
+**怎么补的** ✓ —— 新增 `backend/tests/test_hard_constraints.py` ✓ ✓：
+- `TestPrdNumbersArePinned`（5 条 ✓）—— 直接读配置 ✓ ✓ → 每条红的时候**指着 PRD 那一行** ✓ ✓
+- `TestMeterIsWiredToThoseNumbers`（1 条 ✓）—— 测**接线** ✓ ✓
+  → 挡住「配置改了但代码里写死」 ✓ ✗ → 配置看着对、实际没用 ✓ ✗
+
+⚠️ **这类测试天生是绿的** ✓ ✓ —— 它**锁数值**、不测行为 ✓ ✓ → 价值在**将来** ✓ ✓
 
 ### 5.4 硬约束 18：两套分数不并列 —— **规则空转**
 
@@ -90,9 +92,9 @@ def test_budget_constants_are_the_prd_ones():
 
 ---
 
-## 六、⚠️ 已知 bug（**e2e 挖出来的**）
+## 六、✅ 已修的 bug（**e2e 挖出来的**）
 
-### 报告页的 URL id 不是同一个 id 空间
+### 报告页的 URL id 不是同一个 id 空间 —— ✅ **已修**（2026-11-30）
 
 | 来源 | 那个 id 是什么 |
 |---|---|
@@ -105,13 +107,15 @@ def test_budget_constants_are_the_prd_ones():
 **为什么之前没露馅** ✓ —— 两个表**各自从 1 开始递增** ✓ ✓ → 早期**恰好一样** ✓ ✓
 → 用户**手动建过 JD**（`jobs` 表多一行 ✓ ✗）→ 两边**错开** ✓ ✗
 
-**当前处置** ✓ —— `frontend/e2e/flow.spec.ts` 那一条**标着 `test.fixme`** ✓ ✓
-→ CI 不因此变红 ✓ ✓，但 **bug 写在代码里** ✓ ✓
+**怎么修的** ✓ —— 走的是**修法 A** ✓ ✓（**不动表结构** ✓ ✓）：
+- `create_analysis` **提交时就建 `JobSnapshot`**，返回**它的 id** ✓ ✓
+- `persist_analysis` 加 `job_snapshot_id` 参数，**复用**那条快照（不新建） ✓ ✓
+- **五个调用点**（提交 / 查报告 / 查要求项 / 列报告 / 调权重）**全在同一个 id 空间** ✓ ✓
+- `frontend/e2e/flow.spec.ts` 的 `test.fixme` **已去掉** ✓ ✓ → 主链路**真跑通了** ✓ ✓
 
-**建议修法** ✓ ——
-- **A（推荐）**：`create_analysis` 提交时就建 `JobSnapshot` 并返回它的 id；`persist_analysis` 复用
-  → **不动表结构** ✓ ✓ → 四个调用点用**同一个 id 空间** ✓ ✓
-- **B**：`job_snapshots` 加可空 `job_id` 外键，`persist_analysis` 写入，`get_report` 按它查
-  → 改 schema + 迁移 ✓ ✗
+**守着它的用例** ✓ ✓ —— `backend/tests/test_analysis_id_space.py`（4 条 ✓ ✓）
+→ **SQLite 内存库** ✓ ✓ → 不依赖外部服务 ✓ ✓
+→ 故意**先建一条多余的 Job** ✓ ✓ → 让两个 id 空间**从一开始就不一样** ✓ ✓
+→ 不这么做的话**会假绿** ✓ ✗（两个表各自从 1 递增 ✓ ✗）
 
 详见 `docs/superpowers/specs/2026-11-30-e2e-suite-design.md` §7 ✓ ✓

@@ -70,10 +70,10 @@ python tools/assemble_baseline.py   # 装配整份文档
 | 9 | 门槛三态（只有「不通过」触发不可投） | ✅ | `test_judging.py::TestGateThreeStates::*`（8 条）；`test_scoring.py::TestGateThreeStates::*`（4 条）；`test_prd_acceptance.py::TestPrdCase1GateThreeStates::*`（4 条）；`test_pipeline.py::TestAggregation::test_gate_conclusion_is_one_of_three`、`test_only_failed_gate_blocks`；`test_report_response.py::TestGateConclusion::*`（4 条） |
 | 10 | 覆盖度 < 0.60 不出分（只给矩阵） | ✅ | `test_prd_acceptance.py::TestPrdCase3LowCoverage::test_no_score_when_coverage_too_low`；`test_report_response.py::TestCoverageInsufficient::*`（2 条）；`test_scoring.py::TestAggregate::test_coverage_below_floor_gives_no_score`；`test_pipeline.py::TestAggregation::test_score_present_when_coverage_sufficient` |
 | 11 | 引用不在原文 → 降级或不渲染 | ✅ | `test_prd_acceptance.py::TestPrdCase6InvalidCitation::test_evidence_not_in_resume_is_dropped` |
-| 12 | **无定位不展示**（`source_span` 缺失的项不渲染） | ❌ | **没人守** —— 见 §3.1 |
+| 12 | **无定位不展示**（`source_span` 缺失的项不渲染） | ✅ | `test_report_response.py::TestLocationlessItemsAreNotRendered::*`（4 条）—— **本批补上** ✓ |
 | 13 | 禁止「你不具备」 | ✅ | `test_judging.py::TestCopy::test_unproven_copy_is_neutral`（断言禁用词**一个都不出现** ✓） |
 | 14 | 判定逐项独立，不合并 | ⚠️ | `test_pipeline.py::TestJudgements::test_judgement_per_requirement`（每条要求一个判定 ✓）→ 但「降级时**也不得**合并调用」**没钉** —— 见 §3.2 |
-| 15 | 调用上限 60，软告警 45 | ⚠️ | `test_llm_meter.py::TestCallMeter::*`（5 条，**机制** ✓）；`test_pipeline.py::TestCostGuardrails::test_over_budget_marks_degraded` → 但 **60 / 45 这两个具体数没被断言** —— 见 §3.3 |
+| 15 | 调用上限 60，软告警 45 | ✅ | `test_llm_meter.py::TestCallMeter::*`（5 条，**机制** ✓）；`test_pipeline.py::TestCostGuardrails::test_over_budget_marks_degraded`；**`test_hard_constraints.py::TestPrdNumbersArePinned::*`（5 条）+ `TestMeterIsWiredToThoseNumbers`（1 条）** —— **本批补上** ✓ |
 | 16 | 反馈不触发重算 | ✅ | `test_prd_acceptance.py::TestPrdCase9And10RerunAndFeedback::test_feedback_does_not_change_score` |
 | 17 | 24h 内二次评分拦截 | ✅ | `test_prd_acceptance.py::TestPrdCase9And10RerunAndFeedback::test_rerun_window_is_24h` |
 | 18 | 两套分数不并列展示 | ⚠️ | **没有实现对象** —— 代码里**根本没有 V2.0 的旧分数** ✓ → 规则**空转** ✓ → 不是缺口，是**「这条规则已经不需要了」** ✓ |
@@ -89,13 +89,21 @@ python tools/assemble_baseline.py   # 装配整份文档
 
 ## 3. 缺口清单 ⚠️
 
-**三条** —— 两条是真缺口，一条是「规则空转」。
+**原本三条** —— 两条真缺口、一条规则空转 ✓ ✓
+→ **本批（2026-11-30 晚）补掉了两条真缺口** ✓ ✓ → **现在只剩一条半** ✓ ✓
 
-### 3.1 硬约束 12：无定位不展示 —— **真缺口** ❌
+| 缺口 | 状态 |
+|---|---|
+| §3.1 硬约束 12：无定位不展示 | ✅ **已补** —— 2026-11-30 |
+| §3.2 硬约束 14：降级时不得合并调用 | ⚠️ **半条** —— 等「逐项判定独立调模型」那条线落地 |
+| §3.3 硬约束 15：60 / 45 没被钉 | ✅ **已补** —— 2026-11-30 |
+| §3.4 硬约束 18：两套分数不并列 | ⚠️ **规则空转** —— 不是缺口 |
+
+### 3.1 硬约束 12：无定位不展示 —— ✅ **已补**（2026-11-30）
 
 **规则** ✓ —— 「`source_span` 缺失的项不渲染」（PRD N2）✓
 
-**现状** ✓ —— `source_span` 全链路**只被搬运** ✓ ✓：
+**原来的现状** ✓ —— `source_span` 全链路**只被搬运** ✓ ✓：
 - `app/services/structuring.py:320/386` —— 结构化时**填上** ✓
 - `app/services/persistence.py:189`、`app/api/v1/analysis.py:483` —— **原样传给前端** ✓ ✓
 - `frontend/src/views/analysis/Report.vue:150` —— **无条件渲染** `ev.raw_quote` ✓ ✗
@@ -104,15 +112,22 @@ python tools/assemble_baseline.py   # 装配整份文档
 → 也**没有任何用例**断言「缺定位的不渲染」 ✓ ✗
 → **改坏了不会红** ✓ ✗
 
-**为什么它重要** ✓ —— 「不展示」是**护栏** ✓ ✓
-→ 一旦模型给的定位是坏的 ✓ ✗ → 用户看到**指着不存在位置的引用** ✓ ✗
-→ 那比**没有引用**更糟 ✓ ✓。
+**怎么补的** ✓ —— 走的是**建议 A** ✓ ✓（**护栏在服务端** ✓ ✓ → 所有消费者都受益 ✓ ✓）：
 
-**建议** ✓ —— 二选一：
-- **A**：报告装配时**过滤掉** `source_span` 为空的项 ✓ ✓（后端一处 ✓ ✓）→ 补一条断言 ✓
-- **B**：前端过滤 ✓ ✓ → 但**数据里留着** ✓ ✗ → 下游还会踩 ✓ ✗
+- `app/api/v1/analysis.py::build_report_response` —— **要求项没有 `source_span` 就不进 `judgement_items`** ✓ ✓
+- ⚠️ **门槛项例外** ✓ ✓ —— 门槛结论由 `gate_items` 算出 ✓ ✓
+  → **过滤门槛会把「不可投」翻成「可投」** ✓ ✗ → **那比漏展示更糟** ✓ ✓
+  → 而且**连门槛也不展示** → 用户看到「不可投」却**看不到是哪一条** ✓ ✗
+  → 所以**门槛必须展示** ✓ ✓ → 这条**写进了用例** ✓ ✓
 
-→ **推荐 A** ✓ —— **护栏在服务端** ✓ ✓ → **所有消费者**都受益 ✓ ✓。
+**守着它的用例** ✓ ✓ —— `backend/tests/test_report_response.py::TestLocationlessItemsAreNotRendered`（4 条 ✓）：
+- `test_requirement_without_source_span_is_not_rendered` ✓
+- `test_requirement_with_source_span_is_rendered` ✓
+- `test_locationless_requirement_does_not_become_highlight` ✓
+- `test_gate_item_is_still_shown_even_without_source_span` ✓ ← **守住那个例外** ✓ ✓
+
+**注意** ✓ —— `coverage` **不受**这个过滤影响 ✓ ✓（覆盖度算的是**分母** ✓ ✓
+→ 少展示一项**不等于**证据变多 ✓ ✓ → **分数不会被这个护栏抬高** ✓ ✓）。
 
 ### 3.2 硬约束 14：降级时不得合并调用 —— **半条** ⚠️
 
@@ -126,23 +141,28 @@ python tools/assemble_baseline.py   # 装配整份文档
 → 那时候**必须**补一条断言：**降级路径下每条要求仍是一次独立调用** ✓ ✓
 → 否则**合并成一次**（省 90% 的钱 ✓ ✓）→ **没人拦** ✓ ✗。
 
-### 3.3 硬约束 15：60 / 45 这两个数没被钉 ⚠️
+### 3.3 硬约束 15：60 / 45 这两个数没被钉 —— ✅ **已补**（2026-11-30）
 
 **规则** ✓ —— 「调用上限 **60**，软告警 **45**」（PRD §性能与成本）✓
 → 配置里是 `LLM_CALL_BUDGET=60`、`LLM_CALL_WARN=45` ✓ ✓（`app/core/config.py`）✓
 
-**现状** ✓ —— `test_llm_meter.py` 测的是**计量器机制** ✓ ✓（数得对、脏数据不崩 ✓ ✓）
+**原来的现状** ✓ —— `test_llm_meter.py` 测的是**计量器机制** ✓ ✓（数得对、脏数据不崩 ✓ ✓）
 → `test_over_budget_marks_degraded` 测的是**超预算会降级** ✓ ✓
 → 但**没有一条断言写着「60 就是 60」「45 就是 45」** ✓ ✗
 → 有人把 `LLM_CALL_BUDGET` 改成 600 ✓ ✗ → **用例全绿** ✓ ✗ → **预算悄悄翻了十倍** ✓ ✗
 
-**建议** ✓ —— 补一条**直接读配置**的断言 ✓ ✓：
-```python
-def test_budget_constants_are_the_prd_ones():
-    assert settings.LLM_CALL_BUDGET == 60
-    assert settings.LLM_CALL_WARN == 45
-```
-→ 一行 ✓ ✓ → **改预算必须改测试** ✓ ✓ → 改的时候**看得见规格** ✓ ✓。
+**怎么补的** ✓ —— 新增 `backend/tests/test_hard_constraints.py` ✓ ✓：
+- `TestPrdNumbersArePinned`（5 条 ✓）—— **直接读配置** ✓ ✓
+  → `LLM_CALL_BUDGET == 60` ✓ / `LLM_CALL_WARN == 45` ✓ / `COVERAGE_FLOOR == 0.60` ✓
+  → `MUST_WEIGHT_FLOOR == 0.40` ✓ / `REQUIRED_SIGNALS_HIT == 2` ✓
+  → 每条红的时候**指着 PRD 那一行** ✓ ✓ → 改的人**看得见规格** ✓ ✓
+- `TestMeterIsWiredToThoseNumbers`（1 条 ✓）—— **测接线** ✓ ✓
+  → 断言 `LLMClient().meter.budget == settings.LLM_CALL_BUDGET` ✓ ✓
+  → 挡住「配置改了但**代码里写死**」 ✓ ✗ → **配置看着对、实际没用** ✓ ✗
+
+⚠️ **这类测试天生是绿的** ✓ ✓ —— 它**不测行为**、只**锁数值** ✓ ✓
+→ 所以它**不是** TDD 意义上的先红后绿 ✓ ✗
+→ 它的价值在**将来**：改了数值 → **当场红** ✓ ✓。
 
 ### 3.4 硬约束 18：两套分数不并列 —— **规则空转** ⚠️
 
@@ -170,14 +190,20 @@ def test_budget_constants_are_the_prd_ones():
 | 8 个页面能打开、文案在、**控制台零报错** | `pages.spec.ts` | jsdom 里没有真渲染 ✓ |
 | 词表治理页要 admin（**URL 得还在原地**） | `pages.spec.ts` | 单测没有角色 ✓ |
 | 报告页四块结构都在 | `pages.spec.ts` | — |
-| **提交 → 进度 → 报告**（主链路） | `flow.spec.ts` ⚠️ `fixme` | 路由和接口分别都对 ✓ → **只有串起来才炸** ✓ |
+| **提交 → 进度 → 报告**（主链路） | `flow.spec.ts` ✅ **已修** | 路由和接口分别都对 ✓ → **只有串起来才炸** ✓ |
 | 门槛「未提及」不许写成「不可投」 | `flow.spec.ts` | — |
 | 真模型跑完整评分 | `live.spec.ts`（`@live`） | 假 LLM **一次都测不出来** ✓ |
 | **结构化没有静默降级** | `live.spec.ts`（`@live`） | 同上 ✓ |
 
-⚠️ **主链路那条现在是 `fixme`** ✓ ✓ —— 它撞上了一个**真 bug** ✓ ✓
-（提交返回的 `job_id` 与报告页查的 `job_snapshot_id` **不是同一个 id 空间** ✓ ✗）
-→ 详见 `docs/superpowers/specs/2026-11-30-e2e-suite-design.md` §7 ✓ ✓。
+⚠️ **e2e 一开始抓不到那个 bug** ✓ ✗ —— **干净库上两个表 id 恰好一样** ✓ ✗
+→ `backend/exp/seed_e2e.py::ensure_id_drift` **故意让两个 id 空间错开** ✓ ✓
+→ 否则 **CI 一直在跑一个测不出它的 e2e** ✓ ✗（而且**看起来是绿的** ✓ ✗）
+
+✅ **主链路那条不再是 `fixme`** ✓ ✓ —— 2026-11-30 修掉了那个**真 bug** ✓ ✓
+（提交返回的 `job_id` 与报告页查的 `job_snapshot_id` **不是同一个 id 空间** ✓ ✗
+→ **提交时就建 JD 快照、返回快照 id、`persist_analysis` 复用它** ✓ ✓ → **不动表结构** ✓ ✓）
+→ 详见 `docs/superpowers/specs/2026-11-30-e2e-suite-design.md` §7 ✓ ✓
+→ 回归测试在 `backend/tests/test_analysis_id_space.py`（4 条 ✓ ✓，SQLite 内存库 ✓ ✓）。
 
 ⚠️ **词表治理的写操作没覆盖** ✓ ✗ —— 审批、合并那些**会改库**的操作 ✓ ✗
 → 一旦要做**多用户**的 e2e ✓ ✗ → 得先解决**测试数据隔离** ✓ ✓。

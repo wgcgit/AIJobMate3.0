@@ -81,10 +81,17 @@ def persist_analysis(
     job_name: Optional[str] = None,
     company_name: Optional[str] = None,
     resume_name: Optional[str] = None,
+    job_snapshot_id: Optional[int] = None,
 ) -> int:
     """把一次分析完整落库，返回 report_id。
 
     全部写入包在一次事务里 —— PRD §权重：结构化结果与权重原子写入。
+
+    ⚠️ **`job_snapshot_id`** ✓ ✓ —— 提交时就建好的那条 JD 快照 ✓ ✓
+    → **复用它**，不新建 ✓ ✓
+    → 因为**报告页的 URL id 就是它** ✓ ✓
+    → 新建一条的话，提交返回的 id 就**对不上报告**了 ✓ ✗
+    → （这是 V3.1 里 `jobs.id` 与 `job_snapshots.id` **两个 id 空间**的根源 ✓ ✗）
     """
     # ---- 1. 权重档案（按 jd_hash 全局共享）
     profile = (
@@ -124,15 +131,36 @@ def persist_analysis(
     db.flush()
 
     # ---- 2. 输入快照
-    job_snap = JobSnapshot(
-        user_id=user_id,
-        job_name=job_name,
-        company_name=company_name,
-        content=jd_text,
-        jd_hash=result.jd_hash,
-    )
-    db.add(job_snap)
-    db.flush()
+    #
+    # ⚠️ **优先复用提交时建好的那条** ✓ ✓ —— 见函数说明 ✓ ✓
+    job_snap = None
+    if job_snapshot_id is not None:
+        job_snap = (
+            db.query(JobSnapshot)
+            .filter(
+                JobSnapshot.id == job_snapshot_id,
+                JobSnapshot.user_id == user_id,
+            )
+            .first()
+        )
+    if job_snap is None:
+        job_snap = JobSnapshot(
+            user_id=user_id,
+            job_name=job_name,
+            company_name=company_name,
+            content=jd_text,
+            jd_hash=result.jd_hash,
+        )
+        db.add(job_snap)
+        db.flush()
+    else:
+        # 复用时把可能变了的字段补上 ✓ ✓
+        # （提交时快照里的 jd_hash 与这里算出来的是同一个值 ✓ ✓ —— 同一个函数 ✓ ✓）
+        job_snap.jd_hash = result.jd_hash
+        if job_name:
+            job_snap.job_name = job_name
+        if company_name:
+            job_snap.company_name = company_name
 
     resume_snap = ResumeSnapshot(
         user_id=user_id,

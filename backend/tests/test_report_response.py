@@ -42,6 +42,10 @@ def _req(**kw):
         weight=0.09,
         gate_rule=None,
         conflict=0,
+        # ⚠️ **默认给一个真实的 JD 定位** ✓ ✓
+        # → 不给的话每条要求都会被「无定位不展示」那条规则滤掉 ✓ ✗
+        # → 那下面的用例就**测不到任何东西** ✓ ✗
+        source_span={"start": 0, "end": 12, "quote": "精通 Java 编程"},
     )
     base.update(kw)
     return SimpleNamespace(**base)
@@ -200,3 +204,49 @@ class TestJudgementAssembly:
             _report(), [_req()], [_judgement(score=3)], [], 42
         )
         assert r.highlights == []
+
+
+class TestLocationlessItemsAreNotRendered:
+    """PRD N2：「每项都有 JD 原文定位，无定位不展示」。
+
+    这条规则**一直没被实现**，也没被测过 ——
+    `source_span` 全链路只被搬运（结构化时填上 → 落库 → 传给前端），
+    报告装配那一步**不看它** → 前端 `Report.vue` 无条件渲染 `raw_quote`。
+    → 改坏了不会红。
+    """
+
+    def test_requirement_without_source_span_is_not_rendered(self):
+        r = build_report_response(
+            _report(), [_req(source_span=None)], [_judgement()], [], 42
+        )
+        assert r.judgements == [], "没有 JD 原文定位的要求项被渲染出来了"
+
+    def test_requirement_with_source_span_is_rendered(self):
+        r = build_report_response(
+            _report(), [_req()], [_judgement()], [], 42
+        )
+        assert len(r.judgements) == 1
+
+    def test_locationless_requirement_does_not_become_highlight(self):
+        """无定位的要求项连「亮点」也不该进 —— 亮点也是要求项的一种展示。"""
+        r = build_report_response(
+            _report(), [_req(source_span=None)], [_judgement(score=5)], [], 42
+        )
+        assert r.highlights == []
+
+    def test_gate_item_is_still_shown_even_without_source_span(self):
+        """门槛项**例外** —— 门槛必须展示。
+
+        「不可投」的结论是从门槛状态算出来的，
+        而门槛状态是从 judgement 算的 —— 不展示**不会**让结论消失 ✓。
+        但如果连门槛项也不展示 → 用户看到「不可投」却**看不到是哪一条** ✗
+        → 那比不展示更糟 ✓ → 所以门槛**必须**展示 ✓。
+        """
+        r = build_report_response(
+            _report(),
+            [_req(gate_rule={"bypassable": False}, source_span=None)],
+            [_judgement(gate_state="不通过")],
+            [], 42,
+        )
+        assert len(r.gate_items) == 1, "门槛项被一起滤掉了 —— 用户看不到是哪一条不通过"
+        assert r.gate_conclusion == "不可投", "门槛结论被「不展示」改掉了"

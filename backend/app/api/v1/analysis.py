@@ -160,6 +160,8 @@ async def create_analysis(
 
     # 建立 Job / Resume 记录（若未指定 id）
     job_id = payload.job_id
+    job_name = payload.job_name
+    company_name = payload.company_name
     if job_id is None:
         job = Job(
             user_id=current_user.id,
@@ -170,6 +172,16 @@ async def create_analysis(
         db.add(job)
         db.flush()
         job_id = job.id
+    else:
+        # 复用用户已有的 JD（「我的JD」里选一条再提交走的就是这条路）
+        existing_job = (
+            db.query(Job)
+            .filter(Job.id == job_id, Job.user_id == current_user.id)
+            .first()
+        )
+        if existing_job is not None:
+            job_name = job_name or existing_job.job_name
+            company_name = company_name or existing_job.company_name
 
     resume_id = payload.resume_id
     if resume_id is None:
@@ -182,6 +194,29 @@ async def create_analysis(
         db.flush()
         resume_id = resume.id
 
+    # ---- JD 快照：**报告页的 URL id 就是它** ✓ ✓
+    #
+    # ⚠️ **为什么在提交时就建快照** ✓ ✓
+    # → 报告页的 URL id 是 `job_snapshots.id` ✓ ✓
+    #   （`get_report` / `get_requirements` / `list_reports` **全都**按它查 ✓ ✓）
+    # → 而快照原先是 `persist_analysis` 在分析**结束之后**才建的 ✓ ✗
+    # → 提交那一刻**手上只有 Job.id** ✓ ✗ → **两个 id 空间** ✓ ✗
+    # → 报告页拿它去查 → **404** ✓ ✗ → **主链路断在最后一步** ✓ ✗
+    #
+    # → 所以快照**提前建** ✓ ✓ → 提交返回的就是快照 id ✓ ✓
+    # → `persist_analysis` **复用**它 ✓ ✓（不再新建 ✓ ✓）
+    # → **不用改表结构** ✓ ✓（`job_snapshots` 本来就存 JD 原文 ✓ ✓）
+    job_snap = JobSnapshot(
+        user_id=current_user.id,
+        job_name=job_name or "未命名岗位",
+        company_name=company_name,
+        content=jd_text,
+        jd_hash=jh,
+    )
+    db.add(job_snap)
+    db.flush()
+    job_snapshot_id = job_snap.id
+
     db.commit()
 
     _TASKS[key] = {
@@ -192,10 +227,13 @@ async def create_analysis(
         "message": None,
         "jd_text": jd_text,
         "resume_text": resume_text,
-        "job_id": job_id,
+        # ⚠️ **对外的 id 是快照 id** ✓ ✓ —— 报告页按它查 ✓ ✓
+        "job_id": job_snapshot_id,
+        "job_snapshot_id": job_snapshot_id,
+        "jobs_id": job_id,
         "resume_id": resume_id,
-        "job_name": payload.job_name,
-        "company_name": payload.company_name,
+        "job_name": job_name,
+        "company_name": company_name,
         "resume_name": payload.resume_name,
         "user_id": current_user.id,
         "jd_hash": jh,
@@ -211,7 +249,9 @@ async def create_analysis(
     asyncio.create_task(_run_analysis_task(key))
 
     return TaskCreatedResponse(
-        job_id=job_id,
+        # ⚠️ **返回的是 JD 快照 id** ✓ ✓ —— 报告页的 URL 按它查 ✓ ✓
+        # → 之前返回的是 `jobs.id` ✓ ✗ → 报告页 404 ✓ ✗
+        job_id=job_snapshot_id,
         idempotent_key=key,
         cached=False,
         status="排队中",
@@ -312,6 +352,9 @@ async def _run_analysis_task(key: str) -> None:
                         task["jd_text"], task["resume_text"],
                         task.get("job_name"), task.get("company_name"),
                         task.get("resume_name"),
+                        # ⚠️ **复用提交时建好的 JD 快照** ✓ ✓
+                        # → 不复用的话，提交返回的 id 与报告对不上 ✓ ✗
+                        job_snapshot_id=task.get("job_snapshot_id"),
                     )
                     s.commit()
                     return report_id
@@ -588,22 +631,33 @@ def build_report_response(
                 source=e.source,
             ))
 
-        judgement_items.append(JudgementItem(
-            req_code=r.req_code,
-            text=r.text,
-            level=r.level,
-            weight=r.weight or 0.0,
-            state=j.state,
-            score=j.score,
-            cited_evidence=cited,
-            reason=j.reason,
-            missing=j.missing,
-            search_trace=j.search_trace,
-            gate_state=j.gate_state,
-            gate_reason=j.gate_reason,
-            conflict=bool(r.conflict),
-            judgement_id=j.id,
-        ))
+        # PRD N2：「每项都有 JD 原文定位，**无定位不展示**」。
+        #
+        # 这条规则之前**一直没被实现** —— source_span 全链路只被搬运，
+        # 装配这一步不看它 → 前端无条件渲染引用 → 用户看到**指不到原文的引用**。
+        #
+        # ⚠️ **门槛项例外** ✓ ✓
+        # 「不可投」的结论是从门槛状态算出来的，而门槛状态来自 judgement ——
+        # 不展示**不会**让结论消失 ✓。
+        # 但如果连门槛项也不展示 → 用户看到「不可投」却**看不到是哪一条** ✗
+        # → 那比不展示更糟 ✓ → 所以门槛**必须**展示 ✓。
+        if r.source_span:
+            judgement_items.append(JudgementItem(
+                req_code=r.req_code,
+                text=r.text,
+                level=r.level,
+                weight=r.weight or 0.0,
+                state=j.state,
+                score=j.score,
+                cited_evidence=cited,
+                reason=j.reason,
+                missing=j.missing,
+                search_trace=j.search_trace,
+                gate_state=j.gate_state,
+                gate_reason=j.gate_reason,
+                conflict=bool(r.conflict),
+                judgement_id=j.id,
+            ))
 
         if r.gate_rule is not None:
             gate_items.append(GateItem(
