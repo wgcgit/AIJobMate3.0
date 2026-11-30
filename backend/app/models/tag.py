@@ -79,6 +79,7 @@ class StandardTagEmbedding(Base):
 
     __tablename__ = "standard_tag_embeddings"
 
+    id = Column(BigInteger, primary_key=True, autoincrement=True)
     tag_id = Column(BigInteger, ForeignKey("standard_ability_tags.id"), nullable=False, index=True)
     model = Column(String(100), nullable=False)
     dim = Column(Integer, nullable=False)
@@ -86,7 +87,7 @@ class StandardTagEmbedding(Base):
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (
-        Index("ix_tag_emb_model", "tag_id", "model"),
+        Index("ux_tag_emb_model", "tag_id", "model", unique=True),
     )
 
 

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, BigInteger, String, Text, DateTime, ForeignKey, Enum, JSON, Index, Double
+from sqlalchemy import Column, BigInteger, Integer, String, Text, DateTime, ForeignKey, Enum, JSON, Index, Double
 from sqlalchemy.sql import func
 from app.db.database import Base
 

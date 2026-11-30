@@ -25,20 +25,23 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
-from app.services.vocabulary import normalize_text
+from app.services.vocabulary import contains_signal, normalize_for_match, normalize_text
 
 # 信号命中判定：查询串与信号短语互相包含即算命中
 def hit_signals(query: str, signals: Sequence[str]) -> List[str]:
-    """查询串命中了哪些证据信号"""
-    nq = normalize_text(query)
+    """查询串命中了哪些证据信号。
+
+    拉丁信号按词边界匹配（`ai` 不会命中 `email`），中文信号按子串匹配。
+    """
+    nq = normalize_for_match(query)
     if not nq:
         return []
     hits = []
     for sig in signals:
-        ns = normalize_text(sig)
+        ns = normalize_for_match(sig)
         if not ns:
             continue
-        if ns in nq or (len(nq) >= 2 and nq in ns):
+        if contains_signal(nq, ns) or contains_signal(ns, nq):
             hits.append(sig)
     return hits
 
@@ -90,7 +93,7 @@ def match_evidence(
 
     matched: List[MatchedEvidence] = []
     for ev in evidences:
-        haystack = normalize_text(" ".join(filter(None, [
+        haystack = normalize_for_match(" ".join(filter(None, [
             ev.raw_quote, ev.action or "", ev.tech or "",
         ])))
 

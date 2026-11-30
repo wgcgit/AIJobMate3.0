@@ -199,18 +199,26 @@ def apply_user_coefficients(
     weights: List[float],
     coefficients: dict,
     is_gate: List[bool],
+    req_codes: Optional[List[str]] = None,
 ) -> List[float]:
     """施加用户系数。
 
     用户系数只作用于「非门槛且非 must」的项；must 与门槛项一律忽略。
     PRD 用例 7：拖门槛项权重 → 置灰不可调。
+
+    coefficients 以 **req_code 为键**（用户调的是某一条要求，不是一整个层级）。
+    传了 req_codes 时按 req_code 查；没传则按层级名查（兼容旧调用）。
     """
     out = []
-    for lv, w, gate in zip(levels, weights, is_gate):
+    for i, (lv, w, gate) in enumerate(zip(levels, weights, is_gate)):
         if lv == "must" or gate:
             out.append(w)
+            continue
+        if req_codes is not None:
+            c = coefficients.get(req_codes[i], 1.0)
         else:
-            out.append(w * coefficients.get(lv, 1.0))
+            c = coefficients.get(lv, 1.0)
+        out.append(w * c)
     return out
 
 

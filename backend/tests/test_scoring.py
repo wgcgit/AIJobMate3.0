@@ -145,22 +145,43 @@ class TestMustFloor:
 
 class TestUserCoefficients:
     def test_coefficient_only_applies_to_non_gate_non_must(self):
-        """PRD 用例 7：门槛项与 must 项不可调。"""
+        """PRD 用例 7：门槛项与 must 项不可调。
+
+        系数以 req_code 为键 —— 用户调的是某一条要求，不是一整个层级。
+        """
         levels = ["must", "core", "nice"]
         weights = [3.0, 2.0, 1.0]
         is_gate = [True, True, False]
-        out = apply_user_coefficients(levels, weights, {"core": 1.5, "nice": 1.5}, is_gate)
+        codes = ["R01", "R02", "R03"]
+        out = apply_user_coefficients(
+            levels, weights, {"R02": 1.5, "R03": 1.5}, is_gate, req_codes=codes
+        )
         assert out[0] == 3.0    # must 不动
         assert out[1] == 2.0    # 门槛项不动
         assert out[2] == 1.5    # 普通项生效
+
+    def test_coefficient_is_scoped_to_its_own_item(self):
+        """同一个层级里，调一条不动另一条。"""
+        levels = ["core", "core"]
+        weights = [2.0, 2.0]
+        is_gate = [False, False]
+        codes = ["R01", "R02"]
+        out = apply_user_coefficients(
+            levels, weights, {"R01": 0.5}, is_gate, req_codes=codes
+        )
+        assert out[0] == 1.0
+        assert out[1] == 2.0
 
     def test_floor_reapplied_after_user_adjustment(self):
         """PRD 用例 13：非 must 项全调到 1.5 后，must 占比仍须精确为 0.40。"""
         levels = ["must"] * 5 + ["nice"] * 50
         weights = [3.9] * 5 + [0.8] * 50
         is_gate = [False] * 55
+        codes = [f"R{i:02d}" for i in range(55)]
 
-        adjusted = apply_user_coefficients(levels, weights, {"nice": 1.5}, is_gate)
+        adjusted = apply_user_coefficients(
+            levels, weights, {c: 1.5 for c in codes[5:]}, is_gate, req_codes=codes
+        )
         normed, k, _ = apply_must_floor(levels, adjusted)
         assert k is not None
         assert must_ratio(levels, normed) == pytest.approx(0.40, abs=1e-12)

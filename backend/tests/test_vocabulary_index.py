@@ -15,11 +15,17 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.data.build_vocabulary import (  # noqa: E402
+    clean_rows,
+    derive_signals,
+    parse_seed_sql,
+)
 from app.services.vocabulary import (  # noqa: E402
     Candidate,
     SearchTrace,
     TagEntry,
     VocabularyIndex,
+    contains_signal,
     cosine,
     normalize_text,
 )
@@ -285,3 +291,116 @@ class TestIndexStructure:
         cands, trace = idx.search("任何词")
         assert cands == []
         assert trace.total_in_table == 0
+
+
+# ---------------------------------------------------------------- 匹配规则
+#
+# 这一组锁的是「实跑数据库时暴露出来的四个检索缺陷」，
+# 每一个都会让挂靠落空或落错，症状是分数悄悄偏掉而不是报错。
+
+
+class TestWordBoundary:
+    """拉丁信号必须按词边界匹配 —— 子串匹配会造出幽灵命中"""
+
+    def test_ascii_signal_does_not_match_inside_a_word(self):
+        # `ai` 不是 `email` 的一部分
+        assert contains_signal("负责 email 系统的对接", "ai") is False
+        # `go` 不是 `django` 的一部分
+        assert contains_signal("使用 django 框架开发", "go") is False
+        # `ai` 不是 `main` 的一部分
+        assert contains_signal("main 函数开发", "ai") is False
+
+    def test_ascii_signal_matches_as_whole_word(self):
+        assert contains_signal("使用 AI 能力建设平台", "ai") is True
+        assert contains_signal("使用 go 语言开发", "go") is True
+
+    def test_multiword_signal_matches(self):
+        """多词信号必须整体命中。
+
+        归一化如果把空格去掉，`spring cloud` 就变成 `springcloud`，
+        词边界消失，信号匹配会莫名少一条 —— 判定层直接掉档。
+        """
+        assert contains_signal("使用 Spring Cloud 开发微服务", "spring cloud") is True
+        assert contains_signal("使用springcloud开发微服务", "spring cloud") is False
+
+    def test_chinese_signal_matches_as_substring(self):
+        assert contains_signal("负责订单系统的后端开发", "订单系统") is True
+        assert contains_signal("负责订单系统的后端开发", "支付系统") is False
+
+
+class TestSignalLength:
+    """单字符信号不参与命中判定"""
+
+    def test_single_char_signal_never_matches(self):
+        assert contains_signal("使用 Java 开发", "j") is False
+
+    def test_single_char_signal_is_not_derived(self):
+        """`A/B测试` 按斜杠切开是 `A` + `B测试` —— 单字符 `A` 必须被丢"""
+        rows = clean_rows(parse_seed_sql(
+            r"D:/Software/ClaudeCodeProject/AIJobMate2.0/backend/seed_standard_tags.sql"
+        ))
+        for r in rows:
+            for s in derive_signals(r["desc"]):
+                assert len(s) >= 2, f"派生出单字符信号：{s!r}（来自 {r['name']}）"
+
+
+class TestSignalQuality:
+    """信号必须是简历里会出现的原子短语，不是整句"""
+
+    def test_signals_are_not_whole_desc_sentences(self):
+        """`使用ActiveMQ进行JMS消息队列开发` 整句当信号，命中数恒为 1，
+        三态判定会退化成二态。"""
+        sigs = derive_signals("使用ActiveMQ进行JMS消息队列开发、主题与队列模式")
+        assert "ActiveMQ" in sigs
+        assert "JMS消息队列" in sigs
+        assert not any(s.startswith("使用") for s in sigs)
+
+    def test_generic_words_are_not_signals(self):
+        """`开发` / `服务` 几乎出现在每条简历里，留着等于白送命中信号。"""
+        sigs = derive_signals("熟悉MySQL开发、数据库服务运维")
+        assert "开发" not in sigs
+        assert "服务" not in sigs
+
+    def test_every_entry_has_at_least_one_signal(self):
+        rows = clean_rows(parse_seed_sql(
+            r"D:/Software/ClaudeCodeProject/AIJobMate2.0/backend/seed_standard_tags.sql"
+        ))
+        empty = [r["name"] for r in rows if not derive_signals(r["desc"])]
+        assert not empty, f"这些条目派不出任何信号：{empty[:5]}"
+
+
+class TestRetrievalRanking:
+    """挂靠排序：正确的标签必须排第一"""
+
+    def test_name_core_beats_merely_synonymous_tag(self):
+        """「Java后端开发」要挂到「Java程序开发」，
+        不能挂到只是恰好有 `java` 同义词的其他标签。"""
+        entries = [
+            _entry(1, "Java程序开发", "后端开发", signals=["Java语言"], synonyms=["java"]),
+            _entry(2, "Dubbo分布式服务框架", "后端开发", signals=["Dubbo框架"], synonyms=["java"]),
+        ]
+        idx = VocabularyIndex(entries)
+        cands, _ = idx.search("Java后端开发", family="后端开发")
+        assert cands[0].tag_name == "Java程序开发"
+
+    def test_exact_beats_everything(self):
+        entries = [
+            _entry(1, "Kafka消息队列", "后端开发", signals=["消息投递"], synonyms=["kafka"]),
+            _entry(2, "RocketMQ开发", "后端开发", signals=["kafka消息队列"], synonyms=["kafka"]),
+        ]
+        idx = VocabularyIndex(entries)
+        cands, _ = idx.search("Kafka消息队列", family="后端开发")
+        assert cands[0].match_type == "exact"
+
+    def test_query_reaches_tag_through_synonym_substring(self):
+        """「Java后端开发」不整段等于任何同义词，但必须能挂上标签。
+
+        只做等值匹配的话，这条要求永远挂靠不上，
+        判定层只能退回原文派生信号 —— 词表等于白建。
+        """
+        entries = [
+            _entry(1, "Java程序开发", "后端开发", signals=["Java语言"], synonyms=["java"]),
+        ]
+        idx = VocabularyIndex(entries)
+        cands, _ = idx.search("Java后端开发", family="后端开发")
+        assert cands and cands[0].tag_name == "Java程序开发"

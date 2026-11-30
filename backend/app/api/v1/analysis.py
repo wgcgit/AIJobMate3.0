@@ -1,0 +1,685 @@
+"""评分接口 —— 提交、进度、要求清单、报告、调权重、反馈
+
+PRD §接口 与 §流程与状态。
+
+任务状态机（PRD §任务状态）：
+    排队中 → 解析中 → 结构化中 → 对齐中 → 完成 / 降级完成 / 失败
+
+V2.0 的偏差 #14：SSE 端点硬编码 localhost，跨域访问直接失败。
+V3.1 的 SSE 不写死主机名，由请求上下文决定。
+
+V2.0 的偏差 #11：同一输入 24 小时内重复提交会重复计费。
+V3.1 在提交时命中 jd_hash + resume_hash 的既有报告则直接返回，不重算。
+"""
+
+import asyncio
+import hashlib
+import json
+import time
+from typing import Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.security import get_current_user
+from app.db.database import get_db
+from app.models.analysis import (
+    Evidence,
+    Feedback,
+    Judgement,
+    ReportSnapshot,
+    Requirement,
+    UserWeightAdjust,
+    WeightProfile,
+)
+from app.models.job import Job
+from app.models.resume import Resume
+from app.models.snapshot import JobSnapshot, ResumeSnapshot
+from app.models.user import User
+from app.schemas.analysis import (
+    AnalysisRequest,
+    EvidenceItem,
+    FeedbackRequest,
+    FeedbackResponse,
+    GateItem,
+    HighlightItem,
+    JudgementItem,
+    ProgressResponse,
+    ReportResponse,
+    RequirementItem,
+    RequirementListResponse,
+    TaskCreatedResponse,
+    WeightAdjustRequest,
+    WeightAdjustResponse,
+)
+
+router = APIRouter(prefix="/analysis", tags=["匹配度评分"])
+
+
+# ---------------------------------------------------------------- 任务状态
+
+# 内存态任务表。key = idempotent_key
+# 生产环境应换成 Redis，但 V3.1 单机部署先用内存，
+# 重启后任务状态丢失是可接受的降级（PRD 只要求报告可复现，不要求任务可恢复）。
+_TASKS: Dict[str, dict] = {}
+
+# 进度订阅者：key -> set of asyncio.Queue
+_SUBSCRIBERS: Dict[str, set] = {}
+
+# 锁：同一 idempotent_key 只允许一个任务在跑
+_TASK_LOCKS: Dict[str, asyncio.Lock] = {}
+
+
+def _make_key(user_id: int, jd_hash: str, resume_hash: str) -> str:
+    raw = f"{user_id}:{jd_hash}:{resume_hash}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+
+
+def _publish(key: str, event: dict) -> None:
+    """向所有订阅者推送一个事件"""
+    for q in list(_SUBSCRIBERS.get(key, ())):
+        try:
+            q.put_nowait(event)
+        except asyncio.QueueFull:
+            pass
+
+
+def _subscribe(key: str) -> "asyncio.Queue":
+    q: asyncio.Queue = asyncio.Queue(maxsize=100)
+    _SUBSCRIBERS.setdefault(key, set()).add(q)
+    return q
+
+
+def _unsubscribe(key: str, q: "asyncio.Queue") -> None:
+    subs = _SUBSCRIBERS.get(key)
+    if subs:
+        subs.discard(q)
+        if not subs:
+            _SUBSCRIBERS.pop(key, None)
+
+
+# ---------------------------------------------------------------- 提交任务
+
+
+@router.post("", response_model=TaskCreatedResponse)
+async def create_analysis(
+    payload: AnalysisRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """提交一次匹配评分。
+
+    相同 (用户, JD, 简历) 在重跑窗口内直接返回既有报告，不重复计费。
+    """
+    jd_text = (payload.jd_content or "").strip()
+    resume_text = (payload.resume_content or "").strip()
+
+    if len(jd_text) < 100:
+        raise HTTPException(status_code=400, detail="JD 内容不少于 100 字")
+    if not resume_text:
+        raise HTTPException(status_code=400, detail="简历内容不能为空")
+
+    from app.services.analysis import jd_hash, resume_hash
+
+    jh = jd_hash(jd_text)
+    rh = resume_hash(resume_text)
+    key = _make_key(current_user.id, jh, rh)
+
+    # 命中重跑窗口内的既有报告
+    window_start = time.time() - settings.RERUN_WINDOW_HOURS * 3600
+    existing = (
+        db.query(ReportSnapshot)
+        .filter(
+            ReportSnapshot.user_id == current_user.id,
+            ReportSnapshot.jd_hash == jh,
+            ReportSnapshot.resume_hash == rh,
+        )
+        .order_by(ReportSnapshot.created_at.desc())
+        .first()
+    )
+    if existing is not None:
+        created = existing.created_at
+        created_ts = created.timestamp() if created else 0
+        if created_ts >= window_start:
+            job_id = existing.job_snapshot_id or 0
+            remaining = int(
+                max(0, settings.RERUN_WINDOW_HOURS * 3600 - (time.time() - created_ts))
+            )
+            return TaskCreatedResponse(
+                job_id=job_id,
+                idempotent_key=key,
+                cached=True,
+                status="完成",
+                rerun_remaining_seconds=remaining,
+            )
+
+    # 建立 Job / Resume 记录（若未指定 id）
+    job_id = payload.job_id
+    if job_id is None:
+        job = Job(
+            user_id=current_user.id,
+            company_name=payload.company_name,
+            job_name=payload.job_name or "未命名岗位",
+            content=jd_text,
+        )
+        db.add(job)
+        db.flush()
+        job_id = job.id
+
+    resume_id = payload.resume_id
+    if resume_id is None:
+        resume = Resume(
+            user_id=current_user.id,
+            name=payload.resume_name or "未命名简历",
+            content=resume_text,
+        )
+        db.add(resume)
+        db.flush()
+        resume_id = resume.id
+
+    db.commit()
+
+    _TASKS[key] = {
+        "status": "排队中",
+        "completed": 0,
+        "total": 0,
+        "stage": None,
+        "message": None,
+        "jd_text": jd_text,
+        "resume_text": resume_text,
+        "job_id": job_id,
+        "resume_id": resume_id,
+        "job_name": payload.job_name,
+        "company_name": payload.company_name,
+        "resume_name": payload.resume_name,
+        "user_id": current_user.id,
+        "jd_hash": jh,
+        "resume_hash": rh,
+        "report_id": None,
+        "error": None,
+        "created_at": time.time(),
+    }
+
+    # 后台跑
+    asyncio.create_task(_run_analysis_task(key, db))
+
+    return TaskCreatedResponse(
+        job_id=job_id,
+        idempotent_key=key,
+        cached=False,
+        status="排队中",
+        rerun_remaining_seconds=None,
+    )
+
+
+async def _run_analysis_task(key: str, db: Session) -> None:
+    """后台执行评分。进度通过 _publish 推给订阅者。"""
+    from app.services.analysis import run_analysis
+    from app.services.llm import LLMClient
+    from app.services.persistence import persist_analysis
+    from app.services.vocabulary_loader import load_index
+
+    task = _TASKS.get(key)
+    if task is None:
+        return
+
+    lock = _TASK_LOCKS.setdefault(key, asyncio.Lock())
+    async with lock:
+        def progress(stage: str, done: int, total: int, msg: str = ""):
+            task["stage"] = stage
+            task["completed"] = done
+            task["total"] = total
+            task["message"] = msg
+            _publish(key, {
+                "type": "progress",
+                "stage": stage,
+                "completed": done,
+                "total": total,
+                "message": msg,
+            })
+
+        try:
+            task["status"] = "解析中"
+            _publish(key, {"type": "progress", "stage": "parsing", "completed": 0,
+                           "total": 1, "message": "文件已接收，正在读取"})
+
+            llm = LLMClient()
+            task["status"] = "结构化中"
+            _publish(key, {"type": "progress", "stage": "structuring", "completed": 0,
+                           "total": 1, "message": "正在拆解 JD 要求"})
+
+            def sync_progress(stage: str, done: int, total: int, msg: str = ""):
+                progress(stage, done, total, msg)
+
+            # 词表索引从库里读 —— 这是「词表真正参与计算」的入口
+            index = await asyncio.to_thread(load_index, db)
+
+            result = await asyncio.to_thread(
+                run_analysis,
+                task["jd_text"],
+                task["resume_text"],
+                llm,
+                index,
+                None,          # user_coefficients
+                0.0,           # alpha
+                None,          # band_thresholds
+                False,         # band_enabled
+                sync_progress,
+            )
+
+            task["status"] = "对齐中"
+            _publish(key, {"type": "progress", "stage": "judging", "completed": 0,
+                           "total": len(result.requirements), "message": "正在逐项核对"})
+
+            report_id = await asyncio.to_thread(
+                persist_analysis,
+                db, task["user_id"], result,
+                task["jd_text"], task["resume_text"],
+                task.get("job_name"), task.get("company_name"), task.get("resume_name"),
+            )
+
+            task["report_id"] = report_id
+            task["status"] = "降级完成" if result.degraded else "完成"
+            _publish(key, {
+                "type": "done",
+                "status": task["status"],
+                "report_id": report_id,
+                "score": result.aggregate.score if result.aggregate else None,
+                "coverage": result.aggregate.coverage if result.aggregate else None,
+            })
+        except Exception as e:  # noqa: BLE001
+            task["status"] = "失败"
+            task["error"] = str(e)
+            _publish(key, {"type": "error", "message": str(e)})
+
+
+# ---------------------------------------------------------------- 进度
+
+
+@router.get("/progress", response_model=ProgressResponse)
+async def get_progress(
+    idempotent_key: str = Query(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """轮询进度。SSE 不可用时的降级路径。"""
+    task = _TASKS.get(idempotent_key)
+    if task is None or task.get("user_id") != current_user.id:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return ProgressResponse(
+        job_id=task.get("job_id", 0),
+        status=task.get("status", "排队中"),
+        completed=task.get("completed", 0),
+        total=task.get("total", 0),
+        stage=task.get("stage"),
+        message=task.get("message"),
+    )
+
+
+@router.get("/stream")
+async def stream_progress(
+    idempotent_key: str = Query(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """SSE 进度推送。
+
+    V2.0 偏差 #14：端点写死 localhost。这里不指定 host，
+    由 ASGI 服务器决定 —— 部署到任何域名都能用。
+    """
+    task = _TASKS.get(idempotent_key)
+    if task is None or task.get("user_id") != current_user.id:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    q = _subscribe(idempotent_key)
+
+    async def gen():
+        try:
+            # 先把当前状态发一次，避免订阅者错过已完成的进度
+            yield _sse({
+                "type": "progress",
+                "stage": task.get("stage"),
+                "completed": task.get("completed", 0),
+                "total": task.get("total", 0),
+                "message": task.get("message"),
+                "status": task.get("status"),
+            })
+            while True:
+                try:
+                    event = await asyncio.wait_for(q.get(), timeout=15.0)
+                except asyncio.TimeoutError:
+                    # 心跳，防止中间代理掐断连接
+                    yield ": keep-alive\n\n"
+                    continue
+                yield _sse(event)
+                if event.get("type") in ("done", "error"):
+                    break
+        finally:
+            _unsubscribe(idempotent_key, q)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+def _sse(event: dict) -> str:
+    return f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+
+
+# ---------------------------------------------------------------- 要求清单
+
+
+@router.get("/requirements/{job_id}", response_model=RequirementListResponse)
+async def get_requirements(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """要求清单（权重可见可调）。"""
+    report = (
+        db.query(ReportSnapshot)
+        .filter(ReportSnapshot.user_id == current_user.id, ReportSnapshot.job_snapshot_id == job_id)
+        .order_by(ReportSnapshot.created_at.desc())
+        .first()
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="找不到该岗位的评分结果")
+
+    reqs = (
+        db.query(Requirement)
+        .filter(Requirement.job_snapshot_id == report.job_snapshot_id)
+        .order_by(Requirement.req_code)
+        .all()
+    )
+    judgements = {
+        j.requirement_id: j for j in db.query(Judgement)
+        .filter(Judgement.requirement_id.in_([r.id for r in reqs]))
+        .all()
+    }
+
+    items = []
+    for r in reqs:
+        j = judgements.get(r.id)
+        items.append(RequirementItem(
+            req_code=r.req_code,
+            text=r.text,
+            capability=r.capability,
+            family_id=r.family_id,
+            level=r.level,
+            weight=r.weight or 0.0,
+            weight_detail=r.weight_raw or {},
+            is_gate=r.gate_rule is not None,
+            gate_state=j.gate_state if j else None,
+            # must 项与门槛项置灰不可调
+            adjustable=not (r.level == "must" or r.gate_rule is not None),
+            source_span=r.source_span,
+            signals=r.signals or [],
+            substitutes=r.substitutes or [],
+        ))
+
+    profile = (
+        db.query(WeightProfile)
+        .filter(WeightProfile.jd_hash == report.jd_hash)
+        .first()
+    )
+
+    return RequirementListResponse(
+        job_id=job_id,
+        requirements=items,
+        alpha_used=profile.alpha_used if profile else 0.0,
+        config_version=profile.config_version if profile else None,
+    )
+
+
+# ---------------------------------------------------------------- 报告
+
+
+@router.get("/report/{job_id}", response_model=ReportResponse)
+async def get_report(
+    job_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """四块报告。"""
+    report = (
+        db.query(ReportSnapshot)
+        .filter(ReportSnapshot.user_id == current_user.id, ReportSnapshot.job_snapshot_id == job_id)
+        .order_by(ReportSnapshot.created_at.desc())
+        .first()
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="找不到该岗位的评分结果")
+
+    reqs = (
+        db.query(Requirement)
+        .filter(Requirement.job_snapshot_id == report.job_snapshot_id)
+        .order_by(Requirement.req_code)
+        .all()
+    )
+    req_ids = [r.id for r in reqs]
+    judgements = (
+        db.query(Judgement).filter(Judgement.requirement_id.in_(req_ids)).all()
+        if req_ids else []
+    )
+    j_by_req = {j.requirement_id: j for j in judgements}
+
+    evidences = (
+        db.query(Evidence)
+        .filter(Evidence.resume_snapshot_id == report.resume_snapshot_id)
+        .all()
+    )
+    ev_by_code = {e.ev_code: e for e in evidences}
+
+    judgement_items: List[JudgementItem] = []
+    gate_items: List[GateItem] = []
+    highlights: List[HighlightItem] = []
+
+    for r in reqs:
+        j = j_by_req.get(r.id)
+        if j is None:
+            continue
+
+        cited = []
+        for code in (j.cited_ev or []):
+            e = ev_by_code.get(code)
+            if e is None:
+                continue
+            cited.append(EvidenceItem(
+                ev_code=e.ev_code,
+                raw_quote=e.raw_quote,
+                span=e.span,
+                role=e.role,
+                time_range=e.time_range,
+                scale=e.scale,
+                result_quant=e.result_quant,
+                source=e.source,
+            ))
+
+        judgement_items.append(JudgementItem(
+            req_code=r.req_code,
+            text=r.text,
+            level=r.level,
+            weight=r.weight or 0.0,
+            state=j.state,
+            score=j.score,
+            cited_evidence=cited,
+            reason=j.reason,
+            missing=j.missing,
+            search_trace=j.search_trace,
+            gate_state=j.gate_state,
+            gate_reason=j.gate_reason,
+        ))
+
+        if r.gate_rule is not None:
+            gate_items.append(GateItem(
+                req_code=r.req_code,
+                text=r.text,
+                state=j.gate_state or "未提及",
+                reason=j.gate_reason,
+                conflict_quote=(cited[0].raw_quote if (j.gate_state == "不通过" and cited) else None),
+                bypassable=r.gate_rule.get("bypassable"),
+            ))
+
+    # 高亮点：满分项
+    for item in judgement_items:
+        if item.score == 5:
+            quote = item.cited_evidence[0].raw_quote if item.cited_evidence else None
+            highlights.append(HighlightItem(
+                req_code=item.req_code, text=item.text, score=item.score, quote=quote,
+            ))
+
+    gate_summary = {"通过": 0, "不通过": 0, "未提及": 0}
+    for g in gate_items:
+        gate_summary[g.state] = gate_summary.get(g.state, 0) + 1
+
+    if gate_summary.get("不通过", 0) > 0:
+        gate_conclusion = "不可投"
+    elif gate_summary.get("未提及", 0) > 0:
+        gate_conclusion = f"{gate_summary['未提及']} 项硬性条件在简历中未提及，无法确认"
+    else:
+        gate_conclusion = "可投"
+
+    coverage = report.coverage or 0.0
+    return ReportResponse(
+        report_id=report.id,
+        job_id=job_id,
+        status="完成",
+        score=report.score,
+        score_range=(report.stability or {}).get("range") if report.stability else None,
+        coverage=coverage,
+        band=report.band,
+        band_enabled=bool(report.band),
+        gate_conclusion=gate_conclusion,
+        gate_summary=gate_summary,
+        gate_items=gate_items,
+        judgements=judgement_items,
+        highlights=highlights,
+        stability=report.stability,
+        high_cost=bool(report.high_cost),
+        degraded=bool(report.degraded),
+        coverage_insufficient=coverage < settings.COVERAGE_FLOOR,
+    )
+
+
+# ---------------------------------------------------------------- 调权重
+
+
+@router.post("/adjust-weight/{job_id}", response_model=WeightAdjustResponse)
+async def adjust_weight(
+    job_id: int,
+    payload: WeightAdjustRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """调整某条要求的权重并重算聚合。
+
+    PRD 用例 7：拖 must 项或门槛项的权重 → 403 不可调。
+    PRD 用例 13：调整后重新施加 must 地板。
+    """
+    if payload.coefficient not in (0.5, 1.0, 1.5):
+        raise HTTPException(status_code=400, detail="系数只允许 0.5、1.0、1.5")
+
+    report = (
+        db.query(ReportSnapshot)
+        .filter(ReportSnapshot.user_id == current_user.id, ReportSnapshot.job_snapshot_id == job_id)
+        .order_by(ReportSnapshot.created_at.desc())
+        .first()
+    )
+    if report is None:
+        raise HTTPException(status_code=404, detail="找不到该岗位的评分结果")
+
+    req = (
+        db.query(Requirement)
+        .filter(
+            Requirement.job_snapshot_id == report.job_snapshot_id,
+            Requirement.req_code == payload.req_code,
+        )
+        .first()
+    )
+    if req is None:
+        raise HTTPException(status_code=404, detail="要求项不存在")
+
+    if req.level == "must":
+        raise HTTPException(status_code=403, detail="must 项权重不可调整")
+    if req.gate_rule is not None:
+        raise HTTPException(status_code=403, detail="门槛项权重不可调整")
+
+    # 存用户系数
+    adjust = (
+        db.query(UserWeightAdjust)
+        .filter(
+            UserWeightAdjust.user_id == current_user.id,
+            UserWeightAdjust.jd_hash == report.jd_hash,
+            UserWeightAdjust.req_code == payload.req_code,
+        )
+        .first()
+    )
+    if adjust is None:
+        adjust = UserWeightAdjust(
+            user_id=current_user.id,
+            jd_hash=report.jd_hash,
+            req_code=payload.req_code,
+            coefficient=payload.coefficient,
+        )
+        db.add(adjust)
+    else:
+        adjust.coefficient = payload.coefficient
+    db.commit()
+
+    # 重算聚合
+    from app.services.persistence import recompute_aggregate
+
+    result = recompute_aggregate(db, report, current_user.id)
+    return WeightAdjustResponse(
+        req_code=payload.req_code,
+        new_weight=result["weights"].get(payload.req_code, 0.0),
+        score=result["score"],
+        coverage=result["coverage"],
+        must_weight_ratio=result["must_weight_ratio"],
+        requirement_weights=result["weights"],
+    )
+
+
+# ---------------------------------------------------------------- 反馈
+
+
+@router.post("/feedback", response_model=FeedbackResponse)
+async def submit_feedback(
+    payload: FeedbackRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """提交一条判定异议。
+
+    PRD N7：反馈不影响当前报告分数，不触发重算。
+    """
+    judgement = db.query(Judgement).filter(Judgement.id == payload.judgement_id).first()
+    if judgement is None:
+        raise HTTPException(status_code=404, detail="判定记录不存在")
+
+    fb = Feedback(
+        judgement_id=judgement.id,
+        user_id=current_user.id,
+        type=payload.type,
+        user_note=payload.user_note,
+        status="待复核",
+    )
+    db.add(fb)
+    db.commit()
+    db.refresh(fb)
+
+    return FeedbackResponse(
+        id=fb.id,
+        judgement_id=fb.judgement_id,
+        status=fb.status,
+        score_unchanged=True,
+    )

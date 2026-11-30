@@ -39,6 +39,198 @@ def normalize_text(text: str) -> str:
     return t.strip()
 
 
+def normalize_for_match(text: str) -> str:
+    """匹配用的文本归一：小写、空白折叠成单个空格、括号转半角、去反斜杠。
+
+    与 `normalize_text` 的区别是**保留空格**。
+    空格不是可有可无的：拉丁文本的词边界就靠它。
+    去掉空格后 `Spring Cloud` 变成 `springcloud`，
+    于是「Spring」不再是「Spring Cloud」的词边界内命中，
+    信号匹配会莫名其妙地少一条 —— 判定层直接掉档。
+    """
+    if not text:
+        return ""
+    t = text.lower()
+    t = t.replace("（", "(").replace("）", ")")
+    t = t.replace("\\", "")
+    t = re.sub(r"\s+", " ", t)
+    return t.strip()
+
+
+def _compact(text: str) -> str:
+    """去掉所有空白 —— 中文信号比对用这个"""
+    return _NORMALIZE.sub("", text or "")
+
+
+_ASCII_ONLY = re.compile(r"^[\x00-\x7f]+$")
+
+# 检索用：查询串里的拉丁通用词
+_GENERIC_LATIN = {
+    "api", "web", "io", "ui", "ux", "qa", "it", "ai", "ml", "dl", "nlp", "llm",
+    "saas", "paas", "iaas", "erp", "crm", "hr", "bi", "etl", "olap", "cdn", "mvc",
+    "http", "https", "tcp", "ip", "nosql", "tdd", "sso", "rpc", "orm", "sdk", "ide",
+    "json", "xml", "yaml", "csv", "pdf", "excel", "ppt", "word", "vr", "ar",
+    "iot", "os", "pc", "app", "the", "and", "for",
+}
+
+# 检索用：查询串里的中文通用词 —— 岗位族筛选已经管住了族，
+# 这些词在族内没有区分度，留着只会制造噪声命中。
+_GENERIC_CJK = {
+    "开发", "设计", "后端", "前端", "全栈", "系统", "服务", "数据", "架构",
+    "平台", "工具", "技术", "能力", "经验", "相关", "使用", "基于", "进行",
+    "主导", "负责", "参与", "熟悉", "精通", "具备", "能够", "工作", "项目",
+    "团队", "业务", "需求", "功能", "性能", "优化", "分析", "管理", "建设",
+    "方案", "产品", "运营", "维护", "落地", "集成", "部署", "运行", "组件",
+    "模块", "内容", "以上", "优先", "深入", "全面", "独立", "良好",
+    "优秀", "丰富", "实际", "深刻", "理解", "具有", "有", "并", "以及",
+    "代码", "编写", "完成", "支持", "实现", "构建", "搭建", "整合", "驱动",
+    "支撑", "大型", "小型", "多个", "若干", "各种", "其他", "级",
+}
+
+
+def query_terms(query: str) -> List[str]:
+    """把查询串切成有区分度的词项。
+
+    「Java后端开发」要能命中「Java程序开发」——
+    信号「Java语言」并不整段出现在查询里，只靠整串包含匹配不上。
+    所以查询要先切词，再拿词去和信号比对。
+
+    切法：
+    - 拉丁词整体保留（`spring cloud` → `spring cloud`）
+    - 中文串整体 + 2–4 字子词
+    - 通用词剔除（族筛选已经管住的那批）
+    """
+    nq = normalize_for_match(query)
+    if not nq:
+        return []
+
+    terms: List[str] = []
+    seen = set()
+
+    def add(t: str):
+        t = t.strip()
+        if len(t) < 2 or t in seen:
+            return
+        if _ASCII_ONLY.match(t):
+            if t in _GENERIC_LATIN:
+                return
+        else:
+            if t in _GENERIC_CJK:
+                return
+        seen.add(t)
+        terms.append(t)
+
+    # 拉丁词（含多词短语）
+    for m in re.finditer(r"[A-Za-z][A-Za-z0-9+#]*(?:[ .\-_/][A-Za-z0-9+#.]+)*", nq):
+        add(m.group(0).strip().lower())
+
+    # 中文串：整体 + 3–4 字子词。
+    # 只取 3 字以上：2 字子词（`端开`、`发开`）是切碎片，噪声大于信号。
+    for m in re.finditer(r"[一-鿿]{2,}", nq):
+        run = m.group(0)
+        add(run)
+        for size in (4, 3):
+            for i in range(len(run) - size + 1):
+                add(run[i:i + size])
+
+    return terms
+
+
+def covered_ratio(nq: str, evidence: str, terms: Sequence[str]) -> float:
+    """evidence 覆盖了查询串的多少比例（按字符位置去重）。
+
+    「Redis缓存」→ 核心词 `redis缓存` 覆盖 7/7 = 1.0；
+    同义词 `redis` 只覆盖 5/7 = 0.71。
+    覆盖率是跨候选可比���量，所以它能决定排序。
+
+    按位置去重很重要：查询切出来的词项会重叠
+    （`redis缓存` 的 `redis` 与 `缓存`），不去重会算出超过 1 的覆盖率。
+    """
+    if not nq or not evidence:
+        return 0.0
+    covered = set()
+    for t in terms:
+        if not t:
+            continue
+        if not (contains_signal(evidence, t) or contains_signal(t, evidence)):
+            continue
+        for m in re.finditer(re.escape(t), nq):
+            for i in range(m.start(), m.end()):
+                covered.add(i)
+    return len(covered) / len(nq)
+
+
+# 名称尾缀 —— 剥掉得到核心词（`Java程序开发` → `java程序`）
+_NAME_SUFFIX = re.compile(
+    r"(开发|框架|技术|工具|能力|经验|方案|设计|管理|测试|优化|部署|应用|分析|"
+    r"运营|策划|监控|治理|集成|建模|训练|推理|服务|体系|规范|引擎|组件|库|语言|"
+    r"平台|系统|架构|算法|网络|安全|数据|产品|策略|流程|建设|支持|营销)$"
+)
+
+
+def name_core(name: str) -> str:
+    """剥掉名称尾缀，得到核心词。
+
+    核心词是**名称级**的匹配依据：
+    查询「Java后端开发」要优先挂到「Java程序开发」而不是「SpringBoot框架开发」，
+    靠的就是核心词 `java程序` 命中了查询里的 `java`，
+    而 `springboot` 一个都没命中。
+    """
+    n = normalize_for_match(name)
+    m = _NAME_SUFFIX.search(n)
+    if m and m.start() > 0:
+        return n[: m.start()]
+    return n
+
+
+def contains_signal(haystack: str, needle: str) -> bool:
+    """信号命中判定。
+
+    纯 ASCII 的信号必须按**词边界**匹配，纯中文的信号按子串匹配。
+
+    原因：子串匹配下 `ai` 会命中 `email`、`main`、`detail`；
+    `go` 会命中 `google`、`django`。这类误命中会让判定层的
+    「命中信号数」虚高，s 档位整体上浮 —— 而用户看不出任何异常。
+
+    比对前两边都走 `normalize_for_match`（保留空格），
+    否则 `Spring` 匹配不上 `Spring Cloud`。
+    """
+    if not haystack or not needle:
+        return False
+    if len(needle) < 2:
+        # 单字符信号不参与命中判定
+        return False
+    if _ASCII_ONLY.match(needle):
+        h = normalize_for_match(haystack)
+        n = normalize_for_match(needle)
+        # 词边界：前后不能紧邻字母数字
+        pattern = r"(?<![a-z0-9])" + re.escape(n) + r"(?![a-z0-9])"
+        return re.search(pattern, h) is not None
+    # 中文信号：去空白后按子串匹配
+    return _compact(needle) in _compact(haystack)
+
+
+def signal_matches(query: str, signal: str, terms: Optional[Sequence[str]] = None) -> bool:
+    """查询串是否命中某个信号。
+
+    三条路径，任一成立即算命中：
+    1. 整串包含：查询包含信号，或信号包含查询
+    2. 词项包含：查询的某个词项包含信号
+    3. 信号包含词项：信号包含查询的某个词项
+       （`Java后端开发` 的词项 `java` 落在信号 `Java语言` 里）
+    """
+    if not query or not signal:
+        return False
+    if contains_signal(query, signal) or contains_signal(signal, query):
+        return True
+    if terms is None:
+        terms = query_terms(query)
+    for t in terms:
+        if contains_signal(t, signal) or contains_signal(signal, t):
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- 数据结构
 
 
@@ -60,11 +252,13 @@ class TagEntry:
     norm_name: str = field(init=False)
     norm_synonyms: List[str] = field(init=False)
     norm_signals: List[str] = field(init=False)
+    norm_core: str = field(init=False)
 
     def __post_init__(self):
-        self.norm_name = normalize_text(self.name)
-        self.norm_synonyms = [normalize_text(s) for s in self.synonyms if s]
-        self.norm_signals = [normalize_text(s) for s in self.required_signals if s]
+        self.norm_name = normalize_for_match(self.name)
+        self.norm_synonyms = [normalize_for_match(s) for s in self.synonyms if s]
+        self.norm_signals = [normalize_for_match(s) for s in self.required_signals if s]
+        self.norm_core = name_core(self.name)
 
 
 @dataclass
@@ -179,7 +373,7 @@ class VocabularyIndex:
         family 给定时只在族内检索；族内无命中时**回退全表**并在 trace 里标注，
         但回退结果不得低于同级的族内结果排序 —— 回退是补充，不是替换。
         """
-        nq = normalize_text(query)
+        nq = normalize_for_match(query)
         trace = SearchTrace(
             query=query,
             family_filter=family,
@@ -212,6 +406,7 @@ class VocabularyIndex:
     ) -> List[Candidate]:
         """在给定候选池内打分"""
         best: Dict[int, Candidate] = {}
+        terms = query_terms(nq)
 
         def offer(c: Candidate):
             cur = best.get(c.tag_id)
@@ -223,22 +418,63 @@ class VocabularyIndex:
             if nq and nq == e.norm_name:
                 offer(Candidate(e.id, e.name, e.family_id, 1.00, "exact", e.name,
                                 "标准名精确匹配"))
-            # synonym
-            if nq and nq in e.norm_synonyms:
-                offer(Candidate(e.id, e.name, e.family_id, 0.95, "synonym", nq,
-                                "同义词精确匹配"))
-            # signal：查询串包含信号短语，或信号短语包含查询串
-            if nq:
-                hits = []
-                for sig in e.norm_signals:
-                    if not sig:
-                        continue
-                    if sig in nq or (len(nq) >= 2 and nq in sig):
-                        hits.append(sig)
-                if hits:
-                    score = min(0.95, 0.60 + 0.10 * len(hits))
-                    offer(Candidate(e.id, e.name, e.family_id, score, "signal",
-                                    hits[0], f"证据信号命中 {len(hits)} 条：{'、'.join(hits[:3])}"))
+                continue
+
+            # 三类证据，各自算覆盖率，取最高的那个
+            #   名称核心词 —— 名称层面就对得上
+            #   同义词     —— 写法不同但意思相同
+            #   证据信号   —— 「什么算证明了这条要求」
+            #
+            # 分数 = 覆盖率 × 证据权重 + 基础分。
+            # 覆盖率是跨候选可比的量，所以它能决定排序：
+            # `Redis缓存` 命中核心词 `redis缓存` 覆盖 7/7，
+            # 而命中同义词 `redis` 只覆盖 5/7 —— 前者该排前面。
+            core = e.norm_core
+            core_ratio = covered_ratio(nq, core, terms) if core else 0.0
+
+            top_syn = ""
+            syn_ratio = 0.0
+            for s in e.norm_synonyms:
+                if not s:
+                    continue
+                if contains_signal(nq, s):
+                    r = covered_ratio(nq, s, terms)
+                    if r > syn_ratio:
+                        syn_ratio, top_syn = r, s
+
+            sig_hits: List[str] = []
+            best_sig_ratio = 0.0
+            for sig in e.norm_signals:
+                if not sig:
+                    continue
+                if signal_matches(nq, sig, terms):
+                    sig_hits.append(sig)
+                    best_sig_ratio = max(best_sig_ratio, covered_ratio(nq, sig, terms))
+
+            cands: List[Tuple[float, str, str, str]] = []
+            # 名称核心词权重最高 —— 名字对得上是最强的证据
+            if core_ratio > 0:
+                cands.append((0.55 + 0.45 * core_ratio, "name", core,
+                              f"名称核心词命中：{core}"))
+            if syn_ratio > 0:
+                cands.append((0.50 + 0.45 * syn_ratio, "synonym", top_syn,
+                              f"同义词匹配：{top_syn}"))
+            if sig_hits:
+                # 信号命中按**条数**累加：命中多条说明证据面宽
+                base = 0.45 + 0.30 * best_sig_ratio + 0.05 * min(len(sig_hits), 3)
+                cands.append((min(0.95, base), "signal", sig_hits[0],
+                              f"证据信号命中 {len(sig_hits)} 条：{'、'.join(sig_hits[:3])}"))
+
+            for score, match_type, matched_on, detail in cands:
+                offer(Candidate(e.id, e.name, e.family_id, score, match_type,
+                                matched_on, detail))
+
+            # vector
+            if vector is not None and e.vector:
+                sim = cosine(vector, e.vector)
+                if sim > 0:
+                    offer(Candidate(e.id, e.name, e.family_id, sim, "vector", "",
+                                    f"向量余弦 {sim:.3f}"))
             # vector
             if vector is not None and e.vector:
                 sim = cosine(vector, e.vector)

@@ -117,6 +117,43 @@ def detect_time_range(text: str, now_year: int = 2026) -> Optional[Dict]:
     }
 
 
+def _enrich_time_range(
+    tr: Optional[Dict], quote: str, now_year: int = 2026
+) -> Optional[Dict]:
+    """补齐时间区间的派生标记。
+
+    模型给的 time_range 通常只有 start_year / end_year，
+    而判定要用的是 `recent_3y` / `stale_3_to_5y` / `all_before_5y` ——
+    这些必须自己算，不能指望模型填。
+
+    模型没给或给得不全时，从原文里抽。
+    """
+    detected = detect_time_range(quote, now_year=now_year)
+
+    if not isinstance(tr, dict) or not tr:
+        return detected
+
+    merged = dict(tr)
+
+    # 年份缺失时从原文补
+    if merged.get("start_year") is None or merged.get("end_year") is None:
+        if detected:
+            merged.setdefault("start_year", detected["start_year"])
+            merged.setdefault("end_year", detected["end_year"])
+
+    start = merged.get("start_year")
+    end = merged.get("end_year")
+    if not isinstance(end, int):
+        end = now_year
+
+    merged["start_year"] = start
+    merged["end_year"] = end
+    merged["recent_3y"] = end >= now_year - 3
+    merged["stale_3_to_5y"] = (now_year - 5) <= end < (now_year - 3)
+    merged["all_before_5y"] = end < now_year - 3
+    return merged
+
+
 def detect_result_quant(text: str) -> Optional[str]:
     """抽取量化结果。"""
     m = _QUANT.search(text)
@@ -246,8 +283,7 @@ def extract_evidence(
             role = detect_role(quote + " " + (item.get("action") or ""))
 
         tr = item.get("time_range")
-        if not isinstance(tr, dict):
-            tr = detect_time_range(quote)
+        tr = _enrich_time_range(tr, quote)
 
         conf = item.get("confidence")
         if conf not in ("high", "medium", "low"):

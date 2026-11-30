@@ -43,6 +43,90 @@ NAME_SUFFIX = re.compile(
 # 技术 token 提取
 TECH_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9+#.\-_/]{1,30}")
 
+# 信号派生用的动词表
+_VERB_PREFIX = re.compile(
+    r"^(使用|基于|通过|采用|利用|运用|借助|依据|围绕|针对|面向|结合|依托|"
+    r"进行|实现|构建|搭建|开发|设计|完成|熟悉|掌握|了解|具备|负责|参与|主导|"
+    r"使用于|应用于)"
+)
+# 片段中间出现的动词 —— 在这里切一刀。
+# 只保留「拆开之后两边都是完整名词」的动词。
+# 不能收 集成/优化/分析/管理/开发/设计：它们常是术语的一部分
+# （`持续集成持续部署流水线`、`SQL优化`），切开会得到残缺的信号。
+_VERB_SPLIT = re.compile(
+    r"(?:进行|实现|构建|搭建|整合|驱动|支撑|支持|基于|使用)"
+)
+# 结尾的通用动词 —— 作为后缀剥掉（`JMS消息队列开发` → `JMS消息队列`）
+_TRAILING_VERB = re.compile(r"(开发|设计|运用|应用|实现)$")
+# 首尾连接词
+_TRIM_CHARS = "。；;，,、/（）()【】[]「」\"' 　\t"
+# 连接词切分
+_CONNECTIVE_SPLIT = re.compile(r"(?:或|和|与|及|等|以及)")
+# 拉丁短语（允许内部空格/点/斜杠/连字符）
+_LATIN_PHRASE = re.compile(
+    r"[A-Za-z][A-Za-z0-9+#]*(?:[ .\-_/][A-Za-z0-9+#.]+)*"
+)
+
+
+def _strip_leading_verbs(text: str) -> str:
+    """剥掉片段开头的动词（可能连着好几个：`使用基于…`）"""
+    prev = None
+    cur = text
+    while prev != cur:
+        prev = cur
+        cur = _VERB_PREFIX.sub("", cur, count=1).strip()
+    return cur
+
+
+def _strip_edge_connectives(text: str) -> str:
+    """剥掉片段首尾的连接词（`或Kong` / `JMS消息队列开发。`）"""
+    t = text.strip(_TRIM_CHARS)
+    # 开头：`或Kong`、`和Redis`
+    t = re.sub(r"^(或|和|与|及|等|以及|并且)\s*", "", t)
+    # 结尾：孤立的一个连接词
+    t = re.sub(r"\s*(或|和|与|及|等)$", "", t)
+    return t.strip(_TRIM_CHARS)
+
+
+def _latin_phrases(text: str) -> List[str]:
+    """抽取片段里的拉丁短语（保留 `Spring Cloud Gateway` 这样的整体）
+
+    词数超过 3 的短语按空格拆开 —— 那是并列的概念清单
+    （`why what when where who how how much`），不是一个术语。
+    """
+    out = []
+    for m in _LATIN_PHRASE.finditer(text):
+        t = m.group(0).strip(" .-_/").lower()
+        if len(t) < 2 or t in GENERIC_TOKENS:
+            continue
+        words = t.split()
+        if len(words) > 3:
+            out.extend(w for w in words if len(w) >= 2 and w not in GENERIC_TOKENS)
+        else:
+            out.append(t)
+    return out
+
+
+def _merge_short_ascii(frags: List[str]) -> List[str]:
+    """把被斜杠切碎的短 ASCII 片段接回去。
+
+    `A/B测试` 按斜杠切成 `A` + `B测试` —— 单字符 `A` 会被丢掉，
+    结果信号变成 `B测试`，语义就错了。
+    """
+    out: List[str] = []
+    i = 0
+    while i < len(frags):
+        f = frags[i]
+        is_ascii = f.isascii()
+        if is_ascii and len(f) < 3 and len(f) >= 1 and i + 1 < len(frags):
+            out.append(f + "/" + frags[i + 1])
+            i += 2
+            continue
+        out.append(f)
+        i += 1
+    return out
+
+
 # 派生别名时要剔除的通用词
 GENERIC_TOKENS = {
     "api", "web", "io", "ui", "ux", "qa", "it", "ai", "ml", "dl", "nlp", "llm",
@@ -50,6 +134,24 @@ GENERIC_TOKENS = {
     "http", "https", "tcp", "ip", "nosql", "tdd", "sso", "rpc", "orm", "sdk", "ide",
     "json", "xml", "yaml", "csv", "pdf", "excel", "ppt", "word", "3d", "2d",
     "vr", "ar", "iot", "5g", "ci", "cd", "os", "pc",
+}
+
+# 不能当信号的通用词。
+#
+# 原因：判定层靠「命中信号数」区分「沾边」与「实打实」，
+# 而 `开发` / `服务` 这种词几乎出现在每一条简历里 ——
+# 留着它们等于给每条要求都白送一个命中信号，s 档位整体上浮。
+# 同理，检索层会因为 `AWS云服务开发` 的尾词 `开发` 而把任何含「开发」的
+# 查询都命中到它身上。
+SIGNAL_STOPWORDS = {
+    "开发", "设计", "服务", "使用", "应用", "管理", "支持", "系统", "平台",
+    "工具", "技术", "能力", "经验", "项目", "团队", "公司", "工作", "业务",
+    "需求", "功能", "性能", "建设", "实现", "进行", "构建", "搭建", "整合",
+    "驱动", "支撑", "优化", "分析", "管理", "运营", "维护", "完成", "落地",
+    "集成", "部署", "运行", "上线", "产品", "方案", "架构", "组件", "模块",
+    "功能点", "相关内容", "相关内容", "等", "以及", "相关", "以上", "优先",
+    "熟练", "熟练掌握", "深入", "全面", "独立", "良好", "优秀", "丰富",
+    "实际", "经验", "深刻", "理解", "并有", "具有", "具备", "熟悉",
 }
 
 
@@ -124,21 +226,70 @@ def clean_rows(rows: List[Dict]) -> List[Dict]:
 # ---------------------------------------------------------------- 信号与别名
 
 
-def derive_signals(desc: str, limit: int = 6) -> List[str]:
+def derive_signals(desc: str, limit: int = 8, min_len: int = 2) -> List[str]:
     """由 tag_desc 派生证据信号。
 
-    tag_desc 是「使用X进行Y、Z、W」句式，本身就是信号短语串。
+    tag_desc 是「使用X进行Y、Z、W」句式。信号必须是**简历里会出现的原子短语**，
+    而不是整句 —— 因为判定层靠「命中信号数」区分「沾边」与「实打实」，
+    整句信号会让命中数恒为 1，三态判定退化成二态。
+
+    派生策略：
+    1. 按顿号/逗号/分号/斜杠切成片段
+    2. 剥掉片段开头的动词（使用/基于/通过/采用/…）
+    3. 按嵌在片段中间的动词再切一次
+       （`ActiveMQ进行JMS消息队列开发` → `ActiveMQ` + `JMS消息队列开发`）
+    4. 剥掉连接词首尾（或/和/与/等）
+    5. 仍过长时取拉丁技术词
     """
-    parts = []
-    for raw in SIGNAL_SPLIT.split(desc or ""):
-        p = raw.strip().strip("。；;，,、")
-        if not p:
-            continue
-        if len(p) > 30:
-            p = p[-30:]
-        if p and p not in parts:
-            parts.append(p)
+    parts: List[str] = []
+    seen = set()
+
+    def push(p: str):
+        p = p.strip().strip(_TRIM_CHARS)
+        if len(p) < min_len or p in seen:
+            return
+        # 通用词不能当信号
+        if p.lower() in SIGNAL_STOPWORDS or p in SIGNAL_STOPWORDS:
+            return
+        seen.add(p)
+        parts.append(p)
+
+    frags = _merge_short_ascii(SIGNAL_SPLIT.split(desc or ""))
+
+    for raw in frags:
+        frag = _strip_leading_verbs(raw.strip())
+        for piece in _VERB_SPLIT.split(frag):
+            sub = _strip_edge_connectives(piece)
+            if not sub:
+                continue
+            # 连接词切分只在「长片段」上做：
+            # `主题与队列模式`、`C#和.NET平台` 里的「与/和」是术语内部的一部分，
+            # 切开会得到 `主题` / `队列模式` 这种残缺信号。
+            if len(sub) > 12:
+                for piece2 in _CONNECTIVE_SPLIT.split(sub):
+                    piece2 = _strip_edge_connectives(piece2)
+                    if piece2:
+                        _emit_signal(piece2, push)
+            else:
+                _emit_signal(sub, push)
+
     return parts[:limit]
+
+
+def _emit_signal(sub: str, push) -> None:
+    """单个片段 → 信号（剥后缀、过长时转拉丁短语）"""
+    # 剥掉结尾的通用动词后缀
+    stripped = _TRAILING_VERB.sub("", sub).strip(_TRIM_CHARS)
+    if len(stripped) >= 2:
+        sub = stripped
+    if len(sub) > 20:
+        latin = _latin_phrases(sub)
+        if latin:
+            for t in latin:
+                push(t)
+            return
+        sub = sub[:20]
+    push(sub)
 
 
 def derive_aliases(row: Dict) -> List[str]:

@@ -1,0 +1,287 @@
+"""落库 —— 把分析结果写入快照表
+
+PRD §数据表 与 §权重第 4 条：
+- 权重按 jd_hash 全局共享，同一 jd_hash 只允许一条记录，重复提交命中即返回既有权重，**不重算**
+- 结构化结果与权重原子写入同一次落库
+- 用户调整的系数单独存储，不写回基础权重
+- report_snapshot.weight_profile 记录本次实际使用的权重档案版本
+
+可复现性：给定 (jd_hash, resume_hash, config_version, model_ver, prompt_ver)，
+分数可完全复现；任一参与计算的输入发生变化，都必须生成新的快照而不是复用旧的。
+"""
+
+import json
+from typing import Dict, List, Optional, Tuple
+
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.models.analysis import (
+    Evidence,
+    Judgement,
+    ReportSnapshot,
+    Requirement,
+    UserWeightAdjust,
+    WeightProfile,
+)
+from app.models.snapshot import JobSnapshot, ResumeSnapshot
+from app.services.analysis import AnalysisResult
+from app.services.scoring import (
+    JudgementResult,
+    aggregate,
+    apply_must_floor,
+    apply_user_coefficients,
+    assign_band,
+    must_ratio,
+)
+
+CONFIG_VERSION = "3.1.0"
+PROMPT_VER = "v31-structuring-1"
+MODEL_VER = settings.LLM_MODEL
+
+# 档位阈值（锚定集未达标前不展示，此处仅备用）
+BAND_THRESHOLDS = {"优秀": 80, "良好": 60, "一般": 40}
+
+
+def persist_analysis(
+    db: Session,
+    user_id: int,
+    result: AnalysisResult,
+    jd_text: str,
+    resume_text: str,
+    job_name: Optional[str] = None,
+    company_name: Optional[str] = None,
+    resume_name: Optional[str] = None,
+) -> int:
+    """把一次分析完整落库，返回 report_id。
+
+    全部写入包在一次事务里 —— PRD §权重：结构化结果与权重原子写入。
+    """
+    # ---- 1. 权重档案（按 jd_hash 全局共享）
+    profile = (
+        db.query(WeightProfile)
+        .filter(WeightProfile.jd_hash == result.jd_hash)
+        .first()
+    )
+    weight_profile_data = {
+        r.req_code: {
+            "weight": w,
+            "level": r.level,
+            "detail": r.weight_detail,
+            "is_gate": r.is_gate,
+        }
+        for r, w in zip(result.requirements, result.weights)
+    }
+
+    if profile is None:
+        profile = WeightProfile(
+            jd_hash=result.jd_hash,
+            requirement_set_hash=result.requirement_set_hash,
+            weight_profile=weight_profile_data,
+            alpha_used=result.alpha_used,
+            prior_version=None,
+            config_version=CONFIG_VERSION,
+        )
+        db.add(profile)
+    else:
+        # PRD：同一 jd_hash 只允许一条记录，命中即返回既有权重，不重算。
+        # 但要求集变了（结构化版本变化）时必须更新 —— 可复现性要求。
+        if profile.requirement_set_hash != result.requirement_set_hash:
+            profile.requirement_set_hash = result.requirement_set_hash
+            profile.weight_profile = weight_profile_data
+            profile.alpha_used = result.alpha_used
+            profile.config_version = CONFIG_VERSION
+
+    db.flush()
+
+    # ---- 2. 输入快照
+    job_snap = JobSnapshot(
+        user_id=user_id,
+        job_name=job_name,
+        company_name=company_name,
+        content=jd_text,
+        jd_hash=result.jd_hash,
+    )
+    db.add(job_snap)
+    db.flush()
+
+    resume_snap = ResumeSnapshot(
+        user_id=user_id,
+        name=resume_name,
+        content=resume_text,
+        resume_hash=result.resume_hash,
+    )
+    db.add(resume_snap)
+    db.flush()
+
+    # ---- 3. 报告快照
+    agg = result.aggregate
+    report = ReportSnapshot(
+        user_id=user_id,
+        job_snapshot_id=job_snap.id,
+        resume_snapshot_id=resume_snap.id,
+        jd_hash=result.jd_hash,
+        resume_hash=result.resume_hash,
+        weight_profile=weight_profile_data,
+        config_version=CONFIG_VERSION,
+        requirement_set_hash=result.requirement_set_hash,
+        score=agg.score if agg else None,
+        coverage=agg.coverage if agg else 0.0,
+        band=result.band,
+        stability=None,
+        high_cost=1 if result.high_cost else 0,
+        degraded=1 if result.degraded else 0,
+        version="3.1",
+        llm_calls=result.llm_calls,
+    )
+    db.add(report)
+    db.flush()
+
+    job_snap.report_id = report.id
+    resume_snap.report_id = report.id
+
+    # ---- 4. 要求项
+    req_ids: Dict[str, int] = {}
+    for r, w in zip(result.requirements, result.weights):
+        row = Requirement(
+            job_snapshot_id=job_snap.id,
+            req_code=r.req_code,
+            text=r.text,
+            capability=r.capability,
+            capability_tag_id=r.capability_tag_id,
+            family_id=r.family_id,
+            level=r.level,
+            weight_raw=r.weight_detail,
+            weight=w,
+            rubric=r.rubric,
+            substitutes=r.substitutes,
+            signals=r.signals,
+            gate_rule=r.gate_rule,
+            source_span=r.source_span,
+            conflict=r.conflict,
+        )
+        db.add(row)
+        db.flush()
+        req_ids[r.req_code] = row.id
+
+    # ---- 5. 证据
+    ev_ids: Dict[str, int] = {}
+    for e in result.evidences:
+        row = Evidence(
+            resume_snapshot_id=resume_snap.id,
+            ev_code=e.ev_code,
+            source=e.source,
+            time_range=e.time_range,
+            role=e.role,
+            action=e.action,
+            tech=e.tech,
+            scale=e.scale,
+            result_quant=e.result_quant,
+            raw_quote=e.raw_quote,
+            span=e.span,
+            confidence=e.confidence,
+            verified=e.verified,
+            signals=e.signals,
+        )
+        db.add(row)
+        db.flush()
+        ev_ids[e.ev_code] = row.id
+
+    # ---- 6. 判定留痕
+    for r, j in zip(result.requirements, result.judgements):
+        row = Judgement(
+            requirement_id=req_ids[r.req_code],
+            state=j.state,
+            score=j.score,
+            cited_ev=j.cited_ev,
+            reason=j.reason,
+            missing=j.missing,
+            search_trace=j.search_trace,
+            gate_state=j.gate_state,
+            gate_reason=j.gate_reason,
+            model_ver=MODEL_VER,
+            prompt_ver=PROMPT_VER,
+            sample_round=0,
+        )
+        db.add(row)
+
+    db.commit()
+    return report.id
+
+
+def recompute_aggregate(
+    db: Session,
+    report: ReportSnapshot,
+    user_id: int,
+) -> dict:
+    """按当前用户系数重算聚合。
+
+    PRD 用例 13：调整后重新归一化，并重新施加一次 must 地板。
+    门槛项与 must 项不可调。
+    """
+    reqs = (
+        db.query(Requirement)
+        .filter(Requirement.job_snapshot_id == report.job_snapshot_id)
+        .order_by(Requirement.req_code)
+        .all()
+    )
+    judgements = {
+        j.requirement_id: j
+        for j in db.query(Judgement)
+        .filter(Judgement.requirement_id.in_([r.id for r in reqs]))
+        .all()
+    }
+
+    levels = [r.level for r in reqs]
+    is_gate = [r.gate_rule is not None for r in reqs]
+    codes = [r.req_code for r in reqs]
+    weights = [r.weight or 0.0 for r in reqs]
+
+    # 取用户系数
+    adjusts = (
+        db.query(UserWeightAdjust)
+        .filter(UserWeightAdjust.user_id == user_id, UserWeightAdjust.jd_hash == report.jd_hash)
+        .all()
+    )
+    coeffs = {a.req_code: a.coefficient for a in adjusts}
+
+    if coeffs:
+        weights = apply_user_coefficients(levels, weights, coeffs, is_gate, req_codes=codes)
+        weights, k, _ = apply_must_floor(levels, weights)
+    else:
+        weights, k, _ = apply_must_floor(levels, weights)
+
+    jresults = []
+    for r, w in zip(reqs, weights):
+        j = judgements.get(r.id)
+        if j is None:
+            continue
+        jresults.append(JudgementResult(
+            req_code=r.req_code,
+            level=r.level,
+            weight=w,
+            state=j.state,
+            score=j.score,
+            gate_state=j.gate_state,
+            is_gate=r.gate_rule is not None,
+        ))
+
+    agg = aggregate(jresults, weights, levels, coverage_floor=settings.COVERAGE_FLOOR)
+
+    # 写回要求项的实际权重
+    for r, w in zip(reqs, weights):
+        r.weight = w
+
+    # 更新报告快照
+    report.score = agg.score
+    report.coverage = agg.coverage
+
+    db.commit()
+
+    return {
+        "score": agg.score,
+        "coverage": agg.coverage,
+        "must_weight_ratio": must_ratio(levels, weights),
+        "weights": {r.req_code: w for r, w in zip(reqs, weights)},
+        "gate_conclusion": agg.gate_conclusion,
+    }

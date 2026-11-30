@@ -9,7 +9,9 @@ class JobSnapshot(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     user_id = Column(BigInteger, ForeignKey("users.id"), nullable=False, index=True)
-    report_id = Column(BigInteger, ForeignKey("report_snapshots.id"), nullable=True, index=True)
+    # 不设外键：report_snapshots.job_snapshot_id 已经指向本表，
+    # 双向外键会形成建表循环（SQLAlchemy 无法排序，MySQL 也难处理）。
+    report_id = Column(BigInteger, index=True)
     job_name = Column(String(200))
     company_name = Column(String(200))
     content = Column(Text)
@@ -23,7 +25,7 @@ class ResumeSnapshot(Base):
 
     id = Column(BigInteger, primary_key=True, autoincrement=True)
     user_id = Column(BigInteger, ForeignKey("users.id"), nullable=False, index=True)
-    report_id = Column(BigInteger, ForeignKey("report_snapshots.id"), nullable=True, index=True)
+    report_id = Column(BigInteger, index=True)
     name = Column(String(200))
     content = Column(Text)
     resume_hash = Column(String(64), index=True)
