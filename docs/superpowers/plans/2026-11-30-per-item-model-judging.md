@@ -3722,6 +3722,19 @@ cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 在 `backend/tests/test_pipeline.py` 末尾加：
 
 ```python
+class BrokenJudgingLLM(FakeLLM):
+    """逐项判定阶段一律失败的假模型。
+
+    **只定义一次** —— 两个测试都要用。
+    """
+
+    def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
+        if "对**一条**岗位要求做判定" in system:
+            self.calls += 1
+            raise RuntimeError("模型挂了")
+        return super().chat_json(system, user, schema_hint, temperature, timeout)
+
+
 class TestPerItemModelJudging:
     """逐项判定接上模型之后，链路的行为。"""
 
@@ -3747,30 +3760,14 @@ class TestPerItemModelJudging:
 
     def test_failing_model_falls_back_to_pure(self, index):
         """模型调用炸了 → 那条退回纯计算，整次评分不失败。"""
-
-        class BrokenLLM(FakeLLM):
-            def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
-                if "对**一条**岗位要求做判定" in system:
-                    self.calls += 1
-                    raise RuntimeError("模型挂了")
-                return super().chat_json(system, user, schema_hint, temperature, timeout)
-
-        llm = BrokenLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        llm = BrokenJudgingLLM(structuring=STRUCTURED, evidence=EVIDENCE)
         r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
-        assert len(r.judgements) == len(STRUCTURED["requirements"])
+        assert len(r.judgements) == len(r.requirements)
         assert any("模型挂了" in n for n in r.notes)
 
     def test_more_than_half_failing_marks_degraded(self, index):
         """全部退回 → 整次标 degraded，并写明「部分结论基于降级判定」。"""
-
-        class BrokenLLM(FakeLLM):
-            def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
-                if "对**一条**岗位要求做判定" in system:
-                    self.calls += 1
-                    raise RuntimeError("模型挂了")
-                return super().chat_json(system, user, schema_hint, temperature, timeout)
-
-        llm = BrokenLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        llm = BrokenJudgingLLM(structuring=STRUCTURED, evidence=EVIDENCE)
         r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
         assert r.degraded is True
         assert any("降级判定" in n for n in r.notes)
