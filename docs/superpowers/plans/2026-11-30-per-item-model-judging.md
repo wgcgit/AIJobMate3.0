@@ -22,6 +22,7 @@
 - **模型与锚定表不一致时采信锚定表**，差异记进 `search_trace`，报告里不显示模型那个档位。
 - **两条路径的「信号全集」必须同一份。** 纯计算路径与模型路径如果用不同的信号列表，同一次评分里「模型判的」和「降级判的」会给出不同的命中数 —— 那不是降级，那是换了一套口径。
 - **信号校验必须用与纯计算路径同一个匹配函数**（`vocabulary.signal_matches`）。模型路径不比纯计算路径更严，也不比它更松。
+- **纯计算路径的命中集必须 ⊆ 有效信号全集。** 纯计算路径不许产出规范信号之外的「伪信号」，也不许用另一套匹配器（词边界规则必须与 `signal_matches` 一致）。否则模型路径结构上产不出同样的命中数 —— 同一个要求在两条路径下可能是「部分满足」与「简历未证明」，也可能因多条证据叠加跨过 `required_signals_hit=2` 而分叉成「满足」与「部分满足」。（这条是 Task 5 评审 Important 1/2 的结论：能力名兜底与要求原文兜底已删。删掉它们**改了 V3.1 已上线的纯计算路径行为**：`judge_requirement` 里 `if not matched: return _unproven_outcome(...)` 那个短路意味着「唯一命中靠兜底」的要求会从「部分满足」掉到「简历未证明」。另有 `gate_state` 翻转（门槛 `required_signals` 为空时 通过→未提及）与候选集收缩（靠兜底进候选集的证据不再进候选集，模型也没机会否它）。）
 - **不许合并逐项判定调用来降级**（PRD §性能与成本明写）。
 - **不许静默降级。** 模型调用失败必须抛给调用方，由调用方显式兜底成纯计算，并记进 `notes`。
 - **不许编造信号。** 模型报的每个信号都要能映射回要求的规范信号，且能在引用的原文里命中。
@@ -31,6 +32,9 @@
 - 提交前跑敏感文件扫描：`git diff --cached --name-only | grep -iE "\.env$|\.key|\.pem|shots/|\.png$"` 必须无输出。
 
 **基线状态（开始前）：** 后端 280 通过，前端 32 通过。
+
+> **条数链说明**：本计划里的全量条数是**逐任务累加**的参考值，以实现者当场跑出来的实际数字为准 —— 本仓库另有会话在同时改动，全量条数会随对方的增删而漂移。
+> 当前的累加起点：Task 5 修复两轮后实测 **439 条**（Task 6 → 447、Task 7 → 453、Task 8 → 457、Task 9 → 461、Task 10 → 466）。
 
 ---
 
@@ -1026,11 +1030,13 @@ def effective_signals(requirement: StructuredRequirement) -> List[str]:
 
 ```python
     signals = effective_signals(requirement)
-    capability = normalize_text(requirement.capability or "")
-    text = normalize_text(requirement.text)
 ```
 
-（`capability` / `text` 那两行保留 —— 下面「要求原文出现在证据里」那个兜底还在用。）
+（`capability` / `text` 那两行**后来删掉了** —— Task 5 评审 Important 1/2 的结论：
+能力名兜底与要求原文兜底都是**纯计算路径独有的第二套口径**，
+能力名那条还用裸子串绕开了 `signal_matches` 的词边界，
+要求原文那条产出集外信号 `requirement.text[:20]`（模型路径永远产不出）。
+两条都删掉之后，命中集恒为有效信号全集的子集。）
 
 在 `match_evidence` 后面加：
 
@@ -1984,7 +1990,7 @@ Expected: PASS（12 条）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 359 条
+Expected: PASS —— 389 条
 
 - [ ] **Step 6: 提交**
 
@@ -2008,16 +2014,33 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ## Task 5: 四道校验与对账
 
+> ⚠️ **本节的参考实现快照已过期。** 首轮实现（`05bd04e`）经评审发现 5 Important +
+> 5 Minor，修复轮（`6f783ed`）与第二轮（见 `.superpowers/sdd/task-5-fix-report.md`）
+> 已经把下面这些改了：
+> - `map_signals` 的第三个参数由 `quote` 改名为 `haystack`（验证对象是
+>   `evidence_haystack`，不是 `raw_quote`）；
+> - 丢掉信号的原因**拆成两个**（「模型报了一个不在信号全集里的词」/
+>   「信号在全集里，但这条证据对不上」），不再是那句「没有对应项，或原文里没出现过」；
+> - `map_signals` 是保留的**公开两元组**入口（`(kept, lost)`），
+>   生产路径走内部的 `_map_and_verify`（带 reason 明细）；
+> - `validate_citations` 的返回形状仍是 `(accepted, rejected, dropped)` 三元组；
+> - **纯计算路径的两条兜底已删**（能力名裸子串、要求原文整串）——
+>   命中集恒为有效信号全集的子集。见 Global Constraints 与 §7.1 的口径条款。
+>
+> **以代码为准**，不要照抄本节的片段。
+
 **Files:**
 - Modify: `backend/app/services/model_judging.py`
+- Modify: `backend/app/services/judging.py`（抽出 `evidence_haystack`，两条路径共用）
 - Modify: `backend/tests/test_model_judging.py`
+- Modify: `backend/tests/test_judging.py`（`match_evidence` 改调共用函数）
 
 **Interfaces:**
 - Consumes: Task 4 的 `ModelJudgement` / `ModelEvidence`，Task 1 的 `AcceptedEvidence`，Task 2 的 `effective_signals`
 - Produces:
   ```python
   # model_judging.py
-  def map_signals(reported, requirement_signals, quote) -> Tuple[List[str], List[str]]: ...
+  def map_signals(reported, requirement_signals, haystack) -> Tuple[List[str], List[str]]: ...
   def validate_citations(model, candidates, requirement
                          ) -> Tuple[List[AcceptedEvidence], List[Dict], List[Dict]]: ...
   def reconcile(model, canonical_state, canonical_score) -> Dict: ...
@@ -2050,6 +2073,62 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 **一个模型信号只对应一个规范信号。** 否则模型报一次 "Java"
 可能同时映射到 "Java开发" 和 "Java语言"，命中数会虚高。
+
+**第 2 关验证的对象，必须与纯计算路径匹配的对象是同一份。**
+这条最容易漏 —— 见 Step 0。
+
+- [ ] **Step 0: 先把「匹配对象」统一成一份（口径的地基）**
+
+纯计算路径的信号命中，算在**「原文 + 动作 + 技术」**拼起来的串上
+（`judging.py` 的 `match_evidence` 就是这么拼的）。
+
+模型路径若只拿 `raw_quote` 去验证，就有一个**系统性偏差**：
+抽取阶段模型会把简历里出现过的技术整理进 `tech` 字段
+（原文「用 Java 与 Spring Cloud 开发订单系统」，
+`tech` 可能是「Java, Spring Cloud, MySQL」）。
+于是「MySQL」在纯计算路径算命中、在模型路径算没命中 ——
+**模型路径的命中数系统性地少于纯计算路径，分数系统性偏低。**
+那不是模型的判断，是换了一套口径。
+
+**做法：把拼串抽成一个函数，两条路径都调它。**
+
+`backend/app/services/judging.py` 加：
+
+```python
+def evidence_haystack(evidence) -> str:
+    """这条证据用于信号匹配的全部文本。
+
+    **两条路径必须调同一个函数** —— 纯计算路径（`match_evidence`）
+    与模型路径（`validate_citations`）匹配的对象一旦不同，
+    命中数就会系统性偏差：那不是判断差异，是口径差异。
+
+    拼三样：原文、动作、技术。抽取阶段模型会把原文里出现过的技术
+    整理进 `tech`（原文「用 Java 与 Spring Cloud 开发订单系统」，
+    `tech` 可能是「Java, Spring Cloud, MySQL」），
+    纯计算路径认这些，模型路径也得认。
+    """
+    return " ".join(filter(None, [
+        evidence.raw_quote, evidence.action or "", evidence.tech or "",
+    ]))
+```
+
+`match_evidence` 改成调它，`validate_citations` 也调它。
+
+**同时，提示词里必须把动作与技术给模型看** ——
+不能要求模型去命中它没见过的文本。
+（那不是「不许编造信号」的反面：不是不许编，是不许考它没看过的东西。）
+
+所以 `build_judge_prompt` 的候选行要补上动作与技术：
+
+```python
+        if ev.action:
+            head += f"｜动作 {ev.action}"
+        if ev.tech:
+            head += f"｜技术 {ev.tech}"
+```
+
+`map_signals` 的第三个参数由 `quote` 改名为 `haystack`，
+取值改成 `evidence_haystack(...)`。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -2240,7 +2319,7 @@ from app.services.vocabulary import normalize_for_match, query_terms, signal_mat
 def map_signals(
     reported: Sequence[str],
     requirement_signals: Sequence[str],
-    quote: str,
+    haystack: str,
 ) -> Tuple[List[str], List[str]]:
     """把模型报的信号映射回要求的规范信号，并验证原文命中。
 
@@ -2257,10 +2336,15 @@ def map_signals(
     **一个模型信号只对应一个规范信号。** 否则报一次 "Java"
     可能同时映射到 "Java开发" 和 "Java语言"，命中数会虚高。
 
+    **`haystack` 必须是 `judging.evidence_haystack(evidence)`** ——
+    即「原文 + 动作 + 技术」拼起来的整条，与纯计算路径匹配的对象同一份。
+    只拿 `raw_quote` 验证会漏掉 `tech` 里的信号（抽取阶段模型把技术
+    整理进了 `tech`），模型路径的命中数就会系统性偏少。
+
     映射不上 → 丢掉（模型编的）。
-    映射上了但原文里命中不了 → 丢掉（模型眼花了）。
+    映射上了但证据文本里命中不了 → 丢掉（模型眼花了）。
     """
-    nq = normalize_for_match(quote)
+    nq = normalize_for_match(haystack)
     terms = query_terms(nq)
 
     kept: List[str] = []
@@ -2330,7 +2414,7 @@ def validate_citations(
             })
             continue
 
-        quote = by_code[item.ev_code].evidence.raw_quote
+        quote = evidence_haystack(by_code[item.ev_code].evidence)
         kept, lost = map_signals(item.hit_signals, requirement_signals, quote)
         for raw in lost:
             dropped.append({
@@ -2391,14 +2475,14 @@ def reconcile(
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/test_model_judging.py -q
 ```
-Expected: PASS（10 + 16 = 26 条）
+Expected: PASS（37 + 16 + 3 = 56 条）
 
 - [ ] **Step 5: 跑全量测试**
 
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 373 条
+Expected: PASS —— 439 条
 
 - [ ] **Step 6: 提交**
 
@@ -2774,7 +2858,7 @@ Expected: PASS（26 + 8 = 34 条）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 381 条
+Expected: PASS —— 447 条
 
 - [ ] **Step 6: 提交**
 
@@ -3036,7 +3120,7 @@ Expected: PASS（34 + 6 = 40 条）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 387 条
+Expected: PASS —— 453 条
 
 - [ ] **Step 6: 提交**
 
@@ -3325,7 +3409,7 @@ Expected: PASS（原有条数 + 4）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 391 条
+Expected: PASS —— 457 条
 
 - [ ] **Step 6: 提交**
 
@@ -3857,7 +3941,7 @@ class TestPerItemModelJudging:
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 395 条
+Expected: PASS —— 461 条
 
 - [ ] **Step 11: 提交**
 
@@ -3984,7 +4068,7 @@ PRD §性能与成本：「单任务模型调用超过 **40** 次时，**该次�
   ```bash
   cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
   ```
-  Expected: PASS —— 395 + 5 = 400 条
+  Expected: PASS —— 461 + 5 = 466 条
 
 - [ ] **Step 7: 提交**
 
@@ -4063,6 +4147,15 @@ cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/l
 
 **对照基线**（纯计算版本）：分数 68.08、要求 21 条。
 
+> ⚠️ **68.08 是「删兜底之前」的基线。** Task 5 修复轮（`6f783ed`）删掉了
+> `match_evidence` 里的能力名裸子串兜底与要求原文兜底 ——
+> 「唯一命中靠兜底」的要求会从「部分满足」掉到「简历未证明」。
+> **真跑前必须先在当前代码上重测一遍纯计算基线**，拿模型路径跟**新基线**比。
+> 与 68.08 的差要拆成两段解释：
+> ① 删兜底带来的收紧（哪些要求从「部分满足」掉到了「简历未证明」）、
+> ② 模型判定本身与纯计算的差异（哪些证据模型否决了、哪些信号模型没报）。
+> **不要把两段混在一个差值里。**
+
 **如果调用次数超过 60**：说明预算被吃满了，逐项判定会开始退回纯计算。
 看 `meter.to_dict()` 里的 `calls` 与 `near_budget`。
 按 PRD §成本预算，长 JD（N=21）的预期是 47~51 次 ——
@@ -4127,7 +4220,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 全部 10 个任务做完之后，下面每一条都要成立：
 
-- [ ] `cd backend && .venv/Scripts/python.exe -m pytest tests/ -q` → 全绿（400 条）
+- [ ] `cd backend && .venv/Scripts/python.exe -m pytest tests/ -q` → 全绿（约 466 条）
 - [ ] `cd frontend && npx vitest run` → 32 passed
 - [ ] `cd frontend && npx vue-tsc --noEmit` → 0 错
 - [ ] `cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/live_run.py` → 跑通，调用次数 < 60，耗时 < 90 秒
@@ -4149,6 +4242,8 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 | 证据归属从字符串匹配改成模型裁决 | 分数可能变高（模型能剔掉「技能栏列过」这种假证据），也可能变低（模型判得太严） |
 | 相似召回进候选集 | 原来直接判未证明的条目，现在有机会被模型救回来 —— 覆盖度会上升 |
 | 门槛项也走一次模型调用 | 调用数 +（门槛项条数） |
+| 删掉两条匹配兜底（Task 5 修复轮 `6f783ed`） | 分数可能变**低** —— 「唯一命中靠兜底」的要求从「部分满足」掉到「简历未证明」（`judge_requirement` 里 `if not matched: return _unproven_outcome(...)` 那个短路）。假阳性同时消失（`Go` 不再命中 `Golang`） |
 
-**这四条都会改分数。** 真跑完必须把新分数与基线（68.08）摆出来对比，
-并解释差异来自哪一条 —— 不能只说「分数变了」。
+**这五条都会改分数。** 真跑完必须把新分数与基线摆出来对比，
+并解释差异来自哪几条 —— 不能只说「分数变了」。
+**基线本身要先重测**（68.08 是删兜底之前的，见 Task 11 Step 2 的警告）。

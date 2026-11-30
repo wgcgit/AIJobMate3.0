@@ -569,6 +569,10 @@ B: state/score now = 简历未证明 None
 C: state/score = 满足 4 2        # 正常命中，未受影响
 ```
 
+> ⚠️ 上面 C 组是**多信号**夹具（命中 2 个信号 → 满足 4 分），
+> 与下面新表最后一行「正常命中（`signals=["Java"]`）→ 部分满足 / 2」**不是同一个夹具**
+> —— 一个命中 2 个信号、一个命中 1 个。相邻出现容易以为前后打架，不是矛盾。
+
 #### 影响有多大 —— **按实测重写（第二轮更正）**
 
 > **更正声明**：上一版这一节写的是
@@ -673,6 +677,8 @@ C: state/score = 满足 4 2        # 正常命中，未受影响
 - `backend/tests/test_judging.py` —— 新增 `TestHitSignalsStayInsideUniverse`（5 条）。
 - `backend/tests/test_model_judging.py` —— 新增 6 个测试类（16 条）；`_cand()` 夹具加
   `action`/`tech` kwarg。
+  （**以上是第一轮修复的数字。第二轮又加了 3 条**：两条补成「正例上也咬合」的子集断言、
+  一条钉住重复 `ev_code` 的 `hit_signals` 字段。全量从 438 → **439 passed**。）
 
 **未触碰**：`backend/app/api/v1/analysis.py`、`backend/app/services/persistence.py`、
 `backend/exp/`、`frontend/`、`docs/superpowers/plans/`。
@@ -703,6 +709,7 @@ C: state/score = 满足 4 2        # 正常命中，未受影响
 - **版本已 bump**：提示词正文改了，`JUDGING_PROMPT_VERSION` 同步到 `v3`。
 - **提交纪律**：只 `git add` 本单四个文件（未用 `git add -A`）；
   `git diff --cached --name-only` 只有这四个；
+  （第二轮是 **5 个文件** —— 多了两份报告的更正，用 `git add -f` 指定路径加的。）
   敏感文件扫描 `git diff --cached --name-only | grep -iE "\.env$|\.key|\.pem|shots/|\.png$"` 无输出。
   另有会话同时在改 `docs/superpowers/plans/` 与 `frontend/`，**未暂存、未提交**。
 - **未越界**：只改了修复单点名的四个文件；未改 `anchors.py` / `scoring.py` /
@@ -722,7 +729,7 @@ C: state/score = 满足 4 2        # 正常命中，未受影响
    它是满足「公开两元组签名不许改」与「原因要可区分」两条约束的最小手段，
    映射逻辑仍只有一份。计划 Task 6 的 `validate_citations` 调用点不受影响。
 3. **报告数字会漂**：本仓库另有会话在同时改动，全量条数每次都可能不同。
-   本报告记的是实际输出（基线 417 / 修复后 438）。
+   本报告记的是实际输出（基线 417 / 第一轮修复后 438 / 第二轮修复后 **439**）。
 4. **停机报告条件均未触发**：`test_match_by_capability_name` 删掉兜底后仍绿；
    本单开工时目标四个文件上**没有**别人未提交的改动（`git status` 干净）。
 5. `map_signals` 的公开返回形状里 `lost` 仍只是「模型原话」列表，

@@ -591,7 +591,8 @@ C: state/score = 满足 4 2        # 正常命中，未受影响
 ## 第二轮修复
 
 修复单：`.superpowers/sdd/task-5-fix2-brief.md`
-完整报告：`.superpowers/sdd/task-5-fix2-report.md`（副本：`.superpowers/sdd/task-5-fix-report-2.md`）
+完整报告就在**本文件**下面这一节（`## 第二轮修复`）。
+（原先这里引用的 `task-5-fix2-report.md` / `task-5-fix-report-2.md` 是两份独立草稿，`.superpowers/sdd/.gitignore` 是 `*`，**它们没有入库** —— 仓库里点进去是 404，所以改成指向本文件。）
 
 **这一轮没有改判定逻辑。** 上一轮的 5 Important + 5 Minor 全部真修且经复审者独立变异验证。
 本轮只处理**报告层的影响面更正**与**两处测试/代码的小缺口**。
