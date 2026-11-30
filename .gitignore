@@ -33,3 +33,13 @@ Thumbs.db
 
 # 真机验的截图产物（exp/check_layout.mjs、exp/verify_ui.mjs 生成的）
 frontend/exp/shots/
+
+# e2e 产物（可重新生成，不入库）
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/.playwright/
+frontend/e2e/.seed.json
+
+# 用例清单生成器的中间产物（可重新生成，不入库）
+tools/.cache/
