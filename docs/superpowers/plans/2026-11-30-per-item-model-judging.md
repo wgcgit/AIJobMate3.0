@@ -44,6 +44,8 @@
 | `backend/app/services/llm.py` 改 | `CallMeter` 加锁；新增 `try_call()` / `record_usage()` / `record_cached()`；新增 `high_cost` 属性（阈值 40） |
 | `backend/app/services/stability.py` 改 | `run_stability` 支持复用基线轮次 + 采样轮回调模型 |
 | `backend/app/services/analysis.py` 改 | 接线：并行逐项判定、降级阶梯、`high_cost` 阈值 |
+| `backend/app/services/persistence.py` 改 | `is_rerun_cache_hit`：PRD「超 40 次的评分不写缓存」 |
+| `backend/app/api/v1/analysis.py` 改 | 重跑窗口改用 `is_rerun_cache_hit` |
 | `backend/app/core/config.py` 改 | 新增 `PER_ITEM_MODEL_JUDGING` 开关 |
 | `backend/exp/stub_judging.py` **新建** | 「表现良好」的模型桩：按提示词内容造回复。单元测试与 e2e 桩服务共用 |
 | `backend/exp/stub_fixtures.py` 改 | `chat_payload_for` 增加 judging 分支 |
@@ -52,6 +54,7 @@
 | `backend/tests/test_model_judging.py` **新建** | 模型层：解析、四道校验、对账、兜底、并行 |
 | `backend/tests/test_judging.py` 改 | 补并集口径与候选集的断言 |
 | `backend/tests/test_llm_meter.py` 改 | 并发计数、`high_cost` 阈值 |
+| `backend/tests/test_persistence.py` **新建** | 重跑窗口的缓存命中判定（`high_cost` 不算命中） |
 | `backend/tests/test_stability.py` 改 | 基线轮复用 + 采样轮回调 |
 | `backend/tests/test_pipeline.py` 改 | 假 LLM 认 judging 阶段；端到端接线 + 降级 |
 | `backend/tests/test_prd_acceptance.py` 改 | 假 LLM 认 judging 阶段（否则 14 条验收会挂） |
@@ -59,7 +62,7 @@
 | `docs/V3.1-测试用例.md` 改 | 把 J1–J21 标成已实现 |
 | `docs/V3.1-交付状态.md` 改 | §7 D 结项 |
 
-**依赖顺序：** Task 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10。Task 4–6 是 `model_judging.py` 内部的递进。
+**依赖顺序：** Task 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10 → 11。Task 4–6 是 `model_judging.py` 内部的递进。
 
 ---
 
@@ -1511,7 +1514,7 @@ Expected: PASS（8 + 6 = 14 条）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 315 条
+Expected: PASS —— 347 条
 
 - [ ] **Step 7: 提交**
 
@@ -1611,6 +1614,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.services.model_judging import (  # noqa: E402
     ModelEvidence,
     ModelJudgement,
+    build_judge_prompt,
     parse_judge_response,
 )
 
@@ -1708,6 +1712,49 @@ class TestParseJudgeResponse:
         })
         assert m.verdict == "简历未证明"
         assert m.score is None
+
+
+class TestBuildJudgePrompt:
+    """提示词里给模型的信号，必须与纯计算路径同一份。"""
+
+    def test_prompt_lists_the_whole_signal_universe(self):
+        """门槛信号与能力名也要列进去。
+
+        校验那一步映射回的是 `effective_signals(requirement)`。
+        提示词若只列 `requirement.signals`，模型就看不到门槛信号与能力名 ——
+        模型路径能命中的信号比纯计算路径少，
+        「模型判的」和「降级判的」命中数就会不同：那不是降级，是换了一套口径。
+        """
+        from app.services.judging import effective_signals
+        from app.services.structuring import StructuredRequirement
+
+        req = StructuredRequirement(
+            req_code="R03",
+            text="本科及以上学历，熟悉 Java 后端开发",
+            level="P1",
+            paragraph="要求段",
+            wording="熟悉 Java 后端开发",
+            is_gate=True,
+            gate_rule={"required_signals": ["本科及以上"]},
+            capability="后端开发",
+            signals=["Java"],
+        )
+        prompt = build_judge_prompt(req, [])
+
+        for signal in effective_signals(req):
+            assert signal in prompt, f"提示词里少了信号 {signal}"
+
+    def test_prompt_says_candidates_are_the_whole_scope(self):
+        """模型只能在候选集里挑 —— 提示词必须把这句话说明白。"""
+        from app.services.structuring import StructuredRequirement
+
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 Java", level="P1",
+            paragraph="要求段", wording="熟悉 Java",
+        )
+        prompt = build_judge_prompt(req, [])
+        assert "候选证据" in prompt
+        assert "范围之外" in prompt
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
@@ -1747,7 +1794,7 @@ PRD §三态判定：
 from dataclasses import dataclass, field
 from typing import Any, List, Optional, Sequence, Tuple
 
-from app.services.judging import MatchedEvidence
+from app.services.judging import MatchedEvidence, effective_signals
 from app.services.structuring import StructuredRequirement
 
 # 提示词版本 —— 改了提示词就要 bump，落库时能追溯
@@ -1799,7 +1846,13 @@ def build_judge_prompt(
     if requirement.is_gate and requirement.gate_rule:
         lines.append(f"硬性门槛规则：{requirement.gate_rule}")
 
-    signals = list(requirement.signals or [])
+    # **信号全集必须与纯计算路径同一份。**
+    # 校验那一步（Task 5）映射回的是 `effective_signals(requirement)`
+    # —— 门槛要求多出 `gate_rule.required_signals`，普通要求多出 `capability`。
+    # 这里若只列 `requirement.signals`，模型就看不到这些词，
+    # 于是模型路径能命中的信号比纯计算路径少 ——
+    # 「模型判的」和「降级判的」命中数会不同：那不是降级，是换了一套口径。
+    signals = effective_signals(requirement)
     lines.append("")
     lines.append("【需要被证明的信号】")
     lines.append("、".join(signals) if signals else "（无）")
@@ -1924,14 +1977,14 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/test_model_judging.py -q
 ```
-Expected: PASS（10 条）
+Expected: PASS（12 条）
 
 - [ ] **Step 5: 跑全量测试**
 
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 325 条
+Expected: PASS —— 359 条
 
 - [ ] **Step 6: 提交**
 
@@ -2345,7 +2398,7 @@ Expected: PASS（10 + 16 = 26 条）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 341 条
+Expected: PASS —— 373 条
 
 - [ ] **Step 6: 提交**
 
@@ -2721,7 +2774,7 @@ Expected: PASS（26 + 8 = 34 条）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 349 条
+Expected: PASS —— 381 条
 
 - [ ] **Step 6: 提交**
 
@@ -2983,7 +3036,7 @@ Expected: PASS（34 + 6 = 40 条）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 355 条
+Expected: PASS —— 387 条
 
 - [ ] **Step 6: 提交**
 
@@ -3272,7 +3325,7 @@ Expected: PASS（原有条数 + 4）
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 359 条
+Expected: PASS —— 391 条
 
 - [ ] **Step 6: 提交**
 
@@ -3804,7 +3857,7 @@ class TestPerItemModelJudging:
 ```bash
 cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
 ```
-Expected: PASS —— 363 条
+Expected: PASS —— 395 条
 
 - [ ] **Step 11: 提交**
 
@@ -3836,7 +3889,108 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 ---
 
-## Task 10: 真跑验收与文档同步
+## Task 10: `high_cost` 的评分不写缓存（PRD §性能与成本）
+
+**Files:**
+- Modify: `backend/app/services/persistence.py`
+- Modify: `backend/app/api/v1/analysis.py`
+- New: `backend/tests/test_persistence.py`
+
+**背景（实现者必读）：**
+
+PRD §性能与成本：「单任务模型调用超过 **40** 次时，**该次评分不写缓存**，
+并在报告快照中标记 `high_cost=true`」。
+
+「标记 `high_cost=true`」那半边 Task 3 已经做完
+（`persistence.py` 写快照时带上 `high_cost`）。
+**「不写缓存」那半边还空着。**
+
+- **改之前**：逐项判定上线之前，一次分析大约 10 次调用（结构化 2 + 证据抽取 8），
+  永远到不了 40 次 —— 这条 clause 是死的。
+- **改之后**：长 JD（21 条要求）逐项判定一次要 40~50 次调用，
+  这条 clause 第一次真的能触发。
+
+现在的实际行为：`backend/app/api/v1/analysis.py:135-159` 的重跑窗口
+把窗口内的任何一份快照都当成缓存命中直接返回（`cached=True`），
+**不看 `high_cost`**。于是一个花了 45 次调用跑出来的评分，
+下一次同样的输入会被当成缓存直接返回 —— 与 PRD 相反。
+
+> 设计文档（`docs/superpowers/specs/2026-11-30-per-item-model-judging-design.md:279-287`）
+> 推迟过缓存这摊，理由是「整张缓存表还没接过读写」。
+> 但重跑窗口这条路径**是接过的** —— 推迟的理由盖不住它。
+
+**做法：加一个纯函数判断「这份快照算不算缓存命中」**，放在 `persistence.py`
+（快照归它管）。纯函数不碰数据库 —— 这样不用建数据库测试基座就能测。
+
+- [ ] **Step 1: 先写测试**（新建 `backend/tests/test_persistence.py`）
+
+  用 `types.SimpleNamespace(created_at=..., high_cost=...)` 造假快照，
+  覆盖：
+
+  | 情形 | 期望 |
+  |---|---|
+  | 窗口内、`high_cost=0` | 命中 |
+  | 窗口内、`high_cost=1` | **不命中**（PRD 的核心一条） |
+  | 窗口外 | 不命中 |
+  | `snapshot is None` | 不命中 |
+  | `created_at is None` | 不命中（老快照没时间戳） |
+
+- [ ] **Step 2: 跑测试，确认红**
+
+  ```bash
+  cd backend && .venv/Scripts/python.exe -m pytest tests/test_persistence.py -q
+  ```
+  Expected: FAIL —— 函数还不存在。
+
+- [ ] **Step 3: 实现 `is_rerun_cache_hit`**（`persistence.py`）
+
+  ```python
+  def is_rerun_cache_hit(snapshot, window_start: float) -> bool:
+      """这份快照能不能当缓存直接返回。
+
+      PRD §性能与成本：单次评分调用超过 40 次（`high_cost`）时，
+      **该次评分不写缓存** —— 所以这种快照不进缓存命中，
+      下次同样的输入要重新算。
+
+      报告快照本身照写（PRD 要求它带上 `high_cost=true` 标记），
+      只是不再被当成缓存命中直接返回。
+      """
+      if snapshot is None:
+          return False
+      created = snapshot.created_at
+      created_ts = created.timestamp() if created else 0
+      if created_ts < window_start:
+          return False
+      if getattr(snapshot, "high_cost", 0):
+          return False
+      return True
+  ```
+
+- [ ] **Step 4: 跑测试，确认绿**
+
+  ```bash
+  cd backend && .venv/Scripts/python.exe -m pytest tests/test_persistence.py -q
+  ```
+  Expected: PASS
+
+- [ ] **Step 5: 接进 API**（`backend/app/api/v1/analysis.py`）
+
+  把现在那段窗口判断换成调用 `is_rerun_cache_hit(existing, window_start)`。
+  **查询本身不动**（仍然取最新一份快照）—— 保持「最新优先」的既有语义，
+  只是最新那份如果是 `high_cost` 就不算缓存命中，下次重新算。
+
+- [ ] **Step 6: 跑全量测试**
+
+  ```bash
+  cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
+  ```
+  Expected: PASS —— 395 + 5 = 400 条
+
+- [ ] **Step 7: 提交**
+
+---
+
+## Task 11: 真跑验收与文档同步
 
 **Files:**
 - Modify: `backend/exp/live_run.py`
@@ -3973,7 +4127,7 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 全部 10 个任务做完之后，下面每一条都要成立：
 
-- [ ] `cd backend && .venv/Scripts/python.exe -m pytest tests/ -q` → 全绿（363 条）
+- [ ] `cd backend && .venv/Scripts/python.exe -m pytest tests/ -q` → 全绿（400 条）
 - [ ] `cd frontend && npx vitest run` → 32 passed
 - [ ] `cd frontend && npx vue-tsc --noEmit` → 0 错
 - [ ] `cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/live_run.py` → 跑通，调用次数 < 60，耗时 < 90 秒
