@@ -10,8 +10,12 @@
 那是下一层（用 `vocabulary.signal_matches`）的事，不在本层。
 """
 
+import json
 import os
+import re
 import sys
+import threading
+import time
 
 import pytest
 
@@ -25,7 +29,7 @@ from app.services.judging import (  # noqa: E402
     evidence_haystack,
     match_evidence,
 )
-from app.services.llm import CallMeter, LLMTimeout  # noqa: E402
+from app.services.llm import CallMeter, LLMClient, LLMTimeout  # noqa: E402
 from app.services.model_judging import (  # noqa: E402
     DROP_REASON_NOT_IN_EVIDENCE,
     DROP_REASON_NOT_IN_UNIVERSE,
@@ -35,6 +39,7 @@ from app.services.model_judging import (  # noqa: E402
     ModelEvidence,
     ModelJudgement,
     build_judge_prompt,
+    judge_many_with_model,
     judge_requirement_with_model,
     map_signals,
     parse_judge_response,
@@ -1670,3 +1675,445 @@ class TestRealFailureTypesPropagate:
     @staticmethod
     def _evs():
         return [_cand(quant="P99 从 800ms 降到 120ms").evidence]
+
+
+# ---------------------------------------------------------------- 并行执行器
+#
+# Task 7 的两条硬约束：
+#
+# 1. **逐项判定每项一次调用，不合并。** 21 条要求就是 21 次调用。
+#    并发只是让它们同时跑 —— 把多条要求塞进一次调用是降级，不许。
+# 2. **单条失败不拖垮整次评分** —— 失败的那条退回纯计算，
+#    失败说明单独返回，由调用方决定要不要标 degraded。
+#
+# **用真的 `LLMClient` 跑**（只把 OpenAI 客户端打桩）——
+# 假 LLM 自己实现计量，于是「并发下计数会不会丢」根本测不到生产代码那一层。
+
+
+class _StubUsage:
+    prompt_tokens = 3
+    completion_tokens = 2
+
+
+class _StubMessage:
+    def __init__(self, content):
+        self.content = content
+
+
+class _StubChoice:
+    def __init__(self, content):
+        self.message = _StubMessage(content)
+
+
+class _StubResponse:
+    def __init__(self, content):
+        self.choices = [_StubChoice(content)]
+        self.usage = _StubUsage()
+
+
+class _StubEmbeddings:
+    """**判定路径不许走 embedding。** 走了就炸 —— 这是断言，不是模拟。"""
+
+    def __init__(self):
+        self.calls = 0
+
+    def create(self, **kwargs):
+        self.calls += 1
+        raise AssertionError("判定路径不许走 embedding")
+
+
+_REQ_CODE_RE = re.compile(r"编号：(R\d+)")
+
+
+def _req_code_of(content: str) -> str:
+    match = _REQ_CODE_RE.search(content)
+    return match.group(1) if match else ""
+
+
+class _StubCompletions:
+    """按提示词里的要求编号返回 JSON；对指定编号抛异常。
+
+    记下每次调用看到的要求编号与提示词里的编号个数 ——
+    「一次调用只判一条要求」这件事要能从这里查出来。
+    """
+
+    def __init__(self, payload_for, fail_codes=(), delay=0.02):
+        self.payload_for = payload_for
+        self.fail_codes = set(fail_codes)
+        self.delay = delay
+        self.lock = threading.Lock()
+        self.calls = 0
+        self.active = 0
+        self.peak = 0
+        self.seen_codes = []
+        self.req_counts = []
+        self.embeddings = _StubEmbeddings()
+
+    def create(self, **kwargs):
+        content = kwargs["messages"][0]["content"]
+        code = _req_code_of(content)
+        with self.lock:
+            self.calls += 1
+            self.active += 1
+            self.peak = max(self.peak, self.active)
+            self.seen_codes.append(code)
+            self.req_counts.append(content.count("编号："))
+        try:
+            time.sleep(self.delay)
+            if code in self.fail_codes:
+                raise RuntimeError("这一条挂了")
+            payload = json.dumps(self.payload_for(code), ensure_ascii=False)
+            return _StubResponse(payload)
+        finally:
+            with self.lock:
+                self.active -= 1
+
+
+def _make_llm(monkeypatch, payload_for, fail_codes=(), delay=0.02, meter=None):
+    """造一个真的 `LLMClient`，只把 OpenAI 客户端换成桩。"""
+    comp = _StubCompletions(payload_for, fail_codes, delay)
+
+    class _StubOpenAI:
+        def __init__(self, **kwargs):
+            self.chat = type("_Chat", (), {"completions": comp})()
+            self.embeddings = comp.embeddings
+
+    monkeypatch.setattr("app.services.llm.OpenAI", _StubOpenAI)
+    client = LLMClient(meter=meter or CallMeter(budget=200, warn_at=150))
+    return client, comp
+
+
+class _NonAtomicMeter(CallMeter):
+    """**故意非原子**的计量器 —— 检查在锁外，自增也在锁外。
+
+    用来做变异检查：同一条断言（`meter.calls == N`）在这把计量器下
+    必须失败 —— 否则那条断言对「检查与计数是否在同一个临界区」毫无敏感性。
+
+    两种坏处都会露出来：
+    - **丢计数**：`self.calls = current + 1` 是读-改-写，N 个线程同时读到
+      同一个旧值 → 最终计数远小于 N。
+    - **超发**：预算检查在锁外 → N 个线程同时看到「还有余额」→
+      放行数超过预算。
+    """
+
+    def __init__(self, *args, barrier=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.barrier = barrier
+
+    def try_call(self) -> bool:
+        if self.barrier is not None:
+            self.barrier.wait(timeout=10)
+        current = self.calls          # 锁外读
+        time.sleep(0.02)              # 撑开「检查→计数」的窗口
+        if current >= self.budget:
+            self._refused = True
+            return False
+        self.calls = current + 1      # 锁外写 → 丢更新
+        return True
+
+
+def _reqs(n=6):
+    return [
+        StructuredRequirement(
+            req_code=f"R{i:02d}", text="熟悉 Java 开发", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=["Java", "Spring"], rubric={},
+        )
+        for i in range(1, n + 1)
+    ]
+
+
+def _java_evs():
+    return [_cand("E01", quote="使用 Java 与 Spring Cloud 开发订单系统").evidence]
+
+
+def _java_payload(code):
+    """模型对每条要求都认下 E01 的两项信号。"""
+    return {
+        "evidence": [
+            {"ev_code": "E01", "counts": True,
+             "hit_signals": ["Java", "Spring"], "why": "主导过"},
+        ],
+        "reasoning": "简历里主导过 Java 与 Spring Cloud 开发订单系统",
+        "verdict": "满足", "score": 5,
+    }
+
+
+class TestJudgeManyWithModel:
+    """并行执行器 —— 逐项判定，每项一次调用，并发跑。"""
+
+    def test_all_items_judged(self, monkeypatch):
+        llm, _comp = _make_llm(monkeypatch, _java_payload)
+        outs, failures = judge_many_with_model(_reqs(), _java_evs(), llm)
+        assert len(outs) == 6
+        assert failures == []
+
+    def test_order_is_preserved(self, monkeypatch):
+        """并发跑完，**结果顺序必须与要求顺序一致**。
+
+        顺序错乱会让报告里的条目与检索轨迹对不上号。
+        """
+        llm, _comp = _make_llm(monkeypatch, _java_payload)
+        outs, _failures = judge_many_with_model(_reqs(4), _java_evs(), llm)
+        assert [o.req_code for o in outs] == ["R01", "R02", "R03", "R04"]
+
+    def test_one_call_per_requirement(self, monkeypatch):
+        """**逐项判定每项一次调用，不合并。**
+
+        PRD §性能与成本明写「逐项判定每项一次调用，不合并」——
+        「不许合并逐项判定调用来降级」是全局约束。
+
+        两条断言：
+        - 调用次数 == 要求条数（多了就是重复调，少了就是合并了）
+        - **每次调用只看一条要求**（提示词里只出现一个「编号：」）
+        """
+        llm, comp = _make_llm(monkeypatch, _java_payload)
+        reqs = _reqs(6)
+        judge_many_with_model(reqs, _java_evs(), llm)
+
+        assert comp.calls == 6, "调用次数必须与要求条数一致"
+        assert llm.meter.calls == 6, "计量器记的次数也必须一致"
+        assert sorted(comp.seen_codes) == ["R01", "R02", "R03", "R04", "R05", "R06"]
+        assert set(comp.req_counts) == {1}, "一次调用里出现了多条要求 —— 那就是合并了"
+
+    def test_calls_run_in_parallel(self, monkeypatch):
+        """延迟取决于最慢的单次调用，不是调用总数。"""
+        llm, comp = _make_llm(monkeypatch, _java_payload, delay=0.05)
+        judge_many_with_model(_reqs(8), _java_evs(), llm, max_workers=8)
+        assert comp.peak > 1, "没有并发 —— 逐项判定是串行跑的"
+
+    def test_progress_is_reported(self, monkeypatch):
+        llm, _comp = _make_llm(monkeypatch, _java_payload)
+        seen = []
+        judge_many_with_model(
+            _reqs(4), _java_evs(), llm,
+            on_progress=lambda d, t: seen.append((d, t)))
+        assert seen
+        assert seen[-1] == (4, 4)
+
+    def test_progress_runs_on_the_main_thread(self, monkeypatch):
+        """进度回调必须留在主线程 —— API 层那层要写数据库。"""
+        llm, _comp = _make_llm(monkeypatch, _java_payload)
+        main = threading.current_thread()
+        seen_threads = []
+        judge_many_with_model(
+            _reqs(4), _java_evs(), llm,
+            on_progress=lambda d, t: seen_threads.append(threading.current_thread()))
+        assert seen_threads
+        assert all(t is main for t in seen_threads)
+
+    def test_one_failure_falls_back_to_pure(self, monkeypatch):
+        """一条失败 → 那条退回纯计算，其余照常。"""
+        llm, _comp = _make_llm(monkeypatch, _java_payload, fail_codes={"R02"})
+        outs, failures = judge_many_with_model(_reqs(), _java_evs(), llm)
+
+        assert len(outs) == 6
+        assert len(failures) == 1
+        assert "R02" in failures[0]
+
+        by_code = {o.req_code: o for o in outs}
+        # 失败的那条走的是纯计算：轨迹里没有模型的裁决
+        failed = by_code["R02"]
+        assert not (failed.search_trace or {}).get("model_verdict")
+        # 其余照常走模型路径
+        assert (by_code["R01"].search_trace or {})["model_verdict"] == "满足"
+
+    def test_failure_entry_is_readable(self, monkeypatch):
+        """失败说明要带**要求编号**与**异常原因**，且不能是整个 traceback。
+
+        Task 9 会把它写进报告的 notes —— 用户要看到「哪几条是降级判的、
+        为什么降级」。
+        """
+        llm, _comp = _make_llm(monkeypatch, _java_payload, fail_codes={"R02"})
+        _outs, failures = judge_many_with_model(_reqs(), _java_evs(), llm)
+
+        assert len(failures) == 1
+        entry = failures[0]
+        assert "R02" in entry
+        assert "这一条挂了" in entry, "失败说明里要有异常原因"
+        assert "Traceback" not in entry, "不许把整个 traceback 塞进报告"
+        assert "\n" not in entry
+
+    def test_failure_entries_are_ordered_by_requirement(self, monkeypatch):
+        """多条失败时，失败说明按要求顺序排 —— 报告里读起来才稳定。"""
+        llm, _comp = _make_llm(
+            monkeypatch, _java_payload, fail_codes={"R03", "R01", "R05"})
+        _outs, failures = judge_many_with_model(_reqs(), _java_evs(), llm)
+        assert [f.split("：")[0] for f in failures] == ["R01", "R03", "R05"]
+
+    def test_empty_requirements_returns_nothing(self, monkeypatch):
+        llm, comp = _make_llm(monkeypatch, _java_payload)
+        outs, failures = judge_many_with_model([], _java_evs(), llm)
+        assert outs == []
+        assert failures == []
+        assert comp.calls == 0
+
+    def test_judging_never_calls_embedding(self, monkeypatch):
+        """判定路径**不走 embedding** —— `_embedding_cache` 是普通 dict，
+        并发下读它没问题，但它压根不该被这条路径碰到。
+
+        这不是「看名字猜」：桩里的 `embeddings.create` 会抛，
+        再加上计数器，直接把「没走过」钉住。
+        """
+        llm, comp = _make_llm(monkeypatch, _java_payload)
+        judge_many_with_model(_reqs(4), _java_evs(), llm)
+
+        assert comp.embeddings.calls == 0
+        assert llm._embedding_cache == {}
+        assert llm.meter.cached == 0
+
+
+class TestConcurrentMeterIsAtomic:
+    """**并发下计量不能丢、预算不能被超发。**
+
+    生产代码那一层是 `CallMeter.try_call()` ——
+    「检查预算 + 计数」在同一个临界区里。
+    这几条用例把这件事钉住：真的 `LLMClient` + 真的 `CallMeter`，
+    N 条要求并发判定。
+    """
+
+    def test_every_call_is_counted_exactly_once(self, monkeypatch):
+        """N 条要求并发判定 → 计量器恰好记 N 次（不多不少）。"""
+        n = 12
+        llm, comp = _make_llm(monkeypatch, _java_payload, delay=0.02)
+        outs, failures = judge_many_with_model(
+            _reqs(n), _java_evs(), llm, max_workers=8)
+
+        assert len(outs) == n
+        assert failures == []
+        assert llm.meter.calls == n
+        assert comp.calls == n
+
+    def test_failed_items_fall_back_and_the_rest_keep_going(self, monkeypatch):
+        """抛异常的那几条走兜底、其余照常。
+
+        注意计量：失败的调用**也占了名额**（`try_call` 在发请求之前），
+        所以总次数仍是 N —— 不是 N - 失败数。
+        """
+        n = 10
+        llm, comp = _make_llm(
+            monkeypatch, _java_payload, fail_codes={"R03", "R07"}, delay=0.02)
+        outs, failures = judge_many_with_model(
+            _reqs(n), _java_evs(), llm, max_workers=8)
+
+        assert len(outs) == n
+        assert len(failures) == 2
+        assert llm.meter.calls == n
+        assert comp.calls == n
+
+        by_code = {o.req_code: o for o in outs}
+        for code in ("R03", "R07"):
+            assert not (by_code[code].search_trace or {}).get("model_verdict")
+        assert (by_code["R01"].search_trace or {})["model_verdict"] == "满足"
+
+    def test_budget_exhaustion_degrades_only_the_rest(self, monkeypatch):
+        """预算用完 → 后面的几条退回纯计算并记进失败说明。
+
+        预算检查与计数在同一个临界区 → 恰好放行 `budget` 次。
+        """
+        n, budget = 8, 3
+        llm, _comp = _make_llm(
+            monkeypatch, _java_payload, delay=0.02,
+            meter=CallMeter(budget=budget, warn_at=budget))
+        outs, failures = judge_many_with_model(
+            _reqs(n), _java_evs(), llm, max_workers=8)
+
+        assert len(outs) == n
+        assert llm.meter.calls == budget
+        assert len(failures) == n - budget
+
+    def test_non_atomic_meter_loses_counts(self, monkeypatch):
+        """**变异检查** —— 换成故意非原子的计量器，同一条断言必须失败。
+
+        这条用例本身是绿的：它断言「非原子计量器下计数对不上」。
+        守住的是**敏感性**：若哪天有人把 `CallMeter` 的锁拆了，
+        上面的用例会红，而这条会告诉你为什么红。
+        """
+        n = 8
+        barrier = threading.Barrier(n)
+        llm, _comp = _make_llm(
+            monkeypatch, _java_payload, delay=0.0,
+            meter=_NonAtomicMeter(budget=200, warn_at=150, barrier=barrier))
+        outs, _failures = judge_many_with_model(
+            _reqs(n), _java_evs(), llm, max_workers=n)
+
+        assert len(outs) == n, "判定本身不该受影响"
+        assert llm.meter.calls != n, (
+            "非原子计量器居然也记准了 N 次 —— 那上面的断言对锁毫无敏感性"
+        )
+
+    def test_non_atomic_meter_over_grants_the_budget(self, monkeypatch):
+        """**变异检查** —— 非原子计量器会把预算放超。
+
+        预算 4、要求 8 条：原子实现恰好放行 4 次，
+        非原子实现里 8 个线程同时看到「还有余额」→ 8 次全放行。
+        """
+        n, budget = 8, 4
+        barrier = threading.Barrier(n)
+        llm, _comp = _make_llm(
+            monkeypatch, _java_payload, delay=0.0,
+            meter=_NonAtomicMeter(budget=budget, warn_at=budget, barrier=barrier))
+        outs, failures = judge_many_with_model(
+            _reqs(n), _java_evs(), llm, max_workers=n)
+
+        assert len(outs) == n
+        assert failures == [], (
+            "预算被超发了 —— 检查预算与计数不在同一个临界区"
+        )
+
+
+class TestPureHitCountUsesUnion:
+    """**`pure_hit_count` 的口径是并集，不是最大值。**
+
+    生产代码：`len({s for m in pure_matched for s in m.hit_signals})`。
+
+    「一条证据命中 Java、另一条命中 Spring」是**命中了 2 项信号**，
+    取最大值会算成 1，把满足判成部分满足 ——
+    `anchors.py` 的模块 docstring 里写着同一句话，两处口径必须一致。
+
+    **为什么单开一条用例**：原来那条用例（一条证据命中 Java + Spring）
+    在并集与 max 下取值相同 —— 把生产代码改成 `max(...)` 测试照样全绿。
+    这里必须让两条证据**各命中一项**，两个口径才分得开。
+    """
+
+    @staticmethod
+    def _run():
+        e1 = _cand("E01", quote="使用 Java 开发订单系统",
+                   quant="P99 从 800ms 降到 120ms")
+        e2 = _cand("E02", quote="使用 Spring Cloud 搭建网关",
+                   quant="接口耗时下降 40%")
+        cands = CandidateSet(strict=[e1, e2], similar=[])
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java"], "why": "用过 Java"},
+                {"ev_code": "E02", "counts": True,
+                 "hit_signals": ["Spring"], "why": "用过 Spring"},
+            ],
+            "reasoning": "两条都算数",
+            "verdict": "满足", "score": 5,
+        }
+        out = judge_requirement_with_model(
+            _req(), cands, [e1.evidence, e2.evidence], _StubLLM(payload))
+        return out, [e1, e2]
+
+    def test_union_counts_two_signals_across_two_evidence(self):
+        out, _cands = self._run()
+        trace = out.search_trace or {}
+        assert trace["pure_hit_count"] == 2, "并集口径：两条证据各命中一项 = 2 项"
+        assert trace["hit_signal_count"] == 2
+
+    def test_max_semantics_would_have_given_one(self):
+        """**变异检查的对照** —— 这里的 max 口径给的是 1。
+
+        把生产代码的 `pure_hit_count` 改成
+        `max(len(m.hit_signals) for m in pure_matched)`，
+        上面那条用例就会红（2 ≠ 1），而原来那条用例照样绿。
+        """
+        from app.services.judging import match_evidence
+
+        matched = match_evidence(_req(), [c.evidence for c in self._run()[1]])
+        assert len(matched) == 2
+        assert max(len(m.hit_signals) for m in matched) == 1
+        assert len({s for m in matched for s in m.hit_signals}) == 2
+

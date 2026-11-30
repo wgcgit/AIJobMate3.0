@@ -32,8 +32,10 @@ PRD §三态判定：
 锚定表落档、对账，四步都在这一层，但**分数始终由锚定表算**。
 """
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from threading import Lock
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.services.anchors import (
     AcceptedEvidence,
@@ -46,11 +48,13 @@ from app.services.judging import (
     CandidateSet,
     JudgementOutcome,
     MatchedEvidence,
+    build_candidates,
     build_missing,
     compose_reason,
     effective_signals,
     evidence_haystack,
     judge_gate,
+    judge_requirement,
     match_evidence,
     sanitize_model_reasoning,
 )
@@ -778,3 +782,113 @@ def judge_requirement_with_model(
             requirement, evidences, matched)
 
     return outcome
+
+
+# ---------------------------------------------------------------- 并行
+
+
+def _describe_failure(exc: BaseException) -> str:
+    """把异常变成一句**人能读**的说明。
+
+    **不要整个 traceback** —— 报告里给用户看的是
+    「哪一条是降级判的、为什么降级」，不是一屏堆栈。
+    异常类型要留着（`LLMBudgetExceeded` 与 `LLMTimeout` 含义完全不同），
+    但它排在后面，不抢正文。
+
+    **长度要截断** —— SDK 的异常消息可能把整个响应体带上，
+    直接写进报告就成了日志倾倒。
+    """
+    detail = " ".join(str(exc).split())
+    kind = type(exc).__name__
+    if len(detail) > 200:
+        detail = detail[:200] + "…"
+    if not detail:
+        return kind
+    return f"{detail}（{kind}）"
+
+
+def judge_many_with_model(
+    requirements: Sequence[StructuredRequirement],
+    evidences: Sequence[EvidenceBlock],
+    llm: LLMClient,
+    required_signals_hit: int = 2,
+    max_workers: int = 8,
+    on_progress: Optional[Callable[[int, int], None]] = None,
+) -> Tuple[List[JudgementOutcome], List[str]]:
+    """并行跑逐项判定。
+
+    PRD §性能与成本：「逐项判定并行执行，延迟取决于最慢的单次调用
+    而非调用总数。」
+
+    **每条要求一次独立调用，不合并。** 并发只是让它们同时跑 ——
+    把多条要求塞进一次调用是降级，不许（全局约束）。
+
+    返回 (判定结果列表, 失败说明列表)。
+    **单条失败不拖垮整次评分** —— 失败的条目退回纯计算。
+
+    失败说明由调用方决定要不要标 degraded（超过半数才标）。
+    每条说明带**要求编号**与**异常原因**（Task 9 会写进报告的 notes）。
+
+    **进度回调留在主线程。** `analysis.py` 的 `report()` 最终要写数据库，
+    从 worker 线程调它会跨线程用会话。所以 worker 只干活，
+    进度由主线程在 `as_completed` 里报。
+
+    **共用一个 `llm` 是安全的** —— 三处都核过：
+
+    - `llm.meter` 是 `CallMeter`，「检查预算 + 计数」在同一个临界区
+      （`try_call` 一把锁到底），并发下不会超预算、不会丢计数。
+    - `llm.client` 是 `OpenAI(...)` 实例，SDK 客户端支持并发请求；
+      `chat_json` 每次只读 `self.client` / `self.model`，不改共享状态。
+    - `llm._embedding_cache` 是普通 dict —— **判定路径不走 embedding**
+      （`judge_requirement_with_model` 只调 `chat_json`），
+      压根碰不到它。
+    """
+    total = len(requirements)
+    if total == 0:
+        return [], []
+
+    # 每个线程只写自己那一个下标 —— 列表元素赋值不会与别的线程打架。
+    outcomes: List[Optional[JudgementOutcome]] = [None] * total
+    failures: List[Tuple[int, str]] = []
+    failures_lock = Lock()
+
+    def work(index: int, requirement: StructuredRequirement) -> None:
+        try:
+            candidates = build_candidates(requirement, evidences)
+            outcomes[index] = judge_requirement_with_model(
+                requirement, candidates, evidences, llm, required_signals_hit)
+        except Exception as exc:  # noqa: BLE001
+            with failures_lock:
+                failures.append((
+                    index,
+                    f"{requirement.req_code}：{_describe_failure(exc)}",
+                ))
+            # 退回纯计算 —— 这一条不能因为模型出问题就变成空白。
+            # 如果连纯计算都炸了，那是真 bug，让它抛出去（整个评分失败，
+            # 比给用户一份缺条目的报告强）。
+            outcomes[index] = judge_requirement(
+                requirement, evidences, required_signals_hit)
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = {
+            pool.submit(work, i, r): i for i, r in enumerate(requirements)
+        }
+        done = 0
+        for fut in as_completed(futures):
+            # work() 内部把「模型失败」兜底成了纯计算；
+            # 但**纯计算自己也炸**时（真 bug），这里会照原样抛出去 ——
+            # 整次评分失败，好过给用户一份缺条目的报告。
+            fut.result()
+            done += 1
+            if on_progress:
+                # **主线程报进度** —— 回调最终要写数据库，
+                # 从 worker 线程调它会跨线程用会话。
+                on_progress(done, total)
+
+    # 失败说明按要求顺序排 —— 并发完成顺序是随机的，
+    # 报告里要能稳定地读出「哪几条降级了」。
+    failures.sort(key=lambda pair: pair[0])
+    return (
+        [o for o in outcomes if o is not None],
+        [text for _index, text in failures],
+    )
