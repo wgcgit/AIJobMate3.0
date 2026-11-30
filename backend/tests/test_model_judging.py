@@ -2586,3 +2586,85 @@ class TestRejectedNoteMatchesTheNumbers:
             "reasoning": "只有一条沾边", "verdict": "部分满足", "score": 1,
         })
         assert "缺少第二个证据信号" not in out.missing
+
+
+class TestFallbackMappingIsOrderIndependent:
+    """Task 12 修复轮第二轮 2.1 —— **兜底路径不许按位置取**。
+
+    模型报了一个**认不出来**的词（如报 "MySQL 数据库"，
+    而信号全集里是 "MySQL建表" / "mysql"）时，
+    映射会退回整份信号全集。
+
+    旧口径是「按全集顺序取第一个相关写法」⇒
+    **信号列表的顺序决定语义**：同一份模型输出，
+    换个信号列表顺序，命中数就从 1 变成 2（状态从「部分满足/2」
+    翻成「满足/4」）。
+
+    现在退回后的挑选也是**顺序无关**的：
+    归一化后长度差最小者，并列按归一化字典序。
+    """
+
+    GROUPS = {
+        "aspects": ["MySQL建表", "索引优化"],
+        "identity": ["MySQL数据库开发", "mysql"],
+    }
+    UNIVERSE = ["MySQL建表", "索引优化", "MySQL数据库开发", "mysql"]
+    HAYSTACK = "使用 MySQL 数据库搭建数据表"
+
+    def _kept(self, universe):
+        kept, dropped = map_signals(
+            ["MySQL建表", "MySQL 数据库"], universe, self.HAYSTACK, self.GROUPS)
+        return kept, dropped
+
+    def _orders(self):
+        """信号全集的几种排法 —— 换顺序结果不许变。"""
+        return [self.UNIVERSE, list(reversed(self.UNIVERSE))]
+
+    def test_shuffling_the_universe_does_not_change_the_result(self):
+        """**换乱信号列表顺序，结果不变。**"""
+        results = [self._kept(u)[0] for u in self._orders()]
+        assert results[0] == results[1], results
+
+    def test_the_same_reported_word_always_maps_to_the_same_canonical(self):
+        """**同一个模型原话永远映射到同一个规范信号。**"""
+        first, _ = self._kept(self.UNIVERSE)
+        for universe in self._orders():
+            again, _ = self._kept(universe)
+            assert again == first, (again, first)
+
+    def test_the_unrecognised_word_is_not_dropped(self):
+        """**不许把「认不出来」变成「直接丢弃」** —— 那会丢信号，
+        命中数会系统性偏少。"""
+        for universe in self._orders():
+            kept, dropped = self._kept(universe)
+            assert kept, "认不出来的词也要落到一个规范写法上"
+            assert dropped == []
+
+    def test_the_canonical_is_the_closest_spelling(self):
+        """挑的是**归一化后长度差最小**的那个写法
+        （`mysql` 5 字 vs 模型原话 9 字；`MySQL数据库开发` 12 字）。"""
+        for universe in self._orders():
+            kept, _ = self._kept(universe)
+            assert "MySQL建表" in kept
+            assert "mysql" not in kept
+
+    def test_a_shuffled_universe_keeps_the_same_hit_count(self):
+        """命中数也不许随信号列表顺序变。"""
+        from app.services.anchors import count_hit_signals
+
+        counts = [count_hit_signals(self._kept(u)[0], self.GROUPS)
+                  for u in self._orders()]
+        assert counts[0] == counts[1], counts
+
+    def test_without_groups_the_result_is_also_order_independent(self):
+        """**没有分组时（老数据）退回全集** —— 退回后也必须顺序无关。
+
+        旧口径在组内取「第一个归一化后逐字相同的信号」：
+        信号全集倒过来，「Redis」与「redis」谁先被取到就变了 ——
+        同一个模型原话映射到两个不同的规范信号。
+        """
+        universe = ["Redis", "Redis集群", "redis", "缓存中间件"]
+        forward, _ = map_signals(["redis"], universe, "使用 redis 做缓存")
+        backward, _ = map_signals(
+            ["redis"], list(reversed(universe)), "使用 redis 做缓存")
+        assert forward == backward, (forward, backward)

@@ -721,8 +721,17 @@ R17 简历里根本没有对应证据（命中 0，简历未证明）—— 两�
 4. **纯计算路径的分数没动**（§4.1）：I1 在这份快照上是沉默修复。
    要证明 I1 在**真实数据**上的收益，得换一个命中集里确实含「既是细项又是身份写法」
    信号的快照再量一次 —— 本轮没有这样的快照。
-5. **词表级重叠的量级沿用控制器给的数**（328 / 1346，223 条「只命中这一项就够判满足」）：
-   本轮**没有重新翻库统计**（控制器已明确不再重复查），
+5. **词表级重叠的量级**（**归属与口径已按第二轮 §9.3 更正** ——
+   原文把两个不同来源的数并排、都写成「控制器给的」，那是错的）：
+   - **328 / 1346** —— **控制器独立复核**的数（只读 DB），
+     口径 =「细项 ∩ (标签名 + 同义词) ≠ ∅」（**精确字符串**）；
+   - **223 条** —— **上一轮评审**的数，口径**更窄**：
+     「**全部** `required_signals` 都在身份组里」；
+   - **286 条** —— **第二轮复审**新发现的数，口径 =
+     「精确不重叠、但**归一化后**才重叠」；
+   - 合计 **614 / 1346（45.6%）**。
+
+   本轮（第一轮）**没有重新翻库统计**（控制器已明确不再重复查），
    全量词表级用例（`TestVocabularyLevelOverlapNeverCrossesTheLine`）
    断言的是**逐条「命中一次 < 2」这个性质**，不是那个统计口径。
 6. **`judge_path` 没有单独渲染**（M3）：它的信息已被既有的降级行
@@ -747,3 +756,348 @@ R17 简历里根本没有对应证据（命中 0，简历未证明）—— 两�
 - 快照 `D:/tmp/aijm11a/snap.json` 全程 `--no-snapshot-write`，
   md5 收尾复核仍为 `4e10235f83695f49d819da2ab6063893`（**未回写**）。
 - 临时脚本全在 `D:/tmp/aijm11a/`，**仓库里没有留任何临时文件**。
+
+---
+
+## 9. 第二轮修复（1 Important + 2 Minor）—— 2026-12-01
+
+> 被审对象：`816aac9`（第一轮修复）+ `de417d3`（复审报告）
+> 派单：`.superpowers/sdd/task-12-fix2-brief.md`
+> （派单把这一节称作「§7」；**本报告的 §7 已被第一轮的「没解决的」占用** ——
+> 为了不出现两个 §7，本节编号取 **§9**。）
+> 全量：**后端 610 passed**（`pytest -q`）/ **前端 43 passed**（`npx vitest run`）
+
+### 9.0 一句话
+
+第一轮把「精确字面重叠」修掉了，但**判重叠用的是精确字符串，
+而匹配层是归一化后比对的** —— 同一份证据同时命中 `Python`（细项）
+与 `python`（同义词），两个不同字符串、归一化后同一个词，
+被算成**两项独立命中**。
+这轮把重叠判定改成**归一化感知**，并把「模型报了个认不出来的词」的兜底路径
+改成**与顺序无关**。
+
+### 9.1 I-A（Important）—— 重叠判定必须归一化感知
+
+**位置**：`backend/app/services/anchors.py::count_hit_signals`
+
+**根因**（两层等价关系不一致）：
+
+| 层 | 比的是什么 |
+|---|---|
+| 匹配层（`vocabulary.signal_matches`） | `normalize_for_match` 之后的**归一化串** |
+| 计数层（第一轮的 `count_hit_signals`） | **原字符串**（`hits & aspects & identity`） |
+
+`Python` 与 `python` 在匹配层是**同一个词**，在计数层是**两个信号**。
+
+**改法**（判据**只有一条**：归一化后相等）：
+
+```python
+    aspect_norm = {normalize_for_match(a) for a in aspects}
+    identity_norm = {normalize_for_match(i) for i in identity}
+
+    hit_aspect_norm = {nh for nh in (normalize_for_match(h) for h in hits)
+                       if nh in aspect_norm}
+    n = len(hit_aspect_norm)
+
+    hit_identity_norm = {nh for nh in (normalize_for_match(h) for h in hits)
+                         if nh in identity_norm}
+    if hit_identity_norm and not (hit_aspect_norm & hit_identity_norm):
+        n += 1
+```
+
+- 归一化**只用** `vocabulary.normalize_for_match` —— 与匹配层同一个函数，
+  **没有另写一份**（同一件事只许一份实现，抄两份就会漂）。
+- **没有改** `app/services/vocabulary.py`（只读）、`app/models/`、`scoring.py`、
+  `judge_gate`、`alignment.py` 的对齐逻辑。
+- 计数**仍然只有一份实现**（`count_hit_signals`），纯计算路径与模型路径都调它。
+
+**⚠ 有意不采用的方案：子串判据。**
+控制器已量过：按子串判会涉及 **756 条**，而且混着
+「细项是身份写法的更具体版本」—— 例如 `mysql建表` ⊂ `mysql`：
+**MySQL 建表是另一个更具体的能力**，
+按子串抑制会把「简历写了 MySQL 建表 + 熟悉 MySQL」压成 1 项，
+反而破坏身份加成本来的意思。
+⇒ 判据只取「归一化后**相等**」，并用
+`TestSubstringIsNotTheSameWord` 三条用例把这个决定**钉住**。
+
+**生产路径实测**（真实词表、真实匹配器、`align_requirements` + `judge_requirement`）：
+
+| 标签 | 证据 | 修复前 | 修复后 |
+|---|---|---|---|
+| [13] Python后端开发 | 负责 Python 的搭建与运维 | 命中 2 → **满足/4** | 命中 **1** → **部分满足/2** ✓ |
+| [5] MyBatis持久层开发 | 使用 MyBatis 搭建持久层 | 命中 2 → **满足/4** | 命中 **1** → **部分满足/2** ✓ |
+| [9] MongoDB开发 | 基于 MongoDB 存储用户数据 | 命中 2 → **满足/4** | 命中 **1** → **部分满足/2** ✓ |
+| [13] Python后端开发 | 熟练使用 Python 开发高并发后端服务 | 命中 **3** → 满足/4 | 命中 **2** → 满足/4 |
+
+**最后一行与派单的预期有出入，如实说明**：
+派单写「[13] 那条应 1~2（部分满足）」。修好后是 **2**，
+状态仍是「满足」—— 因为这份证据命中的是**两条不同的 `required_signals`**
+（`Python` 与 `后端服务`），按 PRD §三态判定
+「满足 = 命中 `required_signals` ≥ 2 条」就是「满足」。
+**身份项被压掉的是那多出来的第 3 项**（`python` 与 `Python` 是同一个词），
+这正是本次修复要修的东西。
+若把「后端服务」也压掉，就得用子串/语义判据 —— 那是**有意不采用**的方案（见上）。
+与派单预期一致的「部分满足/2」由**只含一个词的证据**
+（「负责 Python 的搭建与运维」）那条给出 —— 它已在
+`TestNormalizedOverlapInProductionPath::test_tag13_one_word_evidence_is_partial` 里钉住。
+
+### 9.2 2.1（Minor）—— 兜底路径不许按位置取
+
+**位置**：`backend/app/services/model_judging.py`
+（`_map_and_verify` 的兜底分支 + `_exact_canonical` + 新增 `_pick_canonical`）
+
+**问题**：模型报了一个**认不出来**的词（如报 "Java" 而全集里是 "Java开发"）时，
+映射退回整份信号全集，**按全集顺序取第一个相关写法** ——
+**信号列表的顺序决定语义**。复审实测：同一份模型输出，
+信号全集正序 ⇒ 命中数 1；倒序 ⇒ 命中数 2（状态从「部分满足/2」翻成「满足/4」）。
+
+**改法**（顺序无关 + 确定性）：
+
+1. **兜底**：把**所有**「相关且原文命中」的候选收齐，
+   再按 `_pick_canonical` 挑 —— 判据是
+   ① 归一化后**长度差最小**（与模型原话最贴近）
+   ② 并列按**归一化字符串字典序**
+   ③ 再并列按**原字符串字典序**。
+2. **组内精确匹配**（`_exact_canonical`）：从「取第一个逐字相同的」
+   改成「按 `(归一化串, 原串)` 字典序取第一个」——
+   否则没有分组时（老数据退回全集）倒序会让 `Redis` 与 `redis` 换位。
+
+满足两条硬要求：① 同一个输入永远映射到同一个规范信号；
+② 换乱信号列表顺序，结果不变。
+
+**⚠ 没有把「认不出来」变成「直接丢弃」** —— 信号不丢，
+「认不出来的词也落到一个规范写法上」由用例钉住。
+
+### 9.3 三个数字的归属与口径（第一轮报告把两个数并列、都写成「控制器给的」—— 那是错的）
+
+| 数 | 口径 | 归属 |
+|---|---|---|
+| 词表总数 **1346** | — | 控制器独立复核（只读 DB） |
+| **328** | 「细项 ∩ (标签名 + 同义词) ≠ ∅」（**精确字符串**）的条目数 | **控制器**独立复核的数 |
+| **223** | 「**全部** `required_signals` 都在身份组里」的条目数（**更窄**） | **上一轮评审**的数，**不是**控制器的 |
+| **286** | 精确不重叠、但**归一化后**才重叠的条目数 | **第二轮复审**新发现的数 |
+| **614 / 1346（45.6%）** | 328 + 286 | 合计（不是任何一个单独来源的口径） |
+
+第一轮报告 §7 第 5 条那句已**就地更正**（见 §7 第 5 条现在的写法）。
+
+**词表级事实**（本轮用仓库里的词表种子离线复核，与控制器给的一致）：
+
+```
+tags: 1346
+exact overlap entries: 328
+normalized overlap entries: 614
+normalized-only: 286
+aspects internal normalized dup entries: 0
+```
+
+（**细项组内部归一化重复 0 条** ⇒ 归一化计数不会误伤「两个不同的细项」。）
+
+### 9.4 实测：纯计算路径（零模型调用，确定性）
+
+```bash
+cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/live_run.py \
+  --pure --snapshot D:/tmp/aijm11a/snap.json --no-snapshot-write --out D:/tmp/aijm11a/pure_t12fix2.json
+```
+
+| 指标 | 第一轮修复后 | 本轮修复后 |
+|---|---|---|
+| 分数 | 57.871064467766125 | **57.871064467766125**（逐位相同） |
+| 覆盖度 | 0.6400274160383824 | **0.6400274160383824** |
+| 档位 | 一般 | **一般** |
+| 命中信号合计 | 26 | **25**（R14 少 1） |
+
+**逐条状态对照表**：
+
+| 要求 | 修复前（状态/分数/命中数） | 修复后（状态/分数/命中数） | 变化 |
+|---|---|---|---|
+| R01 | 满足 / 4 / 2 | 满足 / 4 / 2 | 无变化 |
+| R02 | 部分满足 / 2 / 1 | 部分满足 / 2 / 1 | 无变化 |
+| R03 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+| R04 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+| R05 | 满足 / 3 / 2 | 满足 / 3 / 2 | 无变化 |
+| R06 | 满足 / 3 / 2 | 满足 / 3 / 2 | 无变化 |
+| R07 | 满足 / 4 / 2 | 满足 / 4 / 2 | 无变化 |
+| R08 | 部分满足 / 2 / 1 | 部分满足 / 2 / 1 | 无变化 |
+| R09 | 部分满足 / 2 / 1 | 部分满足 / 2 / 1 | 无变化 |
+| R10 | 满足 / 5 / 3 | 满足 / 5 / 3 | 无变化 |
+| R11 | 满足 / 5 / 3 | 满足 / 5 / 3 | 无变化 |
+| R12 | 满足 / 5 / 2 | 满足 / 5 / 2 | 无变化 |
+| R13 | 满足 / 4 / 3 | 满足 / 4 / 3 | 无变化 |
+| R14 | 满足 / 4 / 3 | 满足 / 4 / 2 | **命中数 3→2**（状态与分数不变） |
+| R15 | 部分满足 / 2 / 1 | 部分满足 / 2 / 1 | 无变化 |
+| R16 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+| R17 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+| R18 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+| R19 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+| R20 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+| R21 | 简历未证明 / None / 0 | 简历未证明 / None / 0 | 无变化 |
+
+**分数没动 ≠ 修复没生效** —— 这份快照**踩不到**哪几类（实测，不是推断）：
+
+我把 `anchors.count_hit_signals` 包了一层探针跑完整条纯计算路径，
+记录每一次调用的命中集与分组（共 **156 次**调用）：
+
+| 类别 | 条目数 | 这份快照踩到几条 |
+|---|---|---|
+| 精确字面重叠（`hits ∩ aspects ∩ identity`） | 328 | **0 次** |
+| 仅归一化后重叠 | 286 | **12 次调用，全部指向同一条要求 R14**（tag 41「分布式锁实现」的 `Redis` 细项 ↔ `redis` 同义词） |
+| 归一化后**不同词**但互为子串（`mysql建表` ⊂ `mysql`） | — | **有意不压**（见 §9.1） |
+| 模型路径的命中集（模型报上来的信号，不是匹配器找到的信号） | — | 纯计算路径的快照**不覆盖**（模型路径见 §9.5） |
+
+12 次调用里有 **1 条要求**的状态变了（R14：命中 3 → 2），
+状态与分数不变 ⇒ 分数、覆盖度、档位**一个数字都没动**。
+
+### 9.5 模型路径（**跑了 1 次**，29 次模型调用，**无配额报错**）
+
+```bash
+cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/live_run.py \
+  --snapshot D:/tmp/aijm11a/snap.json --no-snapshot-write --no-model-detail --out D:/tmp/aijm11a/model_t12fix2.json
+```
+
+| 指标 | 第一轮修复后 | 本轮修复后 |
+|---|---|---|
+| 分数 | 25.963803812379524 | **31.618119511672738** |
+| 覆盖度 | 0.6400274160383824 | 0.6400274160383824 |
+| 档位 | 一般 | 一般 |
+| 调用次数 | 29 | 29（无配额报错） |
+
+**这个差值不能归因到本次修复**：模型路径**只允许跑 1 次**，
+逐条差异（R06 / R10 / R11 / R14 四格）里**模型输出波动是主因**
+（例如 R10/R11 的模型推理原文与第一轮跑出来的不一样）。
+**没有多次采样坐实** —— 与第一轮同一处境，如实记。
+唯一与本次修复**方向一致**的一格是 R14：模型路径命中数 2 → 1。
+
+### 9.6 每条新用例「在缺陷还在的代码上」怎么红的（原始输出）
+
+四组变异，每组都是「改 → 跑 → **立刻恢复**」。
+
+**（a）`count_hit_signals` 退回精确字符串口径**
+（`n = len(hits & aspects)` + `hit_overlap = hits & aspects & identity`）：
+
+```
+$ cd backend && .venv/Scripts/python.exe -m pytest -q tests/test_anchors.py
+...
+E               AssertionError: (484, '深度学习算法', 'CNN', 'cnn', 2)
+E               assert 2 < 2
+tests\test_anchors.py:457: AssertionError
+...
+E       AssertionError: assert 2 == 1
+E        +  where 2 = JudgementOutcome(req_code='R01', state='满足', score=4, ... 'counting_groups': {'aspects': ['MyBatis', '数据库ORM映射', 'SQL编写', '分页', '缓存配置'], 'identity': ['MyBatis持久层开发', 'mybatis', 'sql', 'mybatis持久层']}}, conflict=False).hit_signal_count
+tests\test_anchors.py:529: AssertionError
+...
+=========================== short test summary info ===========================
+FAILED tests/test_anchors.py::TestVocabularyLevelOverlapNeverCrossesTheLine::test_no_normalized_overlapping_entry_reaches_two_from_one_signal
+FAILED tests/test_anchors.py::TestNormalizedOverlapInProductionPath::test_tag13_one_word_evidence_is_partial
+FAILED tests/test_anchors.py::TestNormalizedOverlapInProductionPath::test_tag5_one_word_evidence_is_partial
+FAILED tests/test_anchors.py::TestNormalizedOverlapInProductionPath::test_tag9_one_word_evidence_is_partial
+FAILED tests/test_anchors.py::TestNormalizedOverlapInProductionPath::test_tag13_the_identity_item_is_no_longer_double_counted
+5 failed, 42 passed, 1 warning in 2.95s
+```
+
+⇒ **红 ✓**（5 条：词表级那条 + 四条生产路径）。
+
+**（b）兜底路径退回「按全集顺序取第一个相关写法」**：
+
+```
+$ cd backend && .venv/Scripts/python.exe -m pytest -q tests/test_model_judging.py
+...
+E       AssertionError: assert 1 == 2
+E        +  where 1 = <function count_hit_signals ...>(['MySQL建表'], {'aspects': ['MySQL建表', '索引优化'], 'identity': ['MySQL数据库开发', 'mysql']})
+E        +  and   2 = <function count_hit_signals ...>(['MySQL建表', 'mysql'], {...})
+=========================== short test summary info ===========================
+FAILED tests/test_model_judging.py::TestFallbackMappingIsOrderIndependent::test_shuffling_the_universe_does_not_change_the_result
+FAILED tests/test_model_judging.py::TestFallbackMappingIsOrderIndependent::test_the_same_reported_word_always_maps_to_the_same_canonical
+FAILED tests/test_model_judging.py::TestFallbackMappingIsOrderIndependent::test_the_canonical_is_the_closest_spelling
+FAILED tests/test_model_judging.py::TestFallbackMappingIsOrderIndependent::test_a_shuffled_universe_keeps_the_same_hit_count
+4 failed, 165 passed, 1 warning in 3.80s
+```
+
+⇒ **红 ✓**（4 条）。
+
+**（c）`_exact_canonical` 退回「取第一个逐字相同的」**：
+
+```
+$ cd backend && .venv/Scripts/python.exe -m pytest -q tests/test_model_judging.py
+=========================== short test summary info ===========================
+FAILED tests/test_model_judging.py::TestFallbackMappingIsOrderIndependent::test_without_groups_the_result_is_also_order_independent
+1 failed, 169 passed, 1 warning in 3.89s
+```
+
+⇒ **红 ✓**（1 条）。
+
+**（d）反向护栏：把「认不出来的词」直接丢弃**（证明那条用例有牙）：
+
+```
+$ cd backend && .venv/Scripts/python.exe -m pytest -q tests/test_model_judging.py
+=========================== short test summary info ===========================
+FAILED tests/test_model_judging.py::TestMapSignals::test_own_wording_maps_to_canonical
+FAILED tests/test_model_judging.py::TestMapSignals::test_one_reported_signal_maps_to_one_canonical
+FAILED tests/test_model_judging.py::TestKeptIsDeduplicated::test_two_words_mapping_to_one_canonical_signal
+FAILED tests/test_model_judging.py::TestFallbackMappingIsOrderIndependent::test_the_unrecognised_word_is_not_dropped
+4 failed, 165 passed, 1 warning in 3.82s
+```
+
+⇒ **红 ✓**（4 条，含本轮新加的那条反向护栏 + 三条既有用例）。
+
+**收尾自证**：四组变异全部「改 → 跑 → 立刻恢复」，
+两个文件收尾的 md5 与变异前逐一比对一致
+（`anchors.py` `4023c5f63ab1a25b7bd2b3fcce137ea0`、
+`model_judging.py` `3e7a1455e481f7b80feb653699145e99`）。
+
+### 9.7 拟补的 PRD 措辞（**PRD 原文一个字没改**）
+
+第一轮已拟三条（§6）。本轮补**一条**（§6 的 (1)(2)(3) 不变）：
+
+**（5）§三态判定的「命中计数」那段**（现在 PRD 只写「命中 `required_signals` ≥ 2 条」，
+没写「同一个能力的多种写法只算一项」—— 而它正是 **614/1346 条**条目受影响的依据）：
+
+> **同一个能力的多种写法只算一项。** 信号全集里混着细项（`required_signals`）
+> 与身份写法（标签名 + 同义词）；命中数按下面的口径数：
+>
+>     命中数 = |命中 ∩ 细项| + (1 if 命中身份写法 else 0)
+>
+> - **身份写法合成一项** —— 它们是同一个能力（等价检索路径），不是一个能力命中了几次；
+> - 「既是细项又是身份写法」的信号命中时，**身份项不再另计** ——
+>   同一份证据已经同时充当了细项与能力；
+> - **「是不是同一个词」按归一化后相等判**（与信号匹配同一口径）：
+>   `Python` 与 `python` 是同一个词，只算一项；
+> - 身份写法命中时，**不按子串关系压制细项** ——
+>   `MySQL建表` 是比 `MySQL` 更具体的一个能力，两者命中算两项。
+
+### 9.8 没解决的 / 留到下一轮的（不粉饰）
+
+1. **复审 I-B（措辞降级没清干净）**：`model_judging.py`、
+   `judging.py`、`docs/V3.1-交付状态.md` 里仍有几处「两条路径同口径」的旧宣称。
+   本轮**只**降级了 `docs/V3.1-测试用例.md` 的 **T12-C3** 一处
+   （它就在本轮的更新范围内）；**代码注释里的两处没动** ——
+   派单没要求，且属判定层措辞，**保守起见留给下一轮**
+   （判据：本轮不碰判定层的无关措辞，避免把无关改动混进这个提交）。
+2. **复审 I-E 的用例扩面**：本轮**新增**了一条词表级用例覆盖归一化口径
+   （`test_no_normalized_overlapping_entry_reaches_two_from_one_signal`，
+   断言 `checked >= 600`），**没有改**第一轮那条（它仍只覆盖精确重叠的 328 条）——
+   两条并存，覆盖面分别是 328 与 614。
+3. **纯计算路径的分数仍然没动**（§9.4）：这份快照踩不到 614 条里的 613 条。
+   要证明收益，得换一个命中集里确实含归一化重叠信号的快照。
+4. **模型路径的分数变化无法归因**（§9.5）：只跑 1 次，波动与修复混在一起。
+5. **词表内容问题**（泛用词点亮多个细项、`covered_ratio` 方向反了、
+   R15 挂靠到软技能标签）—— 词表/检索那一波，本轮没碰。
+6. **`223` 这个数本轮没重算** —— 它是上一轮评审的窄口径，
+   本轮按「上一轮评审的数」原样引用并注明归属。
+
+### 9.9 交付与提交
+
+- 代码：`backend/app/services/anchors.py`（`count_hit_signals` + 文档字符串）、
+  `backend/app/services/model_judging.py`（`_map_and_verify` 兜底 +
+  `_exact_canonical` + 新增 `_pick_canonical`）
+- 测试：`backend/tests/test_anchors.py`（+8）、`backend/tests/test_model_judging.py`（+6）
+- 文档：`docs/V3.1-交付状态.md`、`docs/V3.1-测试用例.md`（§九）、
+  `.superpowers/sdd/task-12-fix-report.md`（本节）、`.superpowers/sdd/progress.md`
+- 全量：**后端 610 passed**（`pytest -q`）/ **前端 43 passed**（`npx vitest run`）
+- **没有动**：`app/models/`、`app/services/vocabulary.py`（只读
+  `normalize_for_match`）、`app/services/scoring.py`、`judge_gate`、
+  `alignment.py` 的对齐逻辑、PRD 原文、`exp/`
+- **没有新增模型调用**、**没有合并逐项判定调用**；
+  模型路径只跑了 1 次（29 次调用，无配额报错，未重试）
+- 快照 `D:/tmp/aijm11a/snap.json` 全程 `--no-snapshot-write`，
+  md5 收尾复核仍为 `4e10235f83695f49d819da2ab6063893`（**未回写**）
+- 临时脚本全在 `D:/tmp/aijm11a/`，**仓库里没有留任何临时文件**

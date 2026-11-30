@@ -409,6 +409,176 @@ class TestVocabularyLevelOverlapNeverCrossesTheLine:
         # 前提：重叠条目 328 条（评审实测口径）。
         assert checked >= 300, f"重叠条目数异常：{checked}"
 
+    def test_no_normalized_overlapping_entry_reaches_two_from_one_signal(self):
+        """**I-A（第二轮）—— 归一化后同名也算重叠。**
+
+        匹配层（`vocabulary.signal_matches`）比的是
+        `vocabulary.normalize_for_match`，不是原字符串。
+        词表里另有 **286 条**条目的细项与身份写法**归一化后同名、
+        字面不同**（`Python` 细项 ↔ `python` 同义词）。
+
+        旧口径（按原字符串判重叠）会把这两条当成两个信号 → 数成两项独立命中
+        → 「命中 ≥2 才算满足」那条线被**同一个词**顶穿。
+
+        前提（控制器独立复核）：词表 1346 条，
+        精确字面重叠 328 条，仅归一化后重叠 286 条，合计 **614 条**。
+        """
+        tags = _load_vocabulary_seed()
+        assert len(tags) == 1346, "前提：词表种子解析出来了（1346 条）"
+
+        from app.services.vocabulary import normalize_for_match
+
+        checked = 0
+        exact_only = 0
+        for tid, t in tags.items():
+            aspects = set(t["aspects"])
+            identity = set([t["name"]] + t["synonyms"])
+            groups = {"aspects": list(aspects), "identity": list(identity)}
+
+            aspect_norm = {normalize_for_match(a) for a in aspects}
+            identity_norm = {normalize_for_match(i) for i in identity}
+            overlap_norm = {
+                (a, i) for a in aspects for i in identity
+                if normalize_for_match(a) == normalize_for_match(i)
+                and normalize_for_match(a)
+            }
+            if not overlap_norm:
+                continue
+            checked += 1
+            if not (aspects & identity):
+                exact_only += 1
+            for aspect, identity_sig in sorted(overlap_norm):
+                # 只命中那个归一化同名的信号 → 只算 1 项。
+                n = count_hit_signals([aspect], groups)
+                assert n < 2, (tid, t["name"], aspect, identity_sig, n)
+                # **生产形状**：细项与身份写法两种写法同时命中（同一份证据）
+                # → 仍然只算 1 项。
+                n2 = count_hit_signals([aspect, identity_sig], groups)
+                assert n2 < 2, (tid, t["name"], aspect, identity_sig, n2)
+
+        # 前提：归一化后重叠 614 条（328 精确 + 286 仅归一化）。
+        assert checked >= 600, f"归一化重叠条目数异常：{checked}"
+        assert exact_only >= 280, f"仅归一化重叠的条目数异常：{exact_only}"
+
+
+class TestNormalizedOverlapInProductionPath:
+    """**I-A（第二轮）—— 生产路径复现**：同一份证据只含一个词时，
+    不该被数成「两项独立命中」→ 不该判「满足/4」。
+
+    复审给的三条生产路径例子（真实词表、真实匹配器）：
+
+    | 标签 | 证据 | 旧口径 | 修好后 |
+    |---|---|---|---|
+    | [13] Python后端开发 | 负责 Python 的搭建与运维 | 2 → 满足/4 | 1 → 部分满足/2 |
+    | [5] MyBatis持久层开发 | 使用 MyBatis 搭建持久层 | 2 → 满足/4 | 1 → 部分满足/2 |
+    | [9] MongoDB开发 | 基于 MongoDB 存储用户数据 | 2 → 满足/4 | 1 → 部分满足/2 |
+    """
+
+    @staticmethod
+    def _index(tag_id: int):
+        from app.services.vocabulary import TagEntry, VocabularyIndex
+
+        tags = _load_vocabulary_seed()
+        t = tags[tag_id]
+        return VocabularyIndex([
+            TagEntry(
+                id=tag_id, name=t["name"], family_id="后端开发",
+                required_signals=t["aspects"], synonyms=t["synonyms"],
+            ),
+        ])
+
+    @staticmethod
+    def _requirement(capability: str):
+        return StructuredRequirement(
+            req_code="R01", text=f"具备{capability}经验", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            capability=capability, rubric={},
+        )
+
+    @staticmethod
+    def _evidence(quote: str):
+        return EvidenceBlock(
+            ev_code="E01", raw_quote=quote, source="工作经历",
+            time_range={"start_year": 2023, "end_year": 2025, "recent_3y": True,
+                        "stale_3_to_5y": False, "all_before_5y": False},
+            role="主导", action="", tech="", scale=None, result_quant=None,
+            span={"start": 0, "end": 10}, confidence="high", verified=1,
+        )
+
+    def _run(self, tag_id, capability, quote):
+        from app.services.alignment import align_requirements
+        from app.services.judging import judge_requirement
+
+        req = self._requirement(capability)
+        align_requirements([req], self._index(tag_id))
+        out = judge_requirement(req, [self._evidence(quote)])
+        return out
+
+    def test_tag13_one_word_evidence_is_partial(self):
+        """[13] Python后端开发 + 「负责 Python 的搭建与运维」
+        → 命中 1 项 → 部分满足/2（旧口径是 2 项 → 满足/4）。"""
+        out = self._run(13, "Python后端开发", "负责 Python 的搭建与运维")
+        assert out.hit_signal_count == 1
+        assert out.state == "部分满足"
+        assert out.score == 2
+
+    def test_tag5_one_word_evidence_is_partial(self):
+        """[5] MyBatis持久层开发 + 「使用 MyBatis 搭建持久层」
+        → 命中 1 项 → 部分满足/2（旧口径是 2 项 → 满足/4）。"""
+        out = self._run(5, "MyBatis持久层开发", "使用 MyBatis 搭建持久层")
+        assert out.hit_signal_count == 1
+        assert out.state == "部分满足"
+        assert out.score == 2
+
+    def test_tag9_one_word_evidence_is_partial(self):
+        """[9] MongoDB开发 + 「基于 MongoDB 存储用户数据」
+        → 命中 1 项 → 部分满足/2（旧口径是 2 项 → 满足/4）。"""
+        out = self._run(9, "MongoDB开发", "基于 MongoDB 存储用户数据")
+        assert out.hit_signal_count == 1
+        assert out.state == "部分满足"
+        assert out.score == 2
+
+    def test_tag13_the_identity_item_is_no_longer_double_counted(self):
+        """[13] +「熟练使用 Python 开发高并发后端服务」：
+        旧口径 3 项（两条细项 + 身份加成），修好后 **2 项** ——
+        身份项不再被同一个词顶出来。
+
+        仍是「满足/4」：命中的是**两条不同的 `required_signals`**
+        （`Python` 与 `后端服务`），按 PRD §三态判定
+        「命中 `required_signals` ≥ 2 条」就是「满足」。
+        """
+        out = self._run(13, "Python后端开发", "熟练使用 Python 开发高并发后端服务")
+        assert out.hit_signal_count == 2
+        assert out.state == "满足"
+        assert out.score == 4
+
+
+class TestSubstringIsNotTheSameWord:
+    """**不许用子串判据** —— 钉住「有意不采用」的方案。
+
+    `mysql建表` ⊂ `mysql`，但 **MySQL 建表是另一个更具体的能力**：
+    简历写了「MySQL 建表 + 熟悉 MySQL」= 命中了两条不同的 `required_signals`
+    + 一个身份写法 = 3 项，按子串抑制会把它压成 1 项。
+
+    控制器已量过：按子串判会涉及 **756 条**。
+    """
+
+    GROUPS = {
+        "aspects": ["MySQL建表", "索引优化", "SQL编写"],
+        "identity": ["MySQL数据库开发", "mysql", "mysql数据库"],
+    }
+
+    def test_a_substring_of_an_aspect_is_still_its_own_item(self):
+        """`MySQL建表`（细项）与 `mysql`（身份写法）互为子串但**不相等**
+        → 两者都命中时**仍算 2 项**（身份加成照给）。"""
+        assert count_hit_signals(["MySQL建表", "mysql"], self.GROUPS) == 2
+
+    def test_the_aspect_alone_is_one_item(self):
+        assert count_hit_signals(["MySQL建表"], self.GROUPS) == 1
+
+    def test_two_distinct_aspects_are_still_two(self):
+        assert count_hit_signals(["MySQL建表", "SQL编写"], self.GROUPS) == 2
+
 
 class TestApplyAnchorTable:
     """逐档验证。每一档都要能被唯一地构造出来。"""

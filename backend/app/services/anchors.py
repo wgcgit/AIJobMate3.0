@@ -43,17 +43,30 @@ mysql数据库」四种身份写法 —— 一起数就是 9 项独立命中，
 
 **身份项有一条额外限制：命中了「既是细项又是身份写法」的信号时，身份项不给。**
 
-词表里有 **328 / 1346 条**条目的某个 `required_signals`
+词表里有 **614 / 1346 条**条目的某个 `required_signals`
 同时也是它自己的同义词（例：「消息队列开发」的细项里有一条「消息队列」，
 同义词里也有「消息队列」）。这种信号命中时，
 它已经占了「细项」那一项 —— 再按身份写法加一次，
 就是**同一个信号被数成两项独立命中**，
 于是「命中 ≥2 才算满足」那条线被一个信号顶穿。
 
-修法（按**集合成员**判，不按名字去重、不按长度去重）：
-身份组先扣掉与细项重叠的部分（身份组 = 身份写法 − 细项），
-并且**命中集里只要出现「既是细项又是身份写法」的信号，身份项就不给** ——
-那一份证据已经同时充当了细项与能力，再单独计一项能力就是数两遍。
+**判定「是不是同一个词」必须与匹配层同口径：归一化后相等。**
+
+匹配层（`vocabulary.signal_matches`）比的是
+`vocabulary.normalize_for_match`（小写 + 空白折叠），
+不是原字符串。词表里 `Python`（细项）与 `python`（同义词）
+是**两个不同的字符串、归一化后同一个词** ——
+它们本来就是同一条证据的两种写法。
+
+- 精确字面重叠：**328 条**（控制器独立复核的数）
+- 仅归一化后重叠：**286 条**（复审新发现的数）
+- 合计 **614 / 1346（45.6%）**
+
+**判据只有一条：归一化后相等。**
+**不许用子串关系** —— 控制器已量过，按子串判会涉及 756 条，
+而且会把「细项是身份写法的更具体版本」误判成同一个能力
+（`mysql建表` ⊂ `mysql`：MySQL 建表是**另一个更具体的能力**，
+按子串抑制会把「简历写了 MySQL 建表 + 熟悉 MySQL」压成 1 项）。
 
 **分组从对齐阶段来，判定层不许自己查库。** 分组随要求一起带下来
 （`search_trace[COUNTING_GROUPS_KEY]`），落库白拿（`search_trace`
@@ -68,6 +81,9 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
+# **归一化只能用这一个函数** —— 匹配层（`vocabulary.signal_matches`）
+# 比的就是它，计数层必须与匹配层同口径，否则两层会漂。
+from app.services.vocabulary import normalize_for_match
 
 # 计数分组在 `search_trace` 里的键名 —— 对齐阶段写，判定层读。
 COUNTING_GROUPS_KEY = "counting_groups"
@@ -156,21 +172,28 @@ def count_hit_signals(
 
     **身份项 = 命中了身份写法，且命中集里没有「既是细项又是身份写法」的信号。**
 
-    词表里有 328 条条目的某个 `required_signals` 同时也是它自己的同义词。
+    词表里有 614 条条目的某个 `required_signals` 同时也是它自己的同义词。
     这种信号命中时，它已经占了「细项」那一项；
     再按身份写法加一次，就是同一个信号被数成两项独立命中 ——
     「命中 ≥2 才算满足」那条线会被一个信号顶穿
     （评审给的例子：tag 35「消息队列开发」+ 简历「负责消息队列的搭建与运维」
     → 旧口径数成 2 项判「满足/4」，按 PRD 字面只命中 1 条细项 → 「部分满足/2」）。
 
-    **身份组先扣掉与细项重叠的部分**（身份组 = 身份写法 − 细项），
-    **并且命中集里出现「既是细项又是身份写法」的信号时身份项不给** ——
-    那一份证据已经同时充当了细项与能力，再单独计一项能力就是数两遍。
+    **「是不是同一个词」按归一化后相等判 —— 与匹配层同一个函数。**
 
-    **按集合成员判**：细项与身份写法是两个集合，重叠部分用集合运算取 ——
-    不按名字去重、不按长度去重。
+    匹配层（`vocabulary.signal_matches`）比的是 `normalize_for_match`，
+    不是原字符串。词表里 `Python`（细项）与 `python`（同义词）
+    是两个不同的字符串、归一化后同一个词：
+    按原字符串判，它们会被当成两个信号，数成两项独立命中
+    （只归一化后重叠的那一类有 286 条）。
 
-    **同一个细项只算一次** —— 模型把同一个细项报两遍不算两项命中。
+    **判据只有一条：归一化后相等。不许用子串关系** ——
+    `mysql建表` ⊂ `mysql`，但 MySQL 建表是**另一个更具体的能力**，
+    按子串抑制会把「简历写了 MySQL 建表 + 熟悉 MySQL」压成 1 项，
+    反而破坏身份加成本来的意思。
+
+    **同一个细项只算一次** —— 模型把同一个细项报两遍不算两项命中
+    （`Python` 与 `python` 是同一个细项的两种写法）。
 
     **没有分组时退回旧口径**（命中数 = |命中|）：
     老数据、没对齐过的要求读不到分组，退回旧口径而不是算成 0。
@@ -184,19 +207,29 @@ def count_hit_signals(
     identity = set(groups.get("identity") or [])
     hits = set(hit_signals)
 
+    # 归一化后的集合 —— **判据只有「归一化后相等」这一条**。
+    aspect_norm = {normalize_for_match(a) for a in aspects}
+    aspect_norm.discard("")
+    identity_norm = {normalize_for_match(i) for i in identity}
+    identity_norm.discard("")
+
     # 细项：各自算一项，同一个细项只算一次。
-    n = len(hits & aspects)
+    hit_aspect_norm = {
+        nh for nh in (normalize_for_match(h) for h in hits)
+        if nh in aspect_norm
+    }
+    n = len(hit_aspect_norm)
 
     # 身份写法（标签名 + 同义词）说的是同一个能力 —— 合成一项。
     #
-    # 身份组 = 身份写法 − 细项：既是细项又是身份写法的信号，
-    # 已经按细项算过一次了，不能再当身份项加一次。
-    #
-    # 并且：**命中集里只要出现「既是细项又是身份写法」的信号，身份项就不给** ——
+    # **命中集里出现「既是细项又是身份写法」的信号时，身份项不给** ——
     # 那一份证据同时充当了细项与能力，再单独计一项能力就是数两遍。
-    hit_identity = hits & identity
-    hit_overlap = hits & aspects & identity
-    if hit_identity and not hit_overlap:
+    # 「既是又是」按**归一化后相等**判（与匹配层同口径）。
+    hit_identity_norm = {
+        nh for nh in (normalize_for_match(h) for h in hits)
+        if nh in identity_norm
+    }
+    if hit_identity_norm and not (hit_aspect_norm & hit_identity_norm):
         n += 1
     return n
 

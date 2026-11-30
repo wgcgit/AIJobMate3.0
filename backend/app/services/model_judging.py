@@ -488,6 +488,10 @@ def _map_and_verify(
     **一个模型信号只对应一个规范信号。** 否则报一次 "Java"
     可能同时映射到 "Java开发" 和 "Java语言"，命中数会虚高。
 
+    **映射与顺序无关。** 组内取、组外兜底取，都不许「按列表顺序取第一个」：
+    认不出来的词退回全集后，按**归一化后长度差最小**挑（并列按字典序）——
+    换乱信号列表顺序，同一份模型输出的命中数不变。
+
     **`haystack` 必须是 `judging.evidence_haystack(evidence)`** ——
     即「原文 + 动作 + 技术」拼起来的整条，与纯计算路径匹配的对象同一份。
     只拿 `raw_quote` 验证会漏掉 `tech` 里的信号（抽取阶段模型把技术
@@ -528,6 +532,12 @@ def _map_and_verify(
             in_universe = True
 
         if mapped is None:
+            # **认不出来的词退回全集** 这条兜底路径也必须**与顺序无关**。
+            # 旧口径是「按全集顺序取第一个相关写法」——
+            # 换个信号列表顺序，同一份模型输出就给出不同的命中数。
+            # 现在：把**所有**「相关且原文命中」的候选收齐，
+            # 再按**确定性**的键挑一个（最贴近 → 归一化字典序）。
+            related: List[Tuple[str, str]] = []
             for sig in candidates:
                 ns = normalize_for_match(sig)
                 if not ns:
@@ -536,11 +546,12 @@ def _map_and_verify(
                 if not (signal_matches(ns, r) or signal_matches(r, ns)):
                     continue
                 in_universe = True
-                # 验证：规范信号在引用的文本里命中不了 → 不是这条证据的证据
-                if not signal_matches(nq, ns, terms):
-                    continue
-                mapped = sig
-                break
+                related.append((sig, ns))
+            # 验证：规范信号在引用的文本里命中不了 → 不是这条证据的证据
+            validated = [(sig, ns) for sig, ns in related
+                         if signal_matches(nq, ns, terms)]
+            if validated:
+                mapped = _pick_canonical(validated, r)
         if mapped is None:
             reason = (
                 DROP_REASON_NOT_IN_EVIDENCE
@@ -571,7 +582,9 @@ def _candidates_of_group(
     - **既是细项又是身份写法的信号归细项组** —— 与 I1 的计数口径一致
       （那种信号按细项算一次）。
     - 认不出来（模型用了自己的说法，如报 "Java" 而信号是 "Java开发"）
-      → 退回整份信号全集，按全集顺序找相关写法。
+      → 退回整份信号全集。**退回之后怎么挑也是顺序无关的**
+      （见 `_pick_canonical`）—— 旧口径「按全集顺序取第一个相关写法」
+      会让信号列表的顺序决定语义。
     """
     if not groups:
         return list(requirement_signals), "all"
@@ -594,22 +607,53 @@ def _candidates_of_group(
     return list(requirement_signals), "all"
 
 
+def _pick_canonical(
+    candidates: Sequence[Tuple[str, str]],
+    normalized_reported: str,
+) -> str:
+    """从候选写法里挑一个 —— **与候选的顺序无关**（Task 12 修复轮 2.1）。
+
+    判据（全部确定性，不含任何「第一个」）：
+
+    1. **归一化后长度差最小** —— 与模型原话最贴近的那个写法；
+    2. 并列时按**归一化字符串字典序**；
+    3. 再并列（同一个归一化形式的两种写法）按**原字符串字典序**。
+
+    满足两条硬要求：① 同一个输入永远映射到同一个规范信号；
+    ② 换乱信号列表顺序，结果不变。
+
+    **不许改成「直接丢弃」** —— 认不出来的词也要落到一个规范写法上，
+    丢了信号命中数就会系统性偏少。
+    """
+    def key(item: Tuple[str, str]) -> Tuple[int, str, str]:
+        sig, ns = item
+        return (abs(len(ns) - len(normalized_reported)), ns, sig)
+
+    return min(candidates, key=key)[0]
+
+
 def _exact_canonical(
     normalized_reported: str,
     candidates: Sequence[str],
 ) -> Optional[Tuple[str, str]]:
-    """找**逐字相同**的规范信号 —— 返回 (规范写法, 归一化写法)。
+    """找**归一化后逐字相同**的规范信号 —— 返回 (规范写法, 归一化写法)。
 
     没有就返回 None（走关系匹配那条路）。
 
     `candidates` 已经是**按身份筛过**的那一组（见 `_candidates_of_group`）——
-    这里不再按位置决定语义，只在组内取第一个逐字相同的。
+    这里不再按位置决定语义。
+
+    **组内并列时按字典序取，不按位置取** —— 同一个模型原话
+    永远映射到同一个规范信号（换乱候选顺序结果不变）。
     """
+    matches: List[Tuple[str, str]] = []
     for sig in candidates:
         ns = normalize_for_match(sig)
         if ns and ns == normalized_reported:
-            return sig, ns
-    return None
+            matches.append((sig, ns))
+    if not matches:
+        return None
+    return min(matches, key=lambda item: (item[1], item[0]))
 
 
 def map_signals(
