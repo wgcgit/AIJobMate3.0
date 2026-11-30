@@ -633,6 +633,7 @@ async function sendFeedback() {
   margin-top: 8px;
   font-size: 13px;
   color: #475569;
+  white-space: pre-line;
 }
 
 .judge-missing {

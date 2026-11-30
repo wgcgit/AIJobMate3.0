@@ -25,7 +25,7 @@ from app.services.judging import (  # noqa: E402
     evidence_haystack,
     match_evidence,
 )
-from app.services.llm import CallMeter  # noqa: E402
+from app.services.llm import CallMeter, LLMTimeout  # noqa: E402
 from app.services.model_judging import (  # noqa: E402
     DROP_REASON_NOT_IN_EVIDENCE,
     DROP_REASON_NOT_IN_UNIVERSE,
@@ -786,13 +786,14 @@ class TestPromptVersion:
     """**提示词正文改了，版本号必须一起 bump。**
 
     版本号是落库追溯用的 —— 不 bump 就查不出哪批快照用的是哪版提示词。
-    本单改了 `JUDGING_SYSTEM`（信号规则从「原文能对上」改为
-    「原文／动作／技术能对上」），所以版本从 v2 升到 v3。
+    v2 → v3：信号规则从「原文能对上」改为「原文／动作／技术能对上」。
+    v3 → v4：`reasoning` 只写证据与推断，不再要求模型写结论
+    （结论由系统给出，模型再写一遍就会与锚定表打架）。
 
     **以后每次改提示词正文，都要同时 bump 这里的期望值。**
     """
 
-    EXPECTED_VERSION = "v3"
+    EXPECTED_VERSION = "v4"
 
     def test_version_is_bumped(self):
         assert JUDGING_PROMPT_VERSION == self.EXPECTED_VERSION
@@ -1262,3 +1263,410 @@ class TestJudgeRequirementWithModel:
             req, CandidateSet(), [conflict], _StubLLM(payload))
         assert out.gate_state == "不通过"
         assert "自考本科" in (out.gate_reason or "")
+
+
+# ---------------------------------------------------------------- 评审修复轮
+
+
+class TestUnprovenMissingIsIdenticalAcrossPaths:
+    """I1 —— **「简历未证明」的 `missing` 两条路径必须逐字相等。**
+
+    评审实测：模型路径 `accepted` 为空 → 状态「简历未证明」→
+    `build_missing` 落到兜底分支 `return ""`；
+    纯计算路径走 `_unproven_outcome`，写的是「简历中未找到相关描述」。
+
+    后果：同一个逻辑结果（未证明），**模型调通了报告里没有「缺失」行，
+    模型没调成就有**。这正是「模型判错了」与「模型没调成」必须长得不一样
+    这件事的反面。
+
+    **修的是 `build_missing` 那一侧**，不是 `_unproven_outcome` ——
+    纯计算路径的文案是 PRD 定的，一个字都不许动。
+    """
+
+    @staticmethod
+    def _pure():
+        from app.services.judging import judge_requirement
+
+        # 证据里没有任何要求信号 → 纯计算路径判「简历未证明」
+        ev = _cand(quote="负责跨部门协调与团队管理").evidence
+        out = judge_requirement(_req(), [ev])
+        assert out.state == "简历未证明"
+        return out
+
+    def test_pure_path_missing_is_the_prd_wording(self):
+        """前提：纯计算路径的文案确实是这一句。"""
+        assert self._pure().missing == "简历中未找到相关描述"
+
+    def test_model_path_missing_equals_pure_path_missing(self):
+        """模型路径未证明 → `missing` 与纯计算路径**逐字相等**。"""
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": False,
+                 "hit_signals": [], "why": "只写了职责，没看到技术动作"},
+            ],
+            "reasoning": "没有能证明本条的经历",
+            "verdict": "简历未证明", "score": None,
+        }
+        cand = _cand(quote="负责跨部门协调与团队管理")
+        out = judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+        assert out.state == "简历未证明"
+        pure = self._pure()
+        assert out.missing == pure.missing == "简历中未找到相关描述"
+
+    def test_pure_path_reason_is_untouched(self):
+        """纯计算路径的 `reason` 一个字都不许动。"""
+        pure = self._pure()
+        assert pure.reason == "简历中未找到相关描述，可展开查看检索范围"
+
+
+class TestReasoningPromptDoesNotAskForConclusions:
+    """I2-a —— **提示词不许让模型在 `reasoning` 里写结论。**
+
+    旧提示词要求模型说「所以这条要求满足到什么程度」，
+    而模型那段原文被拼在系统摘要**前面**且不加标签。
+    于是模型说「简历未证明」而锚定表判「满足 5 分」时，
+    用户在同一段里读到两句打架的话。
+
+    结论由系统给出，模型只负责给证据与推断。
+    """
+
+    @staticmethod
+    def _prompt():
+        return build_judge_prompt(_req(), [])
+
+    def test_prompt_forbids_writing_the_conclusion(self):
+        """提示词必须明确说「不要写结论」。"""
+        assert "不要写结论" in self._prompt()
+
+    def test_prompt_no_longer_asks_for_the_degree(self):
+        """旧措辞「满足到什么程度」必须已经改掉。"""
+        assert "满足到什么程度" not in self._prompt()
+
+    def test_prompt_still_asks_for_evidence_and_inference(self):
+        """证据与推断还是要的 —— 只去掉结论那一段。"""
+        prompt = self._prompt()
+        assert "证据" in prompt
+        assert "推断" in prompt
+
+
+class TestModelReasoningIsGuarded:
+    """I2-b —— **模型的自由文本不能直接进用户可见的报告。**
+
+    PRD §文案规范禁止「你不具备 / 缺失该能力 / 能力不足 / 未达到要求 / 不可投」。
+    禁词清单原来只在 `tests/test_judging.py::TestCopy::BANNED` 里守着
+    **纯计算路径**，而模型路径把外部模型的文字直接放进报告，
+    **没有任何禁词保护**。
+
+    模块 docstring 自己写着「模型偶尔胡说 → 系统不能跟着胡说」。
+    """
+
+    @staticmethod
+    def _ok_payload(reasoning):
+        return {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": reasoning,
+            "verdict": "满足", "score": 5,
+        }
+
+    @staticmethod
+    def _run(payload):
+        cand = _cand(quant="P99 从 800ms 降到 120ms")
+        return judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+    def test_banned_phrase_never_reaches_the_report(self):
+        """模型说了禁词 → 报告里不出现这个词。"""
+        from app.services.judging import BANNED_PHRASES
+
+        for word in BANNED_PHRASES:
+            out = self._run(self._ok_payload(f"你{word}这个要求"))
+            assert word not in out.reason, word
+
+    def test_every_prd_banned_word_is_blocked(self):
+        """PRD §文案规范点名的每一个词，守卫都要拦得住。
+
+        **这里的词是 PRD 规范的镜像，不是守卫生效的那份清单。**
+        守卫生效用的是生产代码那一份（`judging.BANNED_PHRASES`），
+        本条断言盯的是「PRD 点名的词一个都不能漏」——
+        生产那份若漏了一个词，这里就红。
+        """
+        from app.services.judging import sanitize_model_reasoning
+
+        prd_banned = [
+            "你不具备", "缺失该能力", "能力不足", "未达到要求", "不可投",
+        ]
+        for word in prd_banned:
+            text, blocked = sanitize_model_reasoning(f"你{word}这个要求")
+            assert text == "", word
+            assert word in blocked, word
+
+    def test_withheld_reasoning_is_recorded_in_the_trace(self):
+        """被拦下的原文要记进检索轨迹 —— 否则就查不到了。"""
+        out = self._run(self._ok_payload("你不具备 Java 开发能力"))
+        trace = out.search_trace or {}
+        assert trace["model_reasoning_withheld"] is True
+        assert "你不具备" in trace["model_reasoning_blocked_terms"]
+        assert "你不具备" in trace["model_reasoning_raw"]
+
+    def test_withheld_reasoning_keeps_the_system_summary(self):
+        """拦下之后报告里只剩系统摘要 —— 那份永远符合 PRD 文案规范。"""
+        out = self._run(self._ok_payload("你不具备 Java 开发能力"))
+        assert "证据" in out.reason          # 系统摘要还在
+        assert "你不具备" not in out.reason   # 模型那段没了
+        assert "模型推理：" not in out.reason  # 标签也不该出现
+
+    def test_clean_reasoning_shows_up_as_usual(self):
+        """不含禁词时，模型的推理照常出现在报告里。"""
+        out = self._run(self._ok_payload("简历里主导过 Java 与 Spring Cloud 开发订单系统"))
+        assert "主导过 Java" in out.reason
+        assert "模型推理：" in out.reason
+        trace = out.search_trace or {}
+        # 守卫的键一直在，值是 False —— 下游读 `trace["model_reasoning_withheld"]`
+        # 不必先判断键在不在。
+        assert trace["model_reasoning_withheld"] is False
+        assert trace["model_reasoning_blocked_terms"] == []
+        assert "model_reasoning_raw" not in trace
+
+
+class TestModelReasoningHasALabel:
+    """I2-c —— **模型那段要加标签「模型推理：」。**
+
+    没有标签时用户分不清哪句是模型说的、哪句是系统判的。
+    **纯计算路径不传 `model_reasoning`，那一路的 `reason` 一字不变。**
+    """
+
+    @staticmethod
+    def _run():
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "简历里主导过 Java 与 Spring Cloud 开发订单系统",
+            "verdict": "满足", "score": 5,
+        }
+        cand = _cand(quant="P99 从 800ms 降到 120ms")
+        return judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+    def test_model_segment_carries_the_label(self):
+        out = self._run()
+        assert out.reason.startswith("模型推理：")
+        assert "模型推理：简历里主导过 Java 与 Spring Cloud 开发订单系统" in out.reason
+
+    def test_system_summary_is_unchanged(self):
+        """系统摘要不加标签、不改一个字。"""
+        out = self._run()
+        assert out.reason.endswith("有明确证据支持：主导且有量化成果，命中 2 项信号")
+
+    def test_pure_path_reason_has_no_label(self):
+        """纯计算路径的 `reason` 一字不变（没有「模型推理：」）。"""
+        from app.services.judging import judge_requirement
+
+        ev = _cand(quote="使用 Java 与 Spring Cloud 开发订单系统").evidence
+        out = judge_requirement(_req(), [ev])
+        assert "模型推理" not in out.reason
+        assert out.reason.startswith("有明确证据支持：")
+
+
+class TestPureHitCountIsRecorded:
+    """I3 —— **轨迹里要能比「模型命中数」与「纯计算命中数」。**
+
+    模型路径的命中数吃的是「模型报上来且验证通过的信号」——
+    模型少报一项就掉一档（这是 Task 4/5 定的口径）。
+    轨迹里若没有纯计算的命中数，**「掉了一档」在轨迹里解释不了**。
+
+    口径用**并集** —— 与 `compute_anchors` 的 `hit_signal_count` 一致。
+    """
+
+    def test_model_and_pure_hit_counts_are_both_in_the_trace(self):
+        """模型报 1 项、纯计算能命中 2 项 → 轨迹里两个数都在。"""
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java"], "why": "用过 Java"},
+            ],
+            "reasoning": "只有 Java 算数",
+            "verdict": "部分满足", "score": 2,
+        }
+        cand = _cand(quote="使用 Java 与 Spring Cloud 开发订单系统")
+        out = judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+        trace = out.search_trace or {}
+        # 前提：模型确实只报了一项，纯计算确实能命中两项
+        assert trace["hit_signal_count"] == 1
+        assert trace["pure_hit_count"] == 2
+        assert out.hit_signal_count == 1
+
+
+class TestAcceptedDetailIsRecorded:
+    """M1 —— **轨迹要记「被采纳证据命中了哪几项信号」。**
+
+    `trace["accepted"]` 只有 `ev_code` 列表 ——
+    被采纳证据的 `hit_signals` 与模型的 `why` 全丢了，
+    而**被否决**的证据反倒保留了 `why` + `reason`。
+    命中数直接决定档位，用户却看不到是哪几项信号撑起来的。
+
+    `accepted` 那个键的形状不动（Task 8/9 可能按它读），细节另开一个键。
+    """
+
+    @staticmethod
+    def _run():
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过下单链路"},
+                {"ev_code": "E02", "counts": False,
+                 "hit_signals": [], "why": "技能栏列过"},
+            ],
+            "reasoning": "只有 E01 算数",
+            "verdict": "满足", "score": 5,
+        }
+        cands = CandidateSet(
+            strict=[_cand("E01", quant="P99 从 800ms 降到 120ms"), _cand("E02")],
+            similar=[])
+        evs = [c.evidence for c in cands.strict]
+        return judge_requirement_with_model(_req(), cands, evs, _StubLLM(payload))
+
+    def test_accepted_key_shape_is_unchanged(self):
+        """`accepted` 仍是 `ev_code` 列表 —— 形状不能动。"""
+        trace = self._run().search_trace or {}
+        assert trace["accepted"] == ["E01"]
+
+    def test_accepted_detail_records_signals_and_why(self):
+        trace = self._run().search_trace or {}
+        detail = trace["accepted_detail"]
+        assert len(detail) == 1
+        assert detail[0]["ev_code"] == "E01"
+        assert detail[0]["hit_signals"] == ["Java", "Spring"]
+        assert detail[0]["why"] == "主导过下单链路"
+
+    def test_accepted_detail_covers_every_accepted_evidence(self):
+        """两条都被采纳 → 两条都要有明细。"""
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java"], "why": "做过 Java"},
+                {"ev_code": "E02", "counts": True,
+                 "hit_signals": ["Spring"], "why": "做过 Spring"},
+            ],
+            "reasoning": "两条都算数",
+            "verdict": "满足", "score": 5,
+        }
+        cands = CandidateSet(
+            strict=[_cand("E01", quant="P99 从 800ms 降到 120ms"),
+                    _cand("E02", quote="使用 Spring Cloud 做网关")],
+            similar=[])
+        evs = [c.evidence for c in cands.strict]
+        out = judge_requirement_with_model(_req(), cands, evs, _StubLLM(payload))
+        detail = (out.search_trace or {})["accepted_detail"]
+        assert [d["ev_code"] for d in detail] == ["E01", "E02"]
+
+
+class TestTraceKeysArePinned:
+    """M2 —— **`dropped_signals` 与 `judging_note` 这两个键要有用例钉住。**
+
+    这两个键是 spec 要求的轨迹内容，但此前没有任何用例守着 ——
+    将来有人 `trace.update` 写错键名，用例全绿。
+    """
+
+    def test_dropped_signals_are_recorded_with_the_reason(self):
+        """模型报一个不在信号全集里的词 → 轨迹里看得见，且原因说得清。"""
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Rust"], "why": "用过 Rust"},
+            ],
+            "reasoning": "Java 与 Rust 都算数",
+            "verdict": "满足", "score": 5,
+        }
+        cand = _cand(quant="P99 从 800ms 降到 120ms")
+        out = judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+        dropped = (out.search_trace or {})["dropped_signals"]
+        assert dropped, "轨迹里必须记下被丢掉的信号"
+        entry = [d for d in dropped if d["signal"] == "Rust"]
+        assert entry, f"被丢掉的信号里没有 Rust：{dropped}"
+        assert entry[0]["reason"] == DROP_REASON_NOT_IN_UNIVERSE
+
+    def test_judging_note_records_the_disagreement(self):
+        """模型与锚定表不一致 → 轨迹里写明「已采信锚定表」。"""
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "x", "verdict": "满足", "score": 3,
+        }
+        cand = _cand(quant="P99 从 800ms 降到 120ms")
+        out = judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+        trace = out.search_trace or {}
+        assert trace["agreed"] is False
+        assert "已采信锚定表" in trace["judging_note"]
+
+    def test_judging_note_is_absent_when_they_agree(self):
+        """一致时不该有 `judging_note` —— 否则「有差异」这个信号失真。"""
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "x", "verdict": "满足", "score": 5,
+        }
+        cand = _cand(quant="P99 从 800ms 降到 120ms")
+        out = judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+        trace = out.search_trace or {}
+        assert trace["agreed"] is True
+        assert "judging_note" not in trace
+
+
+class TestRealFailureTypesPropagate:
+    """M3 —— **失败用例要用的异常类型是真实客户端会抛的类型。**
+
+    真实 `LLMClient.chat_json` 抛的是 `LLMBudgetExceeded` / `LLMTimeout`
+    （`llm.py` 里定义，**都不是 `RuntimeError` 的子类**），以及 SDK 原生异常。
+    「真实失败类型会原样抛出去」这件事此前没被钉住。
+    """
+
+    def test_llm_timeout_propagates(self):
+        llm = _StubLLM(error=LLMTimeout("模型超时"))
+        with pytest.raises(LLMTimeout):
+            judge_requirement_with_model(_req(), self._cands(), self._evs(), llm)
+
+    def test_llm_timeout_is_not_a_runtime_error(self):
+        """前提：`LLMTimeout` 不是 `RuntimeError` 的子类 —— 否则旧用例是假绿。"""
+        assert not issubclass(LLMTimeout, RuntimeError)
+
+    def test_llm_budget_exceeded_propagates(self):
+        from app.services.llm import LLMBudgetExceeded
+
+        llm = _StubLLM(error=LLMBudgetExceeded("超预算"))
+        with pytest.raises(LLMBudgetExceeded):
+            judge_requirement_with_model(_req(), self._cands(), self._evs(), llm)
+
+    @staticmethod
+    def _cands():
+        return CandidateSet(strict=[_cand(quant="P99 从 800ms 降到 120ms")],
+                            similar=[])
+
+    @staticmethod
+    def _evs():
+        return [_cand(quant="P99 从 800ms 降到 120ms").evidence]

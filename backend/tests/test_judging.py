@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.evidence import EvidenceBlock  # noqa: E402
 from app.services.judging import (  # noqa: E402
+    BANNED_PHRASES,
     SIMILAR_RECALL_K,
     build_candidates,
     effective_signals,
@@ -401,9 +402,30 @@ class TestUnknownTimeIsNotStale:
 
 
 class TestCopy:
-    """PRD §文案规范：禁止「你不具备」「缺失该能力」这类表述。"""
+    """PRD §文案规范：禁止「你不具备」「缺失该能力」这类表述。
 
-    BANNED = ["你不具备", "缺失该能力", "能力不足", "未达到要求", "不可投"]
+    **禁词清单住在生产代码里**（`judging.BANNED_PHRASES`）——
+    模型路径把外部模型的自由文本直接放进报告，清单若只在测试里守着，
+    模型路径就没人管。这里 import 生产那份，不另抄一份。
+    """
+
+    BANNED = BANNED_PHRASES
+
+    def test_banned_list_is_the_production_one(self):
+        """这份清单必须就是生产代码那一份（同一个对象）。
+
+        **不许在测试里再抄一份。** 抄两份就会漂 ——
+        守卫用的那份与测试断言的那份一旦不同步，
+        「测试全绿但守卫没生效」这种事就查不出来了。
+        """
+        from app.services.judging import BANNED_PHRASES as production
+
+        assert self.BANNED is production
+
+    def test_banned_list_is_not_empty(self):
+        """清单不能被悄悄清空 —— 空清单的守卫是空守卫。"""
+        assert self.BANNED, "禁词清单空了 —— 守卫就形同虚设"
+        assert all(w and w.strip() == w for w in self.BANNED)
 
     def test_unproven_copy_is_neutral(self):
         out = judge_requirement(_req(), [])

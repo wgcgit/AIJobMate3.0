@@ -52,6 +52,7 @@ from app.services.judging import (
     evidence_haystack,
     judge_gate,
     match_evidence,
+    sanitize_model_reasoning,
 )
 from app.services.llm import LLMClient
 from app.services.scoring import STATE_SCORE_RANGE
@@ -59,7 +60,7 @@ from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import normalize_for_match, query_terms, signal_matches
 
 # 提示词版本 —— 改了提示词就要 bump，落库时能追溯
-JUDGING_PROMPT_VERSION = "v3"
+JUDGING_PROMPT_VERSION = "v4"
 
 VALID_VERDICTS: Tuple[str, ...] = ("满足", "部分满足", "简历未证明")
 
@@ -202,7 +203,8 @@ def build_judge_prompt(
 
     lines.append("")
     lines.append("【要求】先写证据，再写推理，最后落结论。")
-    lines.append("reasoning 里先说「哪条证据说明了什么」，再说「所以这条要求满足到什么程度」。")
+    lines.append("reasoning 里只写证据与推断：哪条证据说明了什么、为什么这样推断。")
+    lines.append("不要写结论、档位或分数 —— 结论由系统给出。")
     return "\n".join(lines)
 
 
@@ -212,7 +214,7 @@ JUDGE_SCHEMA_HINT = """{
      "hit_signals": ["Java", "Spring Boot"],
      "why": "主导过用 Java + Spring Boot 搭下单链路，直接对应本条"}
   ],
-  "reasoning": "先证据，再推理，最后结论",
+  "reasoning": "先证据，再推断，不写结论",
   "verdict": "满足",
   "score": 5
 }"""
@@ -691,14 +693,49 @@ def judge_requirement_with_model(
 
     hit_count = facts.hit_signal_count if facts else 0
 
+    # **模型自由文本要过禁词守卫才能进报告。**
+    # 模型路径把外部模型的文字直接放进用户可见的 `reason`，
+    # 而 PRD §文案规范禁止「你不具备」「缺失该能力」这类表述 ——
+    # 禁词清单住在 `judging.BANNED_PHRASES`（生产代码，不在测试里）。
+    safe_reasoning, blocked_terms = sanitize_model_reasoning(model.reasoning)
+
+    # **纯计算路径的命中数也要记进轨迹。**
+    # 模型路径的命中数吃的是「模型报上来且验证通过的信号」，
+    # 模型少报一项就掉一档；轨迹里没有纯计算的命中数，
+    # 「掉了一档」这件事在轨迹里解释不了。
+    # 口径用**并集** —— 与 `compute_anchors` 的 `hit_signal_count` 一致。
+    pure_matched = match_evidence(requirement, evidences)
+    pure_hit_count = len({s for m in pure_matched for s in m.hit_signals})
+
+    # **被采纳证据命中了哪几项信号、模型怎么说的** ——
+    # 命中数直接决定档位，用户却看不到是哪几项信号撑起来的。
+    # `accepted` 那个键的形状不动（Task 8/9 可能按它读），
+    # 细节另开一个键。
+    why_by_code: Dict[str, str] = {}
+    for item in model.evidence:
+        if item.ev_code not in why_by_code:
+            why_by_code[item.ev_code] = item.why
+    accepted_detail = [
+        {
+            "ev_code": a.evidence.ev_code,
+            "hit_signals": list(a.hit_signals),
+            "why": why_by_code.get(a.evidence.ev_code, ""),
+        }
+        for a in accepted
+    ]
+
     trace = dict(requirement.search_trace or {})
     trace.update({
         "strict_hit": [m.evidence.ev_code for m in candidates.strict],
         "similar_recall": [m.evidence.ev_code for m in candidates.similar],
         "accepted": [a.evidence.ev_code for a in accepted],
+        "accepted_detail": accepted_detail,
         "rejected": rejected,
         "dropped_signals": dropped,
-        "model_reasoning": model.reasoning,
+        "model_reasoning": safe_reasoning,
+        "model_reasoning_withheld": bool(blocked_terms),
+        "model_reasoning_blocked_terms": list(blocked_terms),
+        "hit_signal_count": hit_count,
         "model_verdict": diff["model_verdict"],
         "model_score": diff["model_score"],
         "model_score_valid": diff["model_score_valid"],
@@ -706,7 +743,12 @@ def judge_requirement_with_model(
         "canonical_score": diff["canonical_score"],
         "agreed": diff["agreed"],
         "judging_prompt_version": JUDGING_PROMPT_VERSION,
+        "pure_hit_count": pure_hit_count,
     })
+    if blocked_terms:
+        # **被拦下的原文要留痕。** 不留痕就查不到了 ——
+        # 报告里只剩系统摘要，用户与排查的人都不知道模型说了什么。
+        trace["model_reasoning_raw"] = model.reasoning
     if diff["note"]:
         trace["judging_note"] = diff["note"]
 
@@ -717,7 +759,7 @@ def judge_requirement_with_model(
         cited_ev=cited,
         reason=compose_reason(
             state, score, role, hit_count,
-            model_reasoning=model.reasoning,
+            model_reasoning=safe_reasoning,
             rejected_count=len(rejected),
         ),
         missing=build_missing(requirement, state, score, hit_count, role),

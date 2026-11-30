@@ -490,6 +490,40 @@ def _build_reason(
     return "有相关经历，但使用时间在 3–5 年前，时效性不足"
 
 
+# PRD §文案规范禁词 —— **报告文案不许出现的表述**。
+#
+# 「你不具备」「缺失该能力」这类话把简历说成不及格，
+# PRD 规定报告只陈述「简历里找到了什么／没找到什么」，
+# 不替招聘方下否定结论。
+#
+# **这份清单住在生产代码里，不住在测试里。**
+# 模型路径把外部模型的自由文本直接放进报告 ——
+# 清单若只在测试里守着，纯计算路径受保护，模型路径没人管。
+# 测试 import 这一份，不许再抄一份（抄两份就会漂）。
+BANNED_PHRASES: List[str] = [
+    "你不具备", "缺失该能力", "能力不足", "未达到要求", "不可投",
+]
+
+
+def sanitize_model_reasoning(text: str) -> Tuple[str, List[str]]:
+    """模型自由文本 → 可以进报告的文本 + 命中的禁词。
+
+    **命中禁词就整段拦下**（返回空串），不是就地替换 ——
+    就地替换要按状态选替换词，而模型文本的状态归属无从判断；
+    拦下之后报告里只剩系统摘要（那份永远符合 PRD 文案规范）。
+
+    **被拦下的原文要记进检索轨迹**（不进报告），否则就查不到了。
+
+    模型偶尔胡说 → 系统不能跟着胡说。
+    """
+    if not text:
+        return "", []
+    blocked = [w for w in BANNED_PHRASES if w in text]
+    if blocked:
+        return "", blocked
+    return text, []
+
+
 def compose_reason(
     state: str,
     score: Optional[int],
@@ -515,7 +549,11 @@ def compose_reason(
         return base
     summary = _build_reason(state, score, role, hit_count)
     if model_reasoning:
-        return f"{model_reasoning}\n{summary}"
+        # **模型那段加标签。** 没有标签时，用户在同一段里读到
+        # 「简历里主导过 Java」与「证据不足」这样的两句打架的话，
+        # 分不清哪句是模型说的、哪句是系统判的。
+        # 纯计算路径不传 `model_reasoning` —— 那一路的文案一个字都不动。
+        return f"模型推理：{model_reasoning}\n{summary}"
     return summary
 
 
@@ -528,7 +566,16 @@ def build_missing(
     **为什么是公开的**：模型路径（`model_judging.py`）也要用「缺失点」文案。
     跨模块 import 一个下划线开头的私有名在本项目里不合适，
     而且 linter 会报。
+
+    **「简历未证明」的文案与纯计算路径逐字相同。**
+    纯计算路径在检索为空时提前 `return _unproven_outcome(...)`，
+    写的是「简历中未找到相关描述」；模型路径走到这里。
+    两条路径同一个逻辑结果（未证明）却给出不同的「缺失」文案，
+    用户看到的就是「模型调通了报告里没有缺失行，模型没调成就有」——
+    同一个逻辑结果，长出两种样子。
     """
+    if state == "简历未证明":
+        return "简历中未找到相关描述"
     if state == "满足":
         if score == 5:
             return ""
