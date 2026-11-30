@@ -25,7 +25,10 @@ from app.services.judging import (  # noqa: E402
     match_evidence,
 )
 from app.services.model_judging import (  # noqa: E402
+    DROP_REASON_NOT_IN_EVIDENCE,
+    DROP_REASON_NOT_IN_UNIVERSE,
     JUDGE_SCHEMA_HINT,
+    JUDGING_PROMPT_VERSION,
     JUDGING_SYSTEM,
     ModelEvidence,
     ModelJudgement,
@@ -560,12 +563,12 @@ def _req(signals=None):
 
 
 def _cand(code="E01", quote="使用 Java 与 Spring Cloud 开发订单系统", role="主导",
-          quant=None):
+          quant=None, action="", tech=""):
     ev = EvidenceBlock(
         ev_code=code, raw_quote=quote, source="工作经历",
         time_range={"start_year": 2024, "end_year": 2025, "recent_3y": True,
                     "stale_3_to_5y": False, "all_before_5y": False},
-        role=role, action="", tech="", scale=None, result_quant=quant,
+        role=role, action=action, tech=tech, scale=None, result_quant=quant,
         span={"start": 0, "end": 10}, confidence="high", verified=1,
     )
     return MatchedEvidence(
@@ -771,3 +774,215 @@ class TestPromptShowsActionAndTech:
         prompt = build_judge_prompt(_req(), [_cand()])
         assert "动作 " not in prompt
         assert "技术 " not in prompt
+
+
+# ---------------------------------------------------------------- 评审修复轮
+
+
+class TestPromptVersion:
+    """**提示词正文改了，版本号必须一起 bump。**
+
+    版本号是落库追溯用的 —— 不 bump 就查不出哪批快照用的是哪版提示词。
+    本单改了 `JUDGING_SYSTEM`（信号规则从「原文能对上」改为
+    「原文／动作／技术能对上」），所以版本从 v2 升到 v3。
+
+    **以后每次改提示词正文，都要同时 bump 这里的期望值。**
+    """
+
+    EXPECTED_VERSION = "v3"
+
+    def test_version_is_bumped(self):
+        assert JUDGING_PROMPT_VERSION == self.EXPECTED_VERSION
+
+
+class TestPromptMatchesValidationObject:
+    """提示词说的匹配对象，必须与校验时用的对象是同一份。
+
+    校验对象早已改成 `evidence_haystack`（原文 + 动作 + 技术），
+    提示词却还写着「这条证据原文能对上」——
+    照着提示词走的合规模型会**漏报只在技术里出现的信号**
+    （原文写「搭建数据链路」、技术是 `MySQL`，信号是 `MySQL`），
+    模型路径就系统性地比纯计算路径更严。
+    """
+
+    def test_system_prompt_names_action_and_tech(self):
+        assert "原文／动作／技术" in JUDGING_SYSTEM
+
+    def test_system_prompt_does_not_say_quote_only(self):
+        """旧的措辞「这条证据原文能对上」必须已经改掉。"""
+        assert "这条证据原文能对上" not in JUDGING_SYSTEM
+
+    def test_system_prompt_example_covers_tech_field(self):
+        """例子要体现「技术里也能对上」—— 不然模型只会照着原文找。"""
+        assert "技术" in JUDGING_SYSTEM
+        assert "MySQL" in JUDGING_SYSTEM
+
+
+class TestValidateCitationsUsesWholeEvidence:
+    """**`validate_citations` 必须拿整条证据去验证，不只是 `raw_quote`。**
+
+    这条接线此前**没有任何测试保护**：所有夹具的 `action`/`tech` 都是空串，
+    把验证对象改回 `raw_quote` 也全绿 —— 口径的地基处于无保护状态。
+
+    下面这条用例走**全程**（`validate_citations`），证据的 `tech="MySQL"`、
+    原文里没有 `MySQL`，模型报 `hit_signals=["MySQL"]` —— 必须被认。
+    """
+
+    def test_signal_only_in_tech_is_accepted(self):
+        cand = _cand(quote="搭建数据链路，服务日活千万级", tech="MySQL")
+        assert "MySQL" not in cand.evidence.raw_quote
+
+        m = _model([("E01", True, ["MySQL"], "技术栈里有 MySQL")])
+        accepted, rejected, dropped = validate_citations(m, [cand], _req())
+
+        assert len(accepted) == 1
+        assert accepted[0].hit_signals == ["MySQL"]
+        assert rejected == []
+        assert dropped == []
+
+    def test_quote_only_validation_would_have_dropped_it(self):
+        """守卫：只拿 `raw_quote` 验证就会丢掉 MySQL —— 这正是要防的偏差。"""
+        cand = _cand(quote="搭建数据链路，服务日活千万级", tech="MySQL")
+        kept, dropped = map_signals(
+            ["MySQL"], effective_signals(_req()), cand.evidence.raw_quote)
+        assert kept == []
+        assert dropped == ["MySQL"]
+
+
+class TestKeptIsDeduplicated:
+    """`kept` 去重 —— 一个规范信号只占一个命中位。
+
+    模型报两个词、它们都映射到同一个规范信号时，`kept` 只有一项。
+    否则命中数会虚高：一个证据报两个词就顶两条证据的分量。
+    """
+
+    def test_two_words_mapping_to_one_canonical_signal(self):
+        """模型报「Java」与「Java语言」，要求信号是「Java语言」。
+
+        两个词映射到同一个规范信号 → `kept` 只有一项。
+        """
+        kept, dropped = map_signals(
+            ["Java", "Java语言"], ["Java语言"], "使用 Java 语言开发订单系统")
+        assert kept == ["Java语言"]
+        assert dropped == []
+
+    def test_duplicate_reported_word_keeps_one(self):
+        """同一个词报两次也只算一项。"""
+        kept, _dropped = map_signals(
+            ["Java", "Java"], ["Java"], "使用 Java 开发订单系统")
+        assert kept == ["Java"]
+
+
+class TestDroppedReasonIsDistinguishable:
+    """丢信号的原因要分得清：**模型编的** vs **模型眼花了**。
+
+    用户看到这两件事是不同的：
+    「模型报了一个不在信号全集里的词」= 模型在编；
+    「信号在全集里，但这条证据对不上」= 信号是真的，只是模型看漏了。
+    """
+
+    def test_invented_signal_is_reported_as_invented(self):
+        """报的词在信号全集里根本没有 → 「模型编的」。"""
+        m = _model([("E01", True, ["Rust"], "用过 Rust")])
+        _accepted, _rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert dropped[0]["signal"] == "Rust"
+        assert dropped[0]["reason"] == DROP_REASON_NOT_IN_UNIVERSE
+
+    def test_missed_signal_is_reported_as_missed(self):
+        """信号在全集里，但这条证据对不上 → 「模型眼花了」。"""
+        # 「MySQL」在要求的信号列表里，但这条证据里没有它
+        m = _model([("E01", True, ["MySQL"], "用过 MySQL")])
+        _accepted, _rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert dropped[0]["signal"] == "MySQL"
+        assert dropped[0]["reason"] == DROP_REASON_NOT_IN_EVIDENCE
+
+    def test_the_two_reasons_are_different_strings(self):
+        assert DROP_REASON_NOT_IN_UNIVERSE != DROP_REASON_NOT_IN_EVIDENCE
+
+    def test_dropping_a_signal_keeps_the_evidence_and_the_reasoning(self):
+        """丢信号**不丢证据**，也不丢模型的整段推理（Task 4 定的口径）。"""
+        m = _model([("E01", True, ["Java", "Rust"], "做过")])
+        accepted, rejected, dropped = validate_citations(m, [_cand()], _req())
+        assert len(accepted) == 1
+        assert accepted[0].hit_signals == ["Java"]
+        assert rejected == []
+        assert len(dropped) == 1
+        assert m.reasoning == "x"
+
+
+class TestDuplicateEvidenceReference:
+    """模型把同一条证据报两次 → **只产出一条** `AcceptedEvidence`。
+
+    重复的那条记进「被否决」，原因写明「模型重复引用了这条证据」。
+    不去重的话，两条 `AcceptedEvidence` 会把同一条证据算两遍。
+    """
+
+    def test_duplicate_ev_code_yields_one_accepted(self):
+        m = _model([("E01", True, ["Java"], "做过"), ("E01", True, ["Java"], "又做过")])
+        accepted, rejected, _dropped = validate_citations(m, [_cand()], _req())
+        assert len(accepted) == 1
+        assert accepted[0].hit_signals == ["Java"]
+        assert len(rejected) == 1
+        assert rejected[0]["ev_code"] == "E01"
+        assert rejected[0]["reason"] == "模型重复引用了这条证据"
+
+    def test_duplicate_does_not_inflate_the_signal_count(self):
+        """重复引用不能让命中数虚高。"""
+        from app.services.anchors import compute_anchors
+
+        m = _model([("E01", True, ["Java"], "做过"), ("E01", True, ["Java"], "又做过")])
+        accepted, _rejected, _dropped = validate_citations(m, [_cand()], _req())
+        facts = compute_anchors(_req(), accepted, "主导")
+        assert facts.hit_signal_count == 1
+
+
+class TestCrossPathConsistency:
+    """同一份要求 + 同一份证据，两条路径的口径必须一致。
+
+    评审复现用例：`capability="Go"` + 原文「使用 Golang 重构网关」。
+    改前纯计算路径走「能力名裸子串兜底」→ 命中 `Go`；
+    模型路径走 `signal_matches` → `Go` 不是 `Golang` 里的独立词项 → 不命中。
+    **模型路径比纯计算路径更严** —— 这正是要消除的分叉。
+
+    删掉兜底后，两条路径都必须是空。
+    """
+
+    @staticmethod
+    def _go_req():
+        return StructuredRequirement(
+            req_code="R01", text="使用 Go 重构网关", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=[], capability="Go", rubric={},
+        )
+
+    def test_both_paths_are_empty_for_go_in_golang(self):
+        req = self._go_req()
+        cand = _cand(quote="使用 Golang 重构网关")
+
+        # 纯计算路径
+        matched = match_evidence(req, [cand.evidence])
+        assert matched == []
+        for m in matched:
+            assert m.hit_signals == []
+
+        # 模型路径：模型报了「Go」，但「Golang」里没有独立的「Go」词项
+        m = _model([("E01", True, ["Go"], "用 Golang 重构了网关")])
+        accepted, _rejected, dropped = validate_citations(m, [cand], req)
+        kept = [s for a in accepted for s in a.hit_signals]
+        assert kept == []
+        assert dropped[0]["signal"] == "Go"
+
+    def test_both_paths_agree_when_the_word_is_really_there(self):
+        """反向：词真的在证据里时，两条路径都必须非空且一致。"""
+        req = self._go_req()
+        cand = _cand(quote="使用 Go 语言重构网关")
+
+        matched = match_evidence(req, [cand.evidence])
+        assert len(matched) == 1
+        pure_hits = matched[0].hit_signals
+        assert pure_hits
+
+        m = _model([("E01", True, list(pure_hits), "用 Go 重构了网关")])
+        accepted, _rejected, _dropped = validate_citations(m, [cand], req)
+        kept = [s for a in accepted for s in a.hit_signals]
+        assert kept == pure_hits

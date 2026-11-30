@@ -519,6 +519,88 @@ class TestEffectiveSignals:
         assert len(sigs) == len(set(sigs))
 
 
+# ---------------------------------------------------------------- 不变量
+
+
+class TestHitSignalsStayInsideUniverse:
+    """**不变量：纯计算路径的命中集 ⊆ 有效信号全集。**
+
+    这条不变量被破过两次，两次都是兜底分支干的：
+
+    - 「能力名整串命中」用裸子串（`capability in haystack`），
+      绕开了 `signal_matches` 的词边界 —— `Go` 命中 `Golang`、
+      `Java` 命中 `JavaScript`。模型路径用 `signal_matches`，
+      判不出这种命中，于是纯计算路径比模型路径更松。
+    - 「要求原文整串命中」产出 `requirement.text[:20]` ——
+      这个词**根本不在** `effective_signals` 里。模型路径永远产不出它。
+
+    两条兜底都已删除。现在命中集恒为全集的子集，两条路径可比。
+    """
+
+    def test_three_evidence_with_different_signals(self):
+        """三条信号各不相同的证据 —— 每一项命中都必须在全集里。"""
+        req = _req(signals=["Java", "Spring", "MySQL"])
+        evs = [
+            _ev(code="E01", quote="使用 Java 开发订单系统"),
+            _ev(code="E02", quote="用 Spring Boot 搭建服务"),
+            _ev(code="E03", quote="基于 MySQL 存储订单数据"),
+        ]
+        universe = set(effective_signals(req))
+        matched = match_evidence(req, evs)
+        assert len(matched) == 3
+        seen = set()
+        for m in matched:
+            assert m.hit_signals, "每条证据都该命中至少一项"
+            for sig in m.hit_signals:
+                assert sig in universe, f"命中集越界：{sig!r} ∉ {universe}"
+                seen.add(sig)
+        assert seen == {"Java", "Spring", "MySQL"}
+
+    def test_capability_substring_does_not_create_a_hit(self):
+        """能力名走词边界，不走裸子串 —— `Go` 命中不了 `Golang`。
+
+        裸子串下 `Go` 是 `Golang` 的子串 → 命中。
+        词边界下 `Golang` 里没有独立的 `Go` → 不命中。
+        模型路径用的就是词边界那条规则，两条路径必须一致。
+        """
+        req = _req(signals=[], capability="Go")
+        ev = _ev(quote="使用 Golang 重构网关")
+        assert match_evidence(req, [ev]) == []
+
+    def test_capability_still_hits_when_word_boundary_allows(self):
+        """反过来：能力名**按词边界**能对上时，照样命中。
+
+        删掉的是「绕开词边界的裸子串」，不是能力名本身。
+        能力名在 `effective_signals` 里，由 `signal_matches` 匹配。
+        """
+        req = _req(signals=[], capability="Java开发")
+        ev = _ev(quote="独立完成 Java开发相关模块")
+        matched = match_evidence(req, [ev])
+        assert len(matched) == 1
+        assert matched[0].hit_signals == ["Java开发"]
+
+    def test_requirement_text_fallback_is_gone(self):
+        """要求原文整串出现在证据里，**不再**兜底成一次命中。
+
+        改前产出 `requirement.text[:20]` —— 一个不在信号全集里的词。
+        模型路径产不出这种信号，纯计算路径也不该产出。
+        """
+        req = _req(signals=["Redis"], text="熟悉Java开发")
+        ev = _ev(quote="熟悉Java开发经验，负责订单系统")
+        assert match_evidence(req, [ev]) == []
+
+    def test_hit_set_is_a_subset_after_text_fallback_removal(self):
+        """兜底删掉后，命中集恒为全集的子集。"""
+        req = _req(signals=["Redis"], text="熟悉Java开发",
+                   capability="Go")
+        ev = _ev(quote="熟悉Java开发经验，使用 Golang 重构网关")
+        universe = set(effective_signals(req))
+        matched = match_evidence(req, [ev])
+        for m in matched:
+            for sig in m.hit_signals:
+                assert sig in universe
+
+
 class TestEvidenceHaystack:
     """信号匹配的对象只有一份 —— 两条路径必须调同一个函数。
 

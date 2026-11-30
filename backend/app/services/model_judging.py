@@ -43,7 +43,7 @@ from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import normalize_for_match, query_terms, signal_matches
 
 # 提示词版本 —— 改了提示词就要 bump，落库时能追溯
-JUDGING_PROMPT_VERSION = "v2"
+JUDGING_PROMPT_VERSION = "v3"
 
 VALID_VERDICTS: Tuple[str, ...] = ("满足", "部分满足", "简历未证明")
 
@@ -290,12 +290,14 @@ JUDGING_SYSTEM = """你是资深的技术招聘分析师，负责对**一条**�
    你可以给出自己的判断（verdict / score）作为对照，以系统的评分为准。
 3. 你**只能在给定的候选证据里挑**。候选集是等价检索划定的范围，
    范围之外的经历你没有看到，也不要去找。
-4. `hit_signals` 只能填**给定信号列表**里的词，而且必须**这条证据原文能对上**——
+4. `hit_signals` 只能填**给定信号列表**里的词，而且必须**这条证据的原文／动作／技术能对上**——
    按词项对就行，不必逐字出现：原文写「Java后端开发」，
    可以命中信号「Java」，也可以命中「Java语言」（`java` 这个词项落在信号里）。
+   原文、动作、技术**三样都算**这条证据：原文写「搭建数据链路」、技术栏是「MySQL」，
+   那么信号「MySQL」对这条证据就算数。
    英文词项要看**词边界**：紧挨着别的字母不算同一个词，
    所以「SpringBoot」里并不包含独立的「Spring」。
-   原文里对不上的词不要填 —— 填了也会被丢掉。
+   对不上的词不要填 —— 填了也会被丢掉。
 
 **输出顺序：先写证据（evidence），再写推理（reasoning），最后落结论（verdict/score）。**
 
@@ -372,6 +374,82 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
 
 # ---------------------------------------------------------------- 校验
 
+# 丢信号的两个原因 —— **必须能分开看见**。
+#
+# 用户看到「模型编的」与「模型看漏了」是两回事：
+# 前者是模型在编，系统只能丢掉；后者是证据本来在，是模型没找对，
+# 说清楚才知道该看模型还是该看检索。
+DROP_REASON_NOT_IN_UNIVERSE = "模型报了一个不在信号全集里的词"
+DROP_REASON_NOT_IN_EVIDENCE = "信号在全集里，但这条证据对不上"
+
+
+def _map_and_verify(
+    reported: Sequence[str],
+    requirement_signals: Sequence[str],
+    haystack: str,
+) -> Tuple[List[str], List[Tuple[str, str]]]:
+    """把模型报的信号映射回要求的规范信号，并验证原文命中。
+
+    返回 (保留下来的规范信号, [(被丢掉的模型原话, 丢它的原因), ...])。
+
+    **映射**：模型可以用自己的话说（报 "Java"，而要求信号是 "Java开发"），
+    系统只认要求信号列表里的**规范写法** ——
+    这样两条路径（纯计算 / 模型）的命中数才可比。
+
+    **验证**：用与纯计算路径**同一个**匹配函数
+    （`vocabulary.signal_matches`）。模型路径不比纯计算路径更严，
+    也不比它更松 —— 否则「降级」会给出不同的命中数。
+
+    **一个模型信号只对应一个规范信号。** 否则报一次 "Java"
+    可能同时映射到 "Java开发" 和 "Java语言"，命中数会虚高。
+
+    **`haystack` 必须是 `judging.evidence_haystack(evidence)`** ——
+    即「原文 + 动作 + 技术」拼起来的整条，与纯计算路径匹配的对象同一份。
+    只拿 `raw_quote` 验证会漏掉 `tech` 里的信号（抽取阶段模型把技术
+    整理进了 `tech`），模型路径的命中数就会系统性偏少。
+
+    **丢信号要记原因，不丢模型的整段推理**（Task 4 定的口径）：
+    原因分两种 —— 词根本不在信号全集里（模型编的），
+    与词在全集里但这条证据对不上（模型眼花了）。
+    """
+    nq = normalize_for_match(haystack)
+    terms = query_terms(nq)
+
+    kept: List[str] = []
+    dropped: List[Tuple[str, str]] = []
+
+    for raw in reported:
+        r = normalize_for_match(raw)
+        if not r:
+            continue
+        mapped: Optional[str] = None
+        # 这个词在信号全集里找得到对应项吗？
+        # 找得到却对不上证据 → 「模型眼花了」；找不到 → 「模型编的」。
+        in_universe = False
+        for sig in requirement_signals:
+            ns = normalize_for_match(sig)
+            if not ns:
+                continue
+            # 映射：模型的说法与规范信号相关即可
+            if not (signal_matches(ns, r) or signal_matches(r, ns)):
+                continue
+            in_universe = True
+            # 验证：规范信号在引用的文本里命中不了 → 不是这条证据的证据
+            if not signal_matches(nq, ns, terms):
+                continue
+            mapped = sig
+            break
+        if mapped is None:
+            reason = (
+                DROP_REASON_NOT_IN_EVIDENCE
+                if in_universe else DROP_REASON_NOT_IN_UNIVERSE
+            )
+            dropped.append((raw, reason))
+        elif mapped not in kept:
+            kept.append(mapped)
+
+    return kept, dropped
+
 
 def map_signals(
     reported: Sequence[str],
@@ -395,41 +473,13 @@ def map_signals(
 
     **`haystack` 必须是 `judging.evidence_haystack(evidence)`** ——
     即「原文 + 动作 + 技术」拼起来的整条，与纯计算路径匹配的对象同一份。
-    只拿 `raw_quote` 验证会漏掉 `tech` 里的信号（抽取阶段模型把技术
-    整理进了 `tech`），模型路径的命中数就会系统性偏少。
 
-    映射不上 → 丢掉（模型编的）。
-    映射上了但证据文本里命中不了 → 丢掉（模型眼花了）。
+    丢信号**只丢信号，不丢模型的整段推理**（Task 4 定的口径）。
+    需要知道丢的原因（模型编的 / 模型眼花了）时，
+    调 `_map_and_verify` —— 本函数是它的薄包装，返回值形状不变。
     """
-    nq = normalize_for_match(haystack)
-    terms = query_terms(nq)
-
-    kept: List[str] = []
-    dropped: List[str] = []
-
-    for raw in reported:
-        r = normalize_for_match(raw)
-        if not r:
-            continue
-        mapped: Optional[str] = None
-        for sig in requirement_signals:
-            ns = normalize_for_match(sig)
-            if not ns:
-                continue
-            # 映射：模型的说法与规范信号相关即可
-            if not (signal_matches(ns, r) or signal_matches(r, ns)):
-                continue
-            # 验证：规范信号在引用的文本里命中不了 → 不是这条证据的证据
-            if not signal_matches(nq, ns, terms):
-                continue
-            mapped = sig
-            break
-        if mapped is None:
-            dropped.append(raw)
-        elif mapped not in kept:
-            kept.append(mapped)
-
-    return kept, dropped
+    kept, dropped = _map_and_verify(reported, requirement_signals, haystack)
+    return kept, [raw for raw, _reason in dropped]
 
 
 def validate_citations(
@@ -447,6 +497,9 @@ def validate_citations(
 
     **第 2 关丢掉信号但不丢证据** —— 证据本身可能是真的，
     只是模型眼花了。把整条证据丢掉会白扣一档。
+
+    **同一条证据只产出一条** —— 模型把同一个 `ev_code` 报两次时，
+    多出来的那条记进「被否决」，不重复进锚定表（命中数会虚高）。
     """
     by_code = {m.evidence.ev_code: m for m in candidates}
     requirement_signals = effective_signals(requirement)
@@ -454,6 +507,7 @@ def validate_citations(
     accepted: List[AcceptedEvidence] = []
     rejected: List[Dict] = []
     dropped: List[Dict] = []
+    accepted_codes: set = set()
 
     for item in model.evidence:
         if item.ev_code not in by_code:
@@ -461,6 +515,13 @@ def validate_citations(
                 "ev_code": item.ev_code,
                 "why": item.why or "模型引用了候选集之外的证据",
                 "reason": "候选集里没有这条证据",
+            })
+            continue
+        if item.ev_code in accepted_codes:
+            rejected.append({
+                "ev_code": item.ev_code,
+                "why": item.why,
+                "reason": "模型重复引用了这条证据",
             })
             continue
         if not item.counts:
@@ -474,18 +535,20 @@ def validate_citations(
         # **验证对象与纯计算路径同一份** —— 原文 + 动作 + 技术。
         # 只拿原文验证会漏掉 tech 里的信号，命中数就系统性偏少了。
         haystack = evidence_haystack(by_code[item.ev_code].evidence)
-        kept, lost = map_signals(item.hit_signals, requirement_signals, haystack)
-        for raw in lost:
+        kept, lost = _map_and_verify(
+            item.hit_signals, requirement_signals, haystack)
+        for raw, reason in lost:
             dropped.append({
                 "ev_code": item.ev_code,
                 "signal": raw,
-                "reason": "该信号在要求的信号列表里没有对应项，或原文里没出现过",
+                "reason": reason,
             })
 
         accepted.append(AcceptedEvidence(
             evidence=by_code[item.ev_code].evidence,
             hit_signals=kept,
         ))
+        accepted_codes.add(item.ev_code)
 
     return accepted, rejected, dropped
 

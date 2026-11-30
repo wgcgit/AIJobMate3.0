@@ -39,7 +39,6 @@ from app.services.vocabulary import (
     contains_signal,
     covered_ratio,
     normalize_for_match,
-    normalize_text,
     query_terms,
     signal_matches,
 )
@@ -113,7 +112,7 @@ def effective_signals(requirement: StructuredRequirement) -> List[str]:
     1. 词表回填的 `signals`（对齐阶段写的）
     2. 门槛的 `required_signals` —— 门槛项的正向信号也参与匹配，
        否则门槛要求的证据（如「本科学历」）永远匹配不上，门槛恒为「未提及」
-    3. 能力名 —— 能力名直接出现在证据里也算命中
+    3. 能力名 —— 也算一条待证明的信号
     """
     signals: List[str] = []
     for s in (requirement.signals or []):
@@ -152,29 +151,25 @@ def match_evidence(
 ) -> List[MatchedEvidence]:
     """把要求与证据对上。
 
-    命中判据：证据的 tech / action / raw_quote 中包含要求的信号，
-    或包含要求的能力名（归一后）。
+    命中判据：证据的原文／动作／技术里能匹配上要求的**规范信号**
+    （信号全集统一由 `effective_signals` 给）。
+
+    **命中集恒为有效信号全集的子集。** 没有任何兜底分支能产出
+    全集之外的信号 —— 兜底用的都是另一套匹配规则（裸子串），
+    会把「Java」命中到「JavaScript」、「Go」命中到「Golang」，
+    于是纯计算路径比模型路径更松，两条路径的命中数不可比。
+    模型路径产不出集外的信号，纯计算路径也不该产得出。
 
     信号全集统一由 `effective_signals` 给 —— 与模型路径共用一份。
     拼串统一由 `evidence_haystack` 给 —— 与模型路径共用同一份匹配对象。
     """
     signals = effective_signals(requirement)
-    capability = normalize_text(requirement.capability or "")
-    text = normalize_text(requirement.text)
 
     matched: List[MatchedEvidence] = []
     for ev in evidences:
         haystack = normalize_for_match(evidence_haystack(ev))
 
         hits = hit_signals(haystack, signals) if signals else []
-
-        # 能力名直接出现在证据里也算命中
-        if not hits and capability and len(capability) >= 2 and capability in haystack:
-            hits = [requirement.capability]
-
-        # 要求的原文本身出现在证据里（保守兜底）
-        if not hits and len(text) >= 4 and text in haystack:
-            hits = [requirement.text[:20]]
 
         if not hits:
             continue
