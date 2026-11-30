@@ -47,7 +47,9 @@ from app.schemas.analysis import (
     HighlightItem,
     JudgementItem,
     ProgressResponse,
+    ReportListResponse,
     ReportResponse,
+    ReportSummaryItem,
     RequirementItem,
     RequirementListResponse,
     TaskCreatedResponse,
@@ -441,6 +443,45 @@ async def get_requirements(
 # ---------------------------------------------------------------- 报告
 
 
+@router.get("/reports", response_model=ReportListResponse)
+async def list_reports(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """我的报告列表。
+
+    PRD §接口没列这个端点，但「我的报告」页面需要它 ——
+    没有列表，用户就没有办法回到之前看过的报告。
+    """
+    reports = (
+        db.query(ReportSnapshot)
+        .filter(ReportSnapshot.user_id == current_user.id)
+        .order_by(ReportSnapshot.created_at.desc())
+        .all()
+    )
+
+    items: List[ReportSummaryItem] = []
+    for r in reports:
+        job_snap = (
+            db.query(JobSnapshot).filter(JobSnapshot.id == r.job_snapshot_id).first()
+            if r.job_snapshot_id
+            else None
+        )
+        items.append(ReportSummaryItem(
+            report_id=r.id,
+            job_id=r.job_snapshot_id or 0,
+            job_name=job_snap.job_name if job_snap else None,
+            company_name=job_snap.company_name if job_snap else None,
+            score=r.score,
+            coverage=r.coverage,
+            band=r.band,
+            degraded=bool(r.degraded),
+            created_at=r.created_at,
+        ))
+
+    return ReportListResponse(items=items)
+
+
 @router.get("/report/{job_id}", response_model=ReportResponse)
 async def get_report(
     job_id: int,
@@ -515,6 +556,7 @@ async def get_report(
             search_trace=j.search_trace,
             gate_state=j.gate_state,
             gate_reason=j.gate_reason,
+            judgement_id=j.id,
         ))
 
         if r.gate_rule is not None:

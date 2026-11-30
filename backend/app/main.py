@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import settings, validate_runtime_settings
-from app.api.v1 import analysis, auth, jobs, resumes
+from app.api.v1 import analysis, auth, jobs, resumes, vocabulary
 from app.db.database import engine
 from app.db.database import Base
 from app.models import analysis as _analysis_models  # noqa: F401  触发模型注册
@@ -52,6 +52,7 @@ app.include_router(auth.router, prefix="/api/v1")
 app.include_router(jobs.router, prefix="/api/v1")
 app.include_router(resumes.router, prefix="/api/v1")
 app.include_router(analysis.router, prefix="/api/v1")
+app.include_router(vocabulary.router, prefix="/api/v1")
 
 
 @app.on_event("startup")

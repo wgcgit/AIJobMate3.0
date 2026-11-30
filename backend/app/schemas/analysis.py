@@ -98,6 +98,9 @@ class JudgementItem(BaseModel):
     search_trace: Optional[Dict[str, Any]] = None
     gate_state: Optional[str] = None
     gate_reason: Optional[str] = None
+    # 反馈接口要的是判定记录的数据库主键，不是 req_code。
+    # 报告接口不返回它，前端就无从提交反馈。
+    judgement_id: Optional[int] = None
 
 
 class GateItem(BaseModel):
@@ -143,9 +146,25 @@ class FeedbackRequest(BaseModel):
     type: str
     user_note: Optional[str] = None
 
-
 class FeedbackResponse(BaseModel):
     id: int
     judgement_id: int
     status: str
     score_unchanged: bool = True
+
+
+class ReportSummaryItem(BaseModel):
+    """报告列表项 —— 只放列表页需要的字段"""
+    report_id: int
+    job_id: int
+    job_name: Optional[str] = None
+    company_name: Optional[str] = None
+    score: Optional[float] = None
+    coverage: Optional[float] = None
+    band: Optional[str] = None
+    degraded: bool = False
+    created_at: Optional[datetime] = None
+
+
+class ReportListResponse(BaseModel):
+    items: List[ReportSummaryItem] = []
