@@ -20,8 +20,7 @@ from app.data.build_vocabulary import (  # noqa: E402
 
 # ⚠️ **词表种子必须在仓库里** ✓ ✓
 #
-# → 之前这里写死了**本机的绝对路径** ✓ ✗
-#   `D:/Software/ClaudeCodeProject/AIJobMate2.0/backend/seed_standard_tags.sql`
+# → 之前这里写死了**本机的绝对路径** ✓ ✗（指向 V2.0 那个仓库里的词表种子 ✓ ✗）
 # → 本机跑得过去 ✓ ✗（那个目录就在硬盘上 ✓ ✓）
 # → **CI 上没有那个目录** ✗ → `FileNotFoundError` ✓ ✗ → **CI 第一次跑就红了** ✓ ✗
 #
