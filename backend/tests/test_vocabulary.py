@@ -18,10 +18,26 @@ from app.data.build_vocabulary import (  # noqa: E402
     parse_seed_sql,
 )
 
-SEED = os.environ.get(
-    "AIJM_V20_SEED",
-    r"D:/Software/ClaudeCodeProject/AIJobMate2.0/backend/seed_standard_tags.sql",
+# ⚠️ **词表种子必须在仓库里** ✓ ✓
+#
+# → 之前这里写死了**本机的绝对路径** ✓ ✗
+#   `D:/Software/ClaudeCodeProject/AIJobMate2.0/backend/seed_standard_tags.sql`
+# → 本机跑得过去 ✓ ✗（那个目录就在硬盘上 ✓ ✓）
+# → **CI 上没有那个目录** ✗ → `FileNotFoundError` ✓ ✗ → **CI 第一次跑就红了** ✓ ✗
+#
+# → 现在这份种子**收进本仓库** ✓ ✓（`backend/seed/seed_standard_tags.sql` ✓ ✓）
+#   → **谁 clone 下来都能跑** ✓ ✓ → CI 也能跑 ✓ ✓
+#   → 而且 V3.1 那份词表**就是从它派生出来的** ✓ ✓ → 来源留在仓库里 ✓ ✓
+#     （不然词表的源头是**另一个仓库的某个文件** ✗ → 追溯不了 ✓ ✗）
+#
+# → 保留环境变量口子 ✓ ✓ —— 想换源的时候能换 ✓ ✓
+_REPO_SEED = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "seed",
+    "seed_standard_tags.sql",
 )
+
+SEED = os.environ.get("AIJM_V20_SEED", _REPO_SEED)
 
 pytestmark = pytest.mark.skipif(
     not os.path.exists(SEED), reason=f"找不到 V2.0 种子词表：{SEED}"

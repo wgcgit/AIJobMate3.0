@@ -20,6 +20,21 @@ from app.data.build_vocabulary import (  # noqa: E402
     derive_signals,
     parse_seed_sql,
 )
+
+# ⚠️ **词表种子必须在仓库里** ✓ ✓ —— 之前写死了**本机的绝对路径** ✓ ✗
+# → 本机跑得过去 ✓ ✗ → **CI 上没有那个目录** ✗ → `FileNotFoundError` ✓ ✗
+# → CI 第一次跑就红了 ✓ ✗（两个用例挂掉 ✓ ✗）
+# → 现在这份种子**收进本仓库** ✓ ✓（`backend/seed/seed_standard_tags.sql` ✓ ✓）
+# → **谁 clone 下来都能跑** ✓ ✓ → CI 也能跑 ✓ ✓
+# → 保留环境变量口子 ✓ ✓ —— 想换源的时候能换 ✓ ✓
+SEED = os.environ.get(
+    "AIJM_V20_SEED",
+    os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "seed",
+        "seed_standard_tags.sql",
+    ),
+)
 from app.services.vocabulary import (  # noqa: E402
     Candidate,
     SearchTrace,
@@ -334,11 +349,12 @@ class TestSignalLength:
     def test_single_char_signal_never_matches(self):
         assert contains_signal("使用 Java 开发", "j") is False
 
+    @pytest.mark.skipif(
+        not os.path.exists(SEED), reason=f"找不到词表种子：{SEED}"
+    )
     def test_single_char_signal_is_not_derived(self):
         """`A/B测试` 按斜杠切开是 `A` + `B测试` —— 单字符 `A` 必须被丢"""
-        rows = clean_rows(parse_seed_sql(
-            r"D:/Software/ClaudeCodeProject/AIJobMate2.0/backend/seed_standard_tags.sql"
-        ))
+        rows = clean_rows(parse_seed_sql(SEED))
         for r in rows:
             for s in derive_signals(r["desc"]):
                 assert len(s) >= 2, f"派生出单字符信号：{s!r}（来自 {r['name']}）"
@@ -361,10 +377,11 @@ class TestSignalQuality:
         assert "开发" not in sigs
         assert "服务" not in sigs
 
+    @pytest.mark.skipif(
+        not os.path.exists(SEED), reason=f"找不到词表种子：{SEED}"
+    )
     def test_every_entry_has_at_least_one_signal(self):
-        rows = clean_rows(parse_seed_sql(
-            r"D:/Software/ClaudeCodeProject/AIJobMate2.0/backend/seed_standard_tags.sql"
-        ))
+        rows = clean_rows(parse_seed_sql(SEED))
         empty = [r["name"] for r in rows if not derive_signals(r["desc"])]
         assert not empty, f"这些条目派不出任何信号：{empty[:5]}"
 

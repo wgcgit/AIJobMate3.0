@@ -1,5 +1,6 @@
 import { defineConfig } from '@playwright/test'
 import path from 'path'
+import fs from 'fs'
 
 /**
  * **@live 档** e2e 配置 ✓ ✓ —— **真模型** ✓ ✓
@@ -29,9 +30,26 @@ import path from 'path'
  */
 const ROOT = path.resolve(__dirname, '..')
 const BACKEND = path.join(ROOT, 'backend')
-const PYTHON = process.platform === 'win32'
+/**
+ * ⚠️ **venv 可能压根不存在** ✓ ✓ —— **CI 上就没有** ✓ ✗
+ *
+ * → workflow 是 `pip install -r backend/requirements.txt` ✓ ✓
+ *   → 依赖装进了**系统 Python** ✓ ✓ → **没有建 venv** ✓ ✗
+ * → 而这里原来**写死** `backend/.venv/bin/python` ✗
+ *   → CI 上：`/home/runner/.../backend/.venv/bin/python: not found` ✗
+ *   → `Exit code: 127` ✗ → **e2e 整个 job 挂掉** ✗
+ *
+ * → 所以：**有 venv 就用 venv** ✓ ✓，**没有就退回系统 python** ✓ ✓
+ *   → 本机（Windows）→ venv ✓ ✓ → 跟以前一样 ✓ ✓
+ *   → CI（Linux）→ 系统 python ✓ ✓ → 依赖**已经装在那儿了** ✓ ✓
+ */
+const VENV_PYTHON = process.platform === 'win32'
   ? path.join(BACKEND, '.venv', 'Scripts', 'python.exe')
   : path.join(BACKEND, '.venv', 'bin', 'python')
+
+const PYTHON = fs.existsSync(VENV_PYTHON)
+  ? VENV_PYTHON
+  : (process.platform === 'win32' ? 'python' : 'python3')
 
 export const LIVE_BACKEND_PORT = 8010
 export const LIVE_FRONTEND_PORT = 3100
