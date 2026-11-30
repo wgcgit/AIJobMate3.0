@@ -52,18 +52,27 @@ def detect_schema(content: str) -> str:
     **优先看 schema 那段** ✓ ✓ —— 因为整段 message 里还有 system 与 JD 正文 ✓ ✗
     → 全段搜关键词的话 ✓ ✗ → **JD 里万一出现「requirements」就认错了** ✓ ✗
     → 所以**先切出 schema 段** ✓ ✓ → 段里再找 ✓ ✓。
+
+    ⚠️ **judging 阶段要排在 evidence 前面** ✓ ✓ ——
+    逐项判定的 schema_hint 里**也含 `"evidence"`** ✓ ✗
+    → 先认 `"requirements"` ✓ ✓ → 再认 `"verdict"` ✓ ✓ → 最后才是 `"evidence"` ✓ ✓。
     """
     idx = content.find(SCHEMA_MARKER)
     schema_part = content[idx + len(SCHEMA_MARKER):] if idx >= 0 else content
-    # schema 段是第一个 JSON 模板 —— 只看开头一小截 ✓ ✓
-    head = schema_part.lstrip()[:200]
+    # schema_hint 后面跟一个空行，再是 user prompt ✓ —— 只看空行前那一段 ✓ ✓
+    schema_part = schema_part.split("\n\n")[0]
+    head = schema_part.lstrip()[:400]
     if '"requirements"' in head:
         return "requirements"
+    if '"verdict"' in head:
+        return "judging"
     if '"evidence"' in head:
         return "evidence"
     # 兜底 ✓ —— schema 没找到就整段搜 ✓ ✓
     if "requirements" in content:
         return "requirements"
+    if "verdict" in content:
+        return "judging"
     if "evidence" in content:
         return "evidence"
     return ""
@@ -72,7 +81,7 @@ def detect_schema(content: str) -> str:
 def build_chat_response(content: str, model: str) -> dict:
     """拼一个 OpenAI 兼容的 chat.completion 响应 ✓ ✓。"""
     schema_hint = detect_schema(content)
-    payload = chat_payload_for(schema_hint)
+    payload = chat_payload_for(schema_hint, content)
     text = THINK_BLOCK + json.dumps(payload, ensure_ascii=False)
     return {
         "id": "chatcmpl-stub",

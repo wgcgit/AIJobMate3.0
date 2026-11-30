@@ -19,33 +19,48 @@
 
 import os
 import sys
+import threading
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "exp"))
 
 from app.services.analysis import run_analysis  # noqa: E402
 from app.services.judging import judge_requirement  # noqa: E402
 from app.services.scoring import apply_user_coefficients, apply_must_floor  # noqa: E402
 from app.services.vocabulary import TagEntry, VocabularyIndex  # noqa: E402
+from stub_judging import smart_judging_response  # noqa: E402
 
 
 # ---------------------------------------------------------------- 假 LLM
 
 
 class ScriptedLLM:
-    """按调用顺序返回固定输出。
+    """按调用阶段返回固定输出。
 
-    结构化与证据抽取各调一次，所以按顺序取即可。
+    结构化、证据抽取、逐项判定各调一次，所以按阶段分派即可。
     """
 
     def __init__(self, structuring, evidence):
         self._structuring = structuring
         self._evidence = evidence
         self.calls = 0
+        self.judging_calls = 0
+        # 逐项判定是并发跑的 —— 计数不加锁会丢。
+        self._lock = threading.Lock()
 
     def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
-        self.calls += 1
+        with self._lock:
+            self.calls += 1
+            if "对**一条**岗位要求做判定" in system:
+                self.judging_calls += 1
+        # **逐项判定要排在 evidence 前面** ——
+        # 逐项判定的 schema_hint 里也含 `evidence`，不分先后就会返回
+        # 证据抽取的固定输出（没有 counts 字段）→ 全被当成「模型不认这条」。
+        if "对**一条**岗位要求做判定" in system:
+            return smart_judging_response(user)
         if "requirements" in schema_hint:
             return self._structuring
         if "evidence" in schema_hint:

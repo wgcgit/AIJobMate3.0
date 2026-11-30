@@ -1909,7 +1909,7 @@ class TestJudgeManyWithModel:
 
         assert len(outs) == 6
         assert len(failures) == 1
-        assert "R02" in failures[0]
+        assert failures[0]["req_code"] == "R02"
 
         by_code = {o.req_code: o for o in outs}
         # 失败的那条走的是纯计算：轨迹里没有模型的裁决
@@ -1923,23 +1923,28 @@ class TestJudgeManyWithModel:
 
         Task 9 会把它写进报告的 notes —— 用户要看到「哪几条是降级判的、
         为什么降级」。
+
+        **失败说明是结构化的**（Task 9 / A1）：
+        `{"req_code": ..., "error": ...}` —— 调用方要按 req_code 取
+        受影响的条目，切字符串里的「：」是脆的。
         """
         llm, _comp = _make_llm(monkeypatch, _java_payload, fail_codes={"R02"})
         _outs, failures = judge_many_with_model(_reqs(), _java_evs(), llm)
 
         assert len(failures) == 1
         entry = failures[0]
-        assert "R02" in entry
-        assert "这一条挂了" in entry, "失败说明里要有异常原因"
-        assert "Traceback" not in entry, "不许把整个 traceback 塞进报告"
-        assert "\n" not in entry
+        assert set(entry) == {"req_code", "error"}
+        assert entry["req_code"] == "R02"
+        assert "这一条挂了" in entry["error"], "失败说明里要有异常原因"
+        assert "Traceback" not in entry["error"], "不许把整个 traceback 塞进报告"
+        assert "\n" not in entry["error"]
 
     def test_failure_entries_are_ordered_by_requirement(self, monkeypatch):
         """多条失败时，失败说明按要求顺序排 —— 报告里读起来才稳定。"""
         llm, _comp = _make_llm(
             monkeypatch, _java_payload, fail_codes={"R03", "R01", "R05"})
         _outs, failures = judge_many_with_model(_reqs(), _java_evs(), llm)
-        assert [f.split("：")[0] for f in failures] == ["R01", "R03", "R05"]
+        assert [f["req_code"] for f in failures] == ["R01", "R03", "R05"]
 
     def test_empty_requirements_returns_nothing(self, monkeypatch):
         llm, comp = _make_llm(monkeypatch, _java_payload)

@@ -18,8 +18,16 @@ from typing import Callable, Dict, List, Optional, Sequence
 from app.core.config import settings
 from app.services.alignment import align_requirements
 from app.services.evidence import EvidenceBlock, extract_evidence
-from app.services.judging import JudgementOutcome, judge_requirement
+from app.services.judging import (
+    JudgementOutcome,
+    build_candidates,
+    judge_requirement,
+)
 from app.services.llm import LLMClient, CallMeter
+from app.services.model_judging import (
+    judge_many_with_model,
+    judge_requirement_with_model,
+)
 from app.services.scoring import (
     COVERAGE_FLOOR,
     MUST_WEIGHT_FLOOR,
@@ -237,17 +245,64 @@ def run_analysis(
     report("evidence", 1, 1, f"已抽取 {len(evidences)} 条证据")
 
     # ---- 5. 逐项判定
+    #
+    # PRD §三态判定：「判定按项独立执行，不合并成一次调用。
+    # 先写证据与推理，再落状态与分数。」
+    #
+    # 模型裁决哪些证据算数，锚定表落状态与分数。
+    # 模型挂了的那条退回纯计算 —— 整次评分不能因为一条判定失败就崩。
     total = len(requirements)
     report("judging", 0, total, "正在逐项核对")
     judgements: List[JudgementOutcome] = []
-    for i, r in enumerate(requirements):
-        outcome = judge_requirement(
-            r, evidences,
+    model_failures: List[Dict[str, str]] = []
+
+    if settings.PER_ITEM_MODEL_JUDGING:
+        judgements, model_failures = judge_many_with_model(
+            requirements, evidences, llm,
             required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+            on_progress=lambda done, tot: report(
+                "judging", done, tot, f"正在核对第 {done} 项，共 {tot} 项"),
         )
-        judgements.append(outcome)
-        report("judging", i + 1, total, f"正在核对第 {i + 1} 项，共 {total} 项")
+    else:
+        for i, r in enumerate(requirements):
+            judgements.append(judge_requirement(
+                r, evidences,
+                required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+            ))
+            report("judging", i + 1, total, f"正在核对第 {i + 1} 项，共 {total} 项")
     result.judgements = judgements
+
+    if model_failures:
+        # **notes 要有上限** —— 报告里看不到 notes，但 notes 是排查的第一手材料，
+        # 无限追加会把内存吃满。前 5 条，与采样轮的兜底说明同一个口径。
+        result.notes.extend(
+            f"{f['req_code']}：{f['error']}" for f in model_failures[:5]
+        )
+
+        # **兜底的条目要在报告里看得见**（PRD §失败处理表：
+        # 「降级完成 | 顶部灰条说明部分结论基于规则匹配 | 标注受影响的条目」）。
+        #
+        # 用 `search_trace` 落这条标记 —— 它本来就是每条判定都有的 JSON 列，
+        # 不必加数据库字段。
+        failed_codes = {f["req_code"] for f in model_failures}
+        for j in judgements:
+            if j.req_code not in failed_codes:
+                continue
+            j.search_trace = {
+                **(j.search_trace or {}),
+                "judge_path": "pure_fallback",
+                # 用户可读的那句 —— 技术细节（异常类型、消息）留在 notes 里
+                "fallback_error": "模型判定失败，本条按规则匹配得出",
+            }
+
+        # 超过半数退回才算「这次结果不可信」。
+        # 少数几条失败只记 notes —— 用户看到的是那几条的判定仍然给出来了。
+        if len(model_failures) * 2 > total:
+            result.degraded = True
+            result.notes.append(
+                f"{len(model_failures)}/{total} 条要求的模型判定失败，"
+                f"本次部分结论基于降级判定"
+            )
 
     # ---- 6. 稳定性采样（PRD §稳定性）
     # must 项与权重前三项采样三次取中位数；分数近档位线时加采到五次；
@@ -274,6 +329,71 @@ def run_analysis(
 
         sampled_codes = select_sampled_codes(requirements, weights)
 
+        # ---- PRD §性能与成本：降级阶梯（超预算时按序执行）
+        # ① 关闭边界加采；② 稳定性采样从 must+前三项缩到 must 项；
+        # ③ 仍超限则 degraded=true。
+        #
+        # **逐项判定不许合并调用来降级**（PRD §性能与成本明写）——
+        # 阶梯只许缩采样。
+        meter = getattr(llm, "meter", None)
+        if meter is not None:
+            remaining = meter.budget - meter.calls
+            # 每个采样项要花的额外调用：基线轮复用基线（不调模型），
+            # 所以 3 次采样 = 2 次；**边界加采到 5 次 = 4 次**
+            # （两个扰动轮 + 两个加采轮）。
+            per_item = 4 if (band_enabled and band_thresholds) else 2
+            need = per_item * len(sampled_codes)
+            if remaining < need:
+                band_enabled = False          # ① 关闭边界加采 → 回到 2 次/项
+                must_codes = [
+                    r.req_code for r in requirements if r.level == "must"
+                ]
+                sampled_codes = must_codes    # ②
+                need = 2 * len(sampled_codes)
+                if remaining < need:
+                    result.degraded = True    # ③
+                    result.notes.append(
+                        f"LLM 调用预算不足（已用 {meter.calls} 次，"
+                        f"预算 {meter.budget}），"
+                        f"本次部分结论基于降级判定"
+                    )
+
+        # 基线分数 = 刚跑完的逐项判定结果。
+        # 采样第 1 轮直接复用它 —— 于是额外调用正好 2×K
+        # （PRD §成本预算：「三次采样即额外 2 次」）。
+        base_scores = {j.req_code: (j.score or 0) for j in judgements}
+
+        # 采样轮里模型判定失败的兜底说明 ——
+        # **采样层没有 notes，只有编排层有**，所以兜底要冒到编排层再记。
+        sampling_notes: List[str] = []
+
+        round_judge_fn = None
+        if settings.PER_ITEM_MODEL_JUDGING:
+            def round_judge_fn(r, evs, order):
+                """采样轮：按扰动后的证据顺序重新调模型。
+
+                模型失败就退回纯计算 —— 采样轮失败不能毁掉整次稳定性分析。
+                但**不能静默**：异常冒到编排层兜底，并记进 notes。
+                """
+                cands = build_candidates(r, evs)
+                try:
+                    return judge_requirement_with_model(
+                        r, cands, evs, llm,
+                        required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+                        anchor_order=order,
+                    )
+                except Exception:  # noqa: BLE001
+                    # notes 要有上限（跟主判定路径一样，前 5 条）
+                    if len(sampling_notes) < 5:
+                        sampling_notes.append(
+                            f"采样轮第 {r.req_code} 条退回规则匹配"
+                        )
+                    return judge_requirement(
+                        r, evs,
+                        required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+                        anchor_order=order,
+                    )
+
         stab_report, median_scores = run_stability(
             requirements,
             evidences,
@@ -282,7 +402,11 @@ def run_analysis(
             band_thresholds=band_thresholds,
             band_enabled=band_enabled,
             required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+            base_scores=base_scores,
+            round_judge_fn=round_judge_fn,
         )
+        # 采样轮的兜底说明（最多 5 条）也要进 notes
+        result.notes.extend(sampling_notes)
         result.stability = stab_report
         result.notes.append(stab_report.note)
 

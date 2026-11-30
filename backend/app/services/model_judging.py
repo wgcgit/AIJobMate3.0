@@ -730,6 +730,10 @@ def judge_requirement_with_model(
 
     trace = dict(requirement.search_trace or {})
     trace.update({
+        # **判定路径要能一眼看出来。** 报告里要给兜底的条目打「降级」标记，
+        # 前提是「这条是模型判的还是规则判的」查得到。
+        # 兜底条目由编排层改成 `"pure_fallback"`（见 `analysis.py`）。
+        "judge_path": "model",
         "strict_hit": [m.evidence.ev_code for m in candidates.strict],
         "similar_recall": [m.evidence.ev_code for m in candidates.similar],
         "accepted": [a.evidence.ev_code for a in accepted],
@@ -814,7 +818,7 @@ def judge_many_with_model(
     required_signals_hit: int = 2,
     max_workers: int = 8,
     on_progress: Optional[Callable[[int, int], None]] = None,
-) -> Tuple[List[JudgementOutcome], List[str]]:
+) -> Tuple[List[JudgementOutcome], List[Dict[str, str]]]:
     """并行跑逐项判定。
 
     PRD §性能与成本：「逐项判定并行执行，延迟取决于最慢的单次调用
@@ -825,6 +829,10 @@ def judge_many_with_model(
 
     返回 (判定结果列表, 失败说明列表)。
     **单条失败不拖垮整次评分** —— 失败的条目退回纯计算。
+
+    **失败说明是结构化的**：`{"req_code": "R02", "error": "这一条挂了（LLMTimeout）"}`。
+    调用方要**按 req_code 取**受影响的条目（好给它打降级标记），
+    切字符串里的「：」是脆的 —— 异常原因里也可能有「：」。
 
     失败说明由调用方决定要不要标 degraded（超过半数才标）。
     每条说明带**要求编号**与**异常原因**（Task 9 会写进报告的 notes）。
@@ -849,7 +857,7 @@ def judge_many_with_model(
 
     # 每个线程只写自己那一个下标 —— 列表元素赋值不会与别的线程打架。
     outcomes: List[Optional[JudgementOutcome]] = [None] * total
-    failures: List[Tuple[int, str]] = []
+    failures: List[Tuple[int, Dict[str, str]]] = []
     failures_lock = Lock()
 
     def work(index: int, requirement: StructuredRequirement) -> None:
@@ -861,7 +869,10 @@ def judge_many_with_model(
             with failures_lock:
                 failures.append((
                     index,
-                    f"{requirement.req_code}：{_describe_failure(exc)}",
+                    {
+                        "req_code": requirement.req_code,
+                        "error": _describe_failure(exc),
+                    },
                 ))
             # 退回纯计算 —— 这一条不能因为模型出问题就变成空白。
             # 如果连纯计算都炸了，那是真 bug，让它抛出去（整个评分失败，
@@ -890,5 +901,5 @@ def judge_many_with_model(
     failures.sort(key=lambda pair: pair[0])
     return (
         [o for o in outcomes if o is not None],
-        [text for _index, text in failures],
+        [entry for _index, entry in failures],
     )

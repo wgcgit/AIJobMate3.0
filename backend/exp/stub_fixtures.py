@@ -15,7 +15,13 @@
 """
 from __future__ import annotations
 
+import os
+import sys
 from typing import Any
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from stub_judging import smart_judging_response  # noqa: E402
 
 #: 拿来喂给桩模型的 JD ✓ ✓
 JD = """负责公司核心交易系统的后端研发，工作内容包括：
@@ -229,14 +235,20 @@ THINK_BLOCK = (
 )
 
 
-def chat_payload_for(schema_hint: str) -> dict[str, Any]:
+def chat_payload_for(schema_hint: str, content: str = "") -> dict[str, Any]:
     """按 schema 提示词挑一份固定输出 ✓ ✓。
 
     ⚠️ **判断依据跟 `StubLLM` 一致** ✓ ✓ —— 靠 `schema_hint` 里有没有
     `requirements` / `evidence` 这两个词 ✓ ✓。
+
+    ⚠️ **judging 阶段要排在 evidence 前面** ✓ ✓ —— 逐项判定的 schema_hint
+    里**也含 `evidence`**（它逐条列证据）✓ ✗ → 先判 requirements ✓ ✓
+    → 再判 verdict ✓ ✓ → 最后才是 evidence ✓ ✓。
     """
     if "requirements" in schema_hint:
         return REQUIREMENTS
+    if "verdict" in schema_hint or schema_hint == "judging":
+        return smart_judging_response(content)
     if "evidence" in schema_hint:
         return EVIDENCE
     return {}
@@ -261,7 +273,7 @@ class StubLLM:
         timeout: int | None = None,
     ) -> Any:
         self.calls += 1
-        return chat_payload_for(schema_hint)
+        return chat_payload_for(schema_hint, user)
 
     def embed(self, text: str) -> list[float]:
         return [0.0] * 768

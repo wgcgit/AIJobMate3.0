@@ -8,16 +8,20 @@
 
 import os
 import sys
+import threading
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "exp"))
 
 from app.services.analysis import AnalysisResult, jd_hash, resume_hash, run_analysis  # noqa: E402
 from app.services.stability import _median  # noqa: E402
-from app.services.llm import CallMeter  # noqa: E402
+from app.services.llm import CallMeter, LLMTimeout  # noqa: E402
 from app.services.scoring import validate_state_score  # noqa: E402
 from app.services.vocabulary import TagEntry, VocabularyIndex  # noqa: E402
+from stub_judging import smart_judging_response  # noqa: E402
 
 JD = """后端开发工程师
 
@@ -48,22 +52,37 @@ Java 后端开发工程师
 
 
 class FakeLLM:
-    """按调用顺序返回固定输出的假 LLM"""
+    """按调用阶段返回固定输出的假 LLM"""
 
-    def __init__(self, structuring=None, evidence=None):
+    def __init__(self, structuring=None, evidence=None, judging=None):
         self.meter = CallMeter(budget=60, warn_at=45)
         self._structuring = structuring
         self._evidence = evidence
+        self._judging = judging
         self.calls = 0
+        self.judging_calls = 0
+        # **计数必须线程安全** —— 逐项判定是并发跑的，
+        # `self.judging_calls += 1` 不是原子的，会丢计数，
+        # 于是「每条要求恰好一次调用」这条断言变成随机的。
+        self._lock = threading.Lock()
 
     def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
-        self.calls += 1
-        self.meter.record()
+        is_judging = "对**一条**岗位要求做判定" in system
+        with self._lock:
+            self.calls += 1
+            if is_judging:
+                self.judging_calls += 1
+            self.meter.record()
         # 结构化阶段的提示词里含「拆解成结构化的要求清单」
         if "拆解成结构化的要求清单" in system:
             return self._structuring
         if "抽取**可验证的证据**" in system:
             return self._evidence
+        # 逐项判定阶段
+        if is_judging:
+            if self._judging is not None:
+                return self._judging
+            return smart_judging_response(user)
         raise AssertionError(f"未预期的调用：{system[:60]}")
 
 
@@ -228,7 +247,8 @@ class TestPipelineRuns:
         assert result.resume_hash == resume_hash(RESUME)
 
     def test_llm_calls_counted(self, result):
-        assert result.llm_calls == 2
+        """结构化 1 次 + 证据抽取 1 次 + 逐项判定每条 1 次 + 采样轮。"""
+        assert result.llm_calls >= 2 + len(result.requirements)
 
 
 # ---------------------------------------------------------------- 权重
@@ -509,3 +529,238 @@ class TestStabilityIntegration:
             assert "progress" in kw, "run_analysis 调用必须显式传 progress"
             assert "stability_enabled" in kw, "run_analysis 调用必须显式传 stability_enabled"
         assert found, "没找到 run_analysis 的调用点 —— 测试该失效了"
+
+
+# ---------------------------------------------------------------- 逐项判定接线
+
+
+class BrokenJudgingLLM(FakeLLM):
+    """逐项判定阶段一律失败的假模型。
+
+    **只定义一次** —— 两个测试都要用。
+
+    抛的是**真实的异常类型** `LLMTimeout` ——
+    真实客户端抛的就是它（`app/services/llm.py`），
+    而 `LLMTimeout` **不是 `RuntimeError` 的子类**
+    （用 `RuntimeError` 测，真实失败类型漏过去测试也不会红）。
+    """
+
+    def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
+        if "对**一条**岗位要求做判定" in system:
+            with self._lock:
+                self.calls += 1
+                self.judging_calls += 1
+                self.meter.record()
+            raise LLMTimeout("模型超时")
+        return super().chat_json(system, user, schema_hint, temperature, timeout)
+
+
+class SamplingFailingLLM(FakeLLM):
+    """判定段正常、**采样轮**才失败的假模型。
+
+    采样轮的兜底要冒到编排层（`analysis.py`）再记进 notes ——
+    采样层自己是没有 notes 的。
+    """
+
+    def __init__(self, fail_after, **kw):
+        super().__init__(**kw)
+        self.fail_after = fail_after
+
+    def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
+        if ("对**一条**岗位要求做判定" in system
+                and self.judging_calls >= self.fail_after):
+            with self._lock:
+                self.calls += 1
+                self.judging_calls += 1
+                self.meter.record()
+            raise LLMTimeout("采样轮超时")
+        return super().chat_json(system, user, schema_hint, temperature, timeout)
+
+
+class TestPerItemModelJudging:
+    """逐项判定接上模型之后，链路的行为。"""
+
+    def test_each_requirement_calls_the_model_once(self, index):
+        """PRD §成本预算：逐项判定 = requirement 项数，每项一次，不合并。"""
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+        assert llm.judging_calls == len(r.requirements)
+        assert llm.judging_calls == 5   # 这份 fixture 里有 5 条要求
+
+    def test_model_reasoning_shows_in_reason(self, index):
+        judging = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java"], "why": "做过"},
+            ],
+            "reasoning": "模型写的推理",
+            "verdict": "满足", "score": 5,
+        }
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE, judging=judging)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+        assert any("模型写的推理" in j.reason for j in r.judgements)
+
+    def test_failing_model_falls_back_to_pure(self, index):
+        """模型调用炸了 → 那条退回纯计算，整次评分不失败。"""
+        llm = BrokenJudgingLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+        assert len(r.judgements) == len(r.requirements)
+        assert any("模型超时" in n for n in r.notes), r.notes
+
+    def test_more_than_half_failing_marks_degraded(self, index):
+        """全部退回 → 整次标 degraded，并写明「部分结论基于降级判定」。"""
+        llm = BrokenJudgingLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+        assert r.degraded is True
+        assert any("降级判定" in n for n in r.notes), r.notes
+
+    def test_fallback_items_are_marked_for_the_report(self, index):
+        """PRD §失败处理表：「标注受影响的条目」。
+
+        兜底的条目要在报告里看得见 —— `search_trace` 里落下标记，
+        前端按它渲染「降级」。
+        """
+        llm = BrokenJudgingLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+
+        for j in r.judgements:
+            trace = j.search_trace or {}
+            assert trace.get("judge_path") == "pure_fallback", j.req_code
+            assert trace.get("fallback_error"), j.req_code
+            # 用户可读的那句里不该有技术细节
+            assert "LLMTimeout" not in trace["fallback_error"]
+
+    def test_model_items_are_marked_as_model_path(self, index):
+        """模型判的条目与兜底的条目要能分开 —— 靠 `judge_path`。"""
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+
+        for j in r.judgements:
+            trace = j.search_trace or {}
+            assert trace.get("judge_path") == "model", j.req_code
+            assert "fallback_error" not in trace
+
+    def test_sampling_round_failure_is_noted(self, index):
+        """采样轮模型失败 → 退回纯计算，且**要留痕**（不能静默降级）。"""
+        llm = SamplingFailingLLM(
+            fail_after=5, structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index)
+
+        assert r.stability is not None, "采样轮失败不能毁掉整次稳定性分析"
+        assert any("退回规则匹配" in n for n in r.notes), r.notes
+
+    def test_sampling_notes_are_capped(self, index):
+        """notes 要有上限 —— 前 5 条（跟主判定路径同一个口径）。"""
+        llm = SamplingFailingLLM(
+            fail_after=5, structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index)
+
+        fallback_notes = [n for n in r.notes if "退回规则匹配" in n]
+        assert len(fallback_notes) <= 5
+
+
+    def test_switch_off_falls_back_to_pure_computation(self, index, monkeypatch):
+        """开关关掉 → 退回纯计算（那是降级路径，不是默认路径）。"""
+        import app.services.analysis as analysis_mod
+        monkeypatch.setattr(
+            analysis_mod.settings, "PER_ITEM_MODEL_JUDGING", False)
+
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=False)
+
+        assert llm.judging_calls == 0, "开关关掉就不该调模型判逐项"
+        assert len(r.judgements) == len(r.requirements)
+
+
+class TestDegradationLadder:
+    """PRD §性能与成本 的降级阶梯（超预算时按序执行）。
+
+    ① 关闭边界加采；② 稳定性采样从 must+前三项缩到 must 项；
+    ③ 仍超限则 degraded=true。
+
+    **不许合并逐项判定调用来降级** —— 阶梯只许缩采样。
+    """
+
+    @staticmethod
+    def _expected_sampled(result):
+        """独立算一遍「must 项 + 权重前三项」—— 不复用生产代码。"""
+        must = {r.req_code for r in result.requirements if r.level == "must"}
+        ranked = sorted(
+            zip(result.requirements, result.weights),
+            key=lambda pair: (-pair[1], pair[0].req_code),
+        )
+        top3 = {r.req_code for r, _w in ranked[:3]}
+        return must, must | top3
+
+    def test_budget_enough_keeps_full_sampling(self, index):
+        """预算充足 → 阶梯不被误触发，采样项仍是 must+前三项。"""
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        r = run_analysis(JD, RESUME, llm, index)
+
+        must, full = self._expected_sampled(r)
+        assert len(full) > len(must), \
+            "fixture 的必须项要少于采样项，否则这条用例没有区分力"
+        # 基线轮复用基线结果（不调模型）→ 额外调用正好 2×K
+        assert llm.judging_calls == len(r.requirements) + 2 * len(full)
+        assert r.degraded is False, r.notes
+
+    def test_budget_tight_shrinks_to_must_items(self, index):
+        """预算不够但缩到 must 项就够 → 缩采样，**不**标 degraded。"""
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        # 判定段已用 2（结构化+证据抽取）+ 5（逐项判定）= 7 次；
+        # 预算 11 → 剩 4 次。must+前三项要 6 次（不够）→ 缩到 must 项 4 次（够）。
+        llm.meter.budget = 11
+        r = run_analysis(JD, RESUME, llm, index)
+
+        must, _full = self._expected_sampled(r)
+        assert llm.judging_calls == len(r.requirements) + 2 * len(must)
+        assert r.degraded is False, r.notes
+
+    def test_budget_exhausted_marks_degraded(self, index):
+        """缩到 must 项仍不够 → degraded=true，并写明「降级判定」。"""
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        llm.meter.budget = 9
+        r = run_analysis(JD, RESUME, llm, index)
+
+        assert r.degraded is True
+        assert any("降级判定" in n for n in r.notes), r.notes
+
+    def test_per_item_judging_is_never_merged(self, index):
+        """不许合并逐项判定调用来降级 —— 判定段每条仍然一次调用。"""
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        llm.meter.budget = 9   # 预算紧到触发降级
+        r = run_analysis(JD, RESUME, llm, index)
+
+        # 判定段的调用数与要求数一一对应（降级只缩采样，不缩判定）
+        assert llm.judging_calls >= len(r.requirements)
+
+    def test_step_one_turns_off_band_extension(self, index, monkeypatch):
+        """① 关闭边界加采 —— 这一步本身要有用例钉住。
+
+        **这条用例对「每个采样项要花几次调用」的投影是敏感的**：
+        开着边界加采时每项要 4 次调用（两个扰动轮 + 两个加采轮），
+        只按 2 次算就会低估预算需求、阶梯根本不被触发。
+        """
+        import app.services.analysis as analysis_mod
+
+        seen = {}
+        real = analysis_mod.run_stability
+
+        def spy(*args, **kwargs):
+            seen["band_enabled"] = kwargs.get("band_enabled")
+            seen["sampled_codes"] = list(kwargs.get("sampled_codes") or [])
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(analysis_mod, "run_stability", spy)
+
+        llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
+        # 判定段已用 7 次；预算 15 → 剩 8 次。
+        # 按 4 次/项算要 12 次（不够）→ 触发 ①；按 2 次/项算只要 6 次（够）→ 不触发。
+        llm.meter.budget = 15
+        r = run_analysis(JD, RESUME, llm, index,
+                         band_enabled=True,
+                         band_thresholds={"A": 80, "B": 60})
+
+        assert seen["band_enabled"] is False, \
+            "预算不足时阶梯第 ① 步必须把边界加采关掉"
+        assert r.degraded is False, r.notes

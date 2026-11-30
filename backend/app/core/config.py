@@ -30,6 +30,11 @@ class Settings(BaseSettings):
     LLM_CALL_NO_CACHE: int = 40
     ANALYSIS_TIMEOUT: int = 90
 
+    # 逐项判定是否走模型（PRD §三态判定：判定按项独立执行，不合并成一次调用）
+    #
+    # 关掉就退回纯计算 —— 那是降级路径，不是默认路径。
+    PER_ITEM_MODEL_JUDGING: bool = True
+
     # 重跑窗口（PRD §稳定性第 4 条）
     RERUN_WINDOW_HOURS: int = 24
 
