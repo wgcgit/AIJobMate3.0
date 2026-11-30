@@ -16,8 +16,17 @@ PRD §三态判定：
 **模型是外部输入，必须当作外部输入来校验**
 
 它可能给坏 JSON、引用不存在的证据、报一个原文里根本没有的信号。
-每一道校验都要能单独触发，否则「模型偶尔胡说」会变成「系统偶尔胡说」——
-而用户分不出这两者。
+
+**本层只做结构校验**：输出是不是 JSON 对象、evidence 是不是数组、
+状态是不是三态之一、分数能不能读成整数、每条证据的 `counts` 是什么。
+
+**本层不做**（留给下一层，用 `vocabulary.signal_matches` 判）：
+模型报的 `hit_signals` 能不能映射回规范信号写法、
+信号能不能在这条证据的原文里对上、模型判的与纯计算判的对不对账。
+这不是漏掉了，是分层：结构问题在本层就挡掉，语义问题交给懂词表的那一层。
+
+模型偶尔胡说 → 系统不能跟着胡说。挡不住的要留痕（对账差异），
+而不是静悄悄地变成「系统说的」。
 """
 
 from dataclasses import dataclass, field
@@ -30,6 +39,52 @@ from app.services.structuring import StructuredRequirement
 JUDGING_PROMPT_VERSION = "v2"
 
 VALID_VERDICTS: Tuple[str, ...] = ("满足", "部分满足", "简历未证明")
+
+
+# ---------------------------------------------------------------- 提示词渲染
+
+# 结构化字段的中文键名 —— 提示词里不该出现 Python 的 dict repr
+_FIELD_LABELS: dict = {
+    "required_signals": "必需信号",
+    "negative_signals": "否定信号",
+    "bypassable": "可豁免",
+    "min_years": "最少年限",
+    "min_scale": "最小规模",
+    "scale": "规模",
+}
+
+
+def _render_value(value: Any) -> str:
+    """把一个结构化字段的值渲染成中文可读的一小段。
+
+    列表用「、」连接，布尔读成「是/否」，空值读成「（无）」。
+    """
+    if value is None:
+        return "（无）"
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, (list, tuple)):
+        items = [str(v).strip() for v in value if str(v).strip()]
+        return "、".join(items) if items else "（无）"
+    if isinstance(value, dict):
+        return _render_mapping(value)
+    return str(value)
+
+
+def _render_mapping(mapping: Any) -> str:
+    """把一个 dict 渲染成「标签：值；标签：值」。
+
+    **不要直接 f-string 一个 dict** —— 那是 Python 的 repr：
+    单引号、`None`、`True`，混在一段中文提示词里既不像人话，
+    也在暗示模型「按 Python 字面量理解」。
+    """
+    if not isinstance(mapping, dict) or not mapping:
+        return "（无）"
+    parts: List[str] = []
+    for key, value in mapping.items():
+        label = _FIELD_LABELS.get(str(key), str(key))
+        parts.append(f"{label}：{_render_value(value)}")
+    return "；".join(parts) if parts else "（无）"
 
 
 @dataclass
@@ -69,11 +124,11 @@ def build_judge_prompt(
     if requirement.capability:
         lines.append(f"能力名：{requirement.capability}")
     if requirement.rubric:
-        lines.append(f"判据：{requirement.rubric}")
+        lines.append(f"判据：{_render_mapping(requirement.rubric)}")
     if requirement.substitutes:
         lines.append(f"可替代说法：{'、'.join(requirement.substitutes)}")
     if requirement.is_gate and requirement.gate_rule:
-        lines.append(f"硬性门槛规则：{requirement.gate_rule}")
+        lines.append(f"硬性门槛规则：{_render_mapping(requirement.gate_rule)}")
 
     # **信号全集必须与纯计算路径同一份。**
     # 校验那一步（Task 5）映射回的是 `effective_signals(requirement)`
@@ -121,6 +176,82 @@ JUDGE_SCHEMA_HINT = """{
 }"""
 
 
+# ---------------------------------------------------------------- 字段解析
+
+# `counts` 的真值字符串 —— 大小写与首尾空白都不算数
+_TRUE_STRINGS = frozenset({"true", "1", "yes", "是"})
+
+
+def _parse_counts(raw: Any) -> bool:
+    """读模型给的 `counts`，**按它的本意**，不按 `bool()` 的巧合。
+
+    `bool("false")` 是 `True` —— 模型明明说了这条证据**不算**，
+    `bool()` 把它读成算数。模型说不算的证据被算成算数，
+    正好与提示词自己的「宁可少认，不可乱认」相反。
+
+    映射表：
+
+    | 模型给的 | 读成 |
+    |---|---|
+    | `true` / `false`（JSON 布尔） | 本身 |
+    | `"true"` / `"1"` / `"yes"` / `"是"`（字符串，去空白、忽略大小写） | `True` |
+    | 其它任何字符串（含 `"false"`、`"0"`、`""`） | `False` |
+    | `1` / `0`（数字） | `True` / `False`（其它数字一律 `False`） |
+    | `null` / 缺字段 | `False` |
+
+    **不抛异常。** 抛了就等于整条判定退回纯计算，
+    模型写的那段推理（要给用户看的）也白费了。
+    只有明确说「是」的才算真 —— 其余一律按「不算」处理。
+    """
+    if raw is None:
+        return False
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, (int, float)):
+        return raw == 1
+    if isinstance(raw, str):
+        return raw.strip().lower() in _TRUE_STRINGS
+    return False
+
+
+def _parse_score(raw: Any) -> int:
+    """读模型给的分数。
+
+    **数字一律按数字处理，不按字符串处理。**
+    `int("5.5")` 会抛，但 `int(5.5)` 只是截断 —— 同一个 5.5，
+    换个 JSON 类型就一个能读一个不能读，说不通。
+
+    - `int` → 原样
+    - `float` / 带小数的数字字符串 → 截断成 `int`（小数丢掉没关系，
+      截断造成的差异会在对账那一步显出来）
+    - `bool` → 抛（`True` 当成 1 分没有意义）
+    - 其它 → 抛（读不出来就是读不出来）
+
+    抛的是「读不出来」，不是「分数不合理」：
+    超出 1–5 的分数留着对账，不抛。
+    """
+    if isinstance(raw, bool):
+        raise ValueError(f"模型给出的分数不是数字：{raw!r}")
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        try:
+            return int(raw)
+        except (OverflowError, ValueError):
+            raise ValueError(f"模型给出的分数不是数字：{raw!r}")
+    if isinstance(raw, str):
+        text = raw.strip()
+        try:
+            return int(text)
+        except ValueError:
+            pass
+        try:
+            return int(float(text))
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"模型给出的分数不是数字：{raw!r}")
+    raise ValueError(f"模型给出的分数不是数字：{raw!r}")
+
+
 JUDGING_SYSTEM = """你是资深的技术招聘分析师，负责对**一条**岗位要求做判定。
 
 你的职责边界（必须严格遵守）：
@@ -129,8 +260,13 @@ JUDGING_SYSTEM = """你是资深的技术招聘分析师，负责对**一条**�
    你可以给出自己的判断（verdict / score）作为对照，以锚定表为准。
 3. 你**只能在给定的候选证据里挑**。候选集是等价检索划定的范围，
    范围之外的经历你没有看到，也不要去找。
-4. `hit_signals` 只能填**给定信号列表**里的词，而且必须是**该证据原文里
-   真的出现过**的词。原文里没有的信号不要填 —— 填了也会被丢掉。
+4. `hit_signals` 只能填**给定信号列表**里的词，而且必须**这条证据原文能对上**——
+   按组成词对就行，不必逐字出现：原文写「Java后端开发」，
+   可以命中信号「Java」，也可以命中「Java语言」（`java` 这个词项落在信号里）。
+   原文里对不上的词不要填 —— 填了也会被丢掉。
+
+**输出顺序：先写证据（evidence），再写推理（reasoning），最后落结论（verdict/score）。**
+（`llm.py` 把 system 与 user 拼成一条消息，所以这条顺序不能只写在提示词尾巴上。）
 
 `counts` 什么时候为 true：
 - 这条经历**实际做过**这件事，而不只是「知道」「接触过」「列在技能栏里」。
@@ -154,6 +290,11 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
     **但「分数不合理」不抛。** 分数超出 1–5、状态与分数不匹配 ——
     这些留到对账那一步记差异，由锚定表裁决。
     抛了就等于整条判定退回纯计算，模型写的那段推理也白费了。
+
+    同理，`counts` 与分数的**类型偏差**也不抛：
+    模型把 `false` 写成字符串 `"false"`、把 5 写成 `"5"` ——
+    那是模型表达得糙，不是模型胡说。抛了反而把整条判定打回纯计算。
+    读法见 `_parse_counts` / `_parse_score` 的映射表。
     """
     if not isinstance(raw, dict):
         raise ValueError("模型判定输出不是 JSON 对象")
@@ -171,10 +312,7 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
     if raw_score is None:
         score = None
     else:
-        try:
-            score = int(raw_score)
-        except (TypeError, ValueError):
-            raise ValueError(f"模型给出的分数不是整数：{raw_score!r}")
+        score = _parse_score(raw_score)
 
     out: List[ModelEvidence] = []
     for item in items:
@@ -188,7 +326,7 @@ def parse_judge_response(raw: Any) -> ModelJudgement:
             hits = []
         out.append(ModelEvidence(
             ev_code=code,
-            counts=bool(item.get("counts")),
+            counts=_parse_counts(item.get("counts")),
             hit_signals=[str(h).strip() for h in hits if str(h).strip()],
             why=str(item.get("why") or "").strip(),
         ))
