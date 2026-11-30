@@ -19,11 +19,13 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.evidence import EvidenceBlock  # noqa: E402
 from app.services.judging import (  # noqa: E402
+    CandidateSet,
     MatchedEvidence,
     effective_signals,
     evidence_haystack,
     match_evidence,
 )
+from app.services.llm import CallMeter  # noqa: E402
 from app.services.model_judging import (  # noqa: E402
     DROP_REASON_NOT_IN_EVIDENCE,
     DROP_REASON_NOT_IN_UNIVERSE,
@@ -33,6 +35,7 @@ from app.services.model_judging import (  # noqa: E402
     ModelEvidence,
     ModelJudgement,
     build_judge_prompt,
+    judge_requirement_with_model,
     map_signals,
     parse_judge_response,
     reconcile,
@@ -1059,3 +1062,203 @@ class TestCrossPathConsistency:
         accepted, _rejected, _dropped = validate_citations(m, [cand], req)
         kept = [s for a in accepted for s in a.hit_signals]
         assert kept == pure_hits
+
+
+# ---------------------------------------------------------------- 模型路径判定
+
+
+class _StubLLM:
+    """按脚本返回固定输出，或者直接抛异常。"""
+
+    def __init__(self, payload=None, error=None):
+        self.payload = payload
+        self.error = error
+        self.calls = 0
+        self.meter = CallMeter(budget=60, warn_at=45)
+
+    def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
+        self.calls += 1
+        self.meter.record(None)
+        if self.error:
+            raise self.error
+        return self.payload
+
+
+class TestJudgeRequirementWithModel:
+    """模型路径的判定结果 —— 分数仍由锚定表说了算。
+
+    **注意**：锚定表给 5 分需要「主导 + 命中≥2 + 近3年 + **有量化或规模达标**」。
+    所以这里候选证据带 `result_quant` —— 没有量化的话锚定表只给 4 分。
+    """
+
+    def _cands(self):
+        return CandidateSet(strict=[_cand(quant="P99 从 800ms 降到 120ms")],
+                            similar=[])
+
+    def _evs(self):
+        return [_cand(quant="P99 从 800ms 降到 120ms").evidence]
+
+    def test_anchor_table_decides_score(self):
+        """模型说 4 分，锚定表算 5 分 → 采信 5。
+
+        锚定表是 PRD 的规范，模型的分数只是对照。
+        """
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "简历里主导过 Java 与 Spring Cloud 开发订单系统",
+            "verdict": "满足", "score": 4,
+        }
+        out = judge_requirement_with_model(
+            _req(), self._cands(), self._evs(), _StubLLM(payload))
+        assert out.state == "满足"
+        assert out.score == 5
+
+    def test_state_also_comes_from_the_anchor_table(self):
+        """**状态**同样由锚定表说了算 —— 不是模型。
+
+        模型说「简历未证明」，但它自己认下的那条证据命中 2 项信号、
+        角色主导、近 3 年、有量化 —— 锚定表算「满足 5 分」。
+        采信锚定表：状态与分数都从模型手里拿回来。
+        """
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "模型自己说没证明",
+            "verdict": "简历未证明", "score": None,
+        }
+        out = judge_requirement_with_model(
+            _req(), self._cands(), self._evs(), _StubLLM(payload))
+        assert out.state == "满足"
+        assert out.score == 5
+        trace = out.search_trace or {}
+        assert trace["model_verdict"] == "简历未证明"
+        assert trace["canonical_state"] == "满足"
+        assert trace["agreed"] is False
+
+    def test_reason_contains_model_reasoning(self):
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "简历里主导过 Java 与 Spring Cloud 开发订单系统",
+            "verdict": "满足", "score": 5,
+        }
+        out = judge_requirement_with_model(
+            _req(), self._cands(), self._evs(), _StubLLM(payload))
+        assert "主导过" in out.reason
+        assert "证据" in out.reason
+
+    def test_all_rejected_is_unproven(self):
+        """模型全否 → 简历未证明（合法结果，不是失败）。"""
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": False,
+                 "hit_signals": [], "why": "技能栏列过，没看到实际做过"},
+            ],
+            "reasoning": "没有能证明本条的经历",
+            "verdict": "简历未证明", "score": None,
+        }
+        out = judge_requirement_with_model(
+            _req(), self._cands(), self._evs(), _StubLLM(payload))
+        assert out.state == "简历未证明"
+        assert out.score is None
+        assert "1 条相关经历" in out.reason
+
+    def test_llm_error_propagates(self):
+        """模型调用失败 → 抛出去，由调用方兜底。
+
+        这里静默降级的话，「模型判错了」和「模型没调成」
+        在报告里长得一模一样。
+        """
+        llm = _StubLLM(error=RuntimeError("超时"))
+        with pytest.raises(RuntimeError):
+            judge_requirement_with_model(_req(), self._cands(), self._evs(), llm)
+
+    def test_bad_json_propagates(self):
+        llm = _StubLLM(payload={"garbage": True})
+        with pytest.raises(ValueError):
+            judge_requirement_with_model(_req(), self._cands(), self._evs(), llm)
+
+    def test_cited_ev_is_accepted_only(self):
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True, "hit_signals": ["Java"], "why": ""},
+                {"ev_code": "E02", "counts": False, "hit_signals": [], "why": ""},
+            ],
+            "reasoning": "x", "verdict": "满足", "score": 4,
+        }
+        cands = CandidateSet(strict=[_cand("E01"), _cand("E02")], similar=[])
+        evs = [c.evidence for c in cands.strict]
+        out = judge_requirement_with_model(_req(), cands, evs, _StubLLM(payload))
+        assert out.cited_ev == ["E01"]
+
+    def test_search_trace_records_model_decision(self):
+        """模型否决了什么、差异是什么，都要能在轨迹里看到。
+
+        **模型要报满两项信号**（`Java` + `Spring`）——
+        锚定表给 5 分要「命中 ≥2」，只报一项就落到 2 分了，
+        那时这个用例就测不到「模型说 3 分、锚定表说 5 分」这档差异。
+        """
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": ""},
+                {"ev_code": "E02", "counts": False, "hit_signals": [],
+                 "why": "技能栏列过"},
+            ],
+            "reasoning": "x", "verdict": "满足", "score": 3,
+        }
+        cands = CandidateSet(
+            strict=[_cand("E01", quant="P99 从 800ms 降到 120ms"), _cand("E02")],
+            similar=[])
+        evs = [c.evidence for c in cands.strict]
+        out = judge_requirement_with_model(_req(), cands, evs, _StubLLM(payload))
+        trace = out.search_trace or {}
+        assert trace["model_verdict"] == "满足"
+        assert trace["model_score"] == 3
+        assert trace["canonical_score"] == 5
+        assert trace["agreed"] is False
+        # 模型否决了哪条、采信了哪条，都要看得见
+        assert trace["accepted"] == ["E01"]
+        assert [r["ev_code"] for r in trace["rejected"]] == ["E02"]
+
+    def test_gate_judged_from_all_evidences(self):
+        """门槛要扫**全部**证据，不是候选集。
+
+        「自考本科（非全日制）」那段话本身就是「不通过」的证据，
+        而它压根没进候选集 —— 只扫候选集会让门槛判成「未提及」，
+        用户就会以为这条硬性条件没问题。
+        """
+        req = _req()
+        req.is_gate = True
+        req.gate_rule = {
+            "required_signals": ["本科及以上学历"],
+            "negative_signals": ["自考本科"],
+            "min_scale": None,
+            "bypassable": True,
+        }
+        conflict = EvidenceBlock(
+            ev_code="E09",
+            raw_quote="自考本科（非全日制），计算机科学与技术专业",
+            source="教育经历",
+            time_range={"start_year": 2016, "end_year": 2020,
+                        "recent_3y": False, "stale_3_to_5y": True,
+                        "all_before_5y": False},
+            role="主导", action="自考本科", tech="",
+            scale=None, result_quant=None,
+            span={"start": 0, "end": 10}, confidence="high", verified=1,
+        )
+        payload = {
+            "evidence": [], "reasoning": "没有正面证据",
+            "verdict": "简历未证明", "score": None,
+        }
+        out = judge_requirement_with_model(
+            req, CandidateSet(), [conflict], _StubLLM(payload))
+        assert out.gate_state == "不通过"
+        assert "自考本科" in (out.gate_reason or "")

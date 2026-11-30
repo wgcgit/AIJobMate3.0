@@ -27,17 +27,33 @@ PRD §三态判定：
 
 模型偶尔胡说 → 系统不能跟着胡说。挡不住的要留痕（对账差异），
 而不是静悄悄地变成「系统说的」。
+
+**判定入口是 `judge_requirement_with_model`** —— 模型裁决、校验、
+锚定表落档、对账，四步都在这一层，但**分数始终由锚定表算**。
 """
 
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from app.services.anchors import AcceptedEvidence
+from app.services.anchors import (
+    AcceptedEvidence,
+    apply_anchor_table,
+    compute_anchors,
+    select_best,
+)
+from app.services.evidence import EvidenceBlock
 from app.services.judging import (
+    CandidateSet,
+    JudgementOutcome,
     MatchedEvidence,
+    build_missing,
+    compose_reason,
     effective_signals,
     evidence_haystack,
+    judge_gate,
+    match_evidence,
 )
+from app.services.llm import LLMClient
 from app.services.scoring import STATE_SCORE_RANGE
 from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import normalize_for_match, query_terms, signal_matches
@@ -606,3 +622,117 @@ def reconcile(
         "agreed": agreed,
         "note": note,
     }
+
+
+# ---------------------------------------------------------------- 判定
+
+
+def judge_requirement_with_model(
+    requirement: StructuredRequirement,
+    candidates: CandidateSet,
+    evidences: Sequence[EvidenceBlock],
+    llm: LLMClient,
+    required_signals_hit: int = 2,
+    anchor_order: Optional[Sequence[str]] = None,
+) -> JudgementOutcome:
+    """对一条要求做判定（**模型路径**）。
+
+    **失败就抛异常** —— 由调用方兜底成纯计算。
+    这里不做静默降级：静默降级会让「模型判错了」和「模型没调成」
+    在报告里长得一模一样，而用户分不出这两者。
+
+    流程：
+        模型裁决（`parse_judge_response`：JSON 对象 / evidence 数组 /
+                  状态合法 / 分数可读）
+        → 引用与信号校验（`validate_citations`）
+        → 锚定表落档（`anchors.apply_anchor_table`）
+        → 对账（`reconcile`）
+
+    **分数由锚定表说了算。** 模型给的 `score` 只是对照 ——
+    模型说 4 分、锚定表算 5 分时，采信 5，差异记进检索轨迹。
+
+    `evidences` 是**全部**证据，不只是候选集 ——
+    门槛三态要扫全部证据（负向信号、规模下限）。
+
+    **`required_signals_hit` 与 `anchor_order` 与纯计算路径同一套** ——
+    两条路径除了「证据算数不算数」之外，口径必须完全一致。
+    """
+    raw = llm.chat_json(
+        system=JUDGING_SYSTEM,
+        user=build_judge_prompt(requirement, candidates.all),
+        schema_hint=JUDGE_SCHEMA_HINT,
+    )
+    model = parse_judge_response(raw)
+
+    accepted, rejected, dropped = validate_citations(
+        model, candidates.all, requirement)
+
+    if accepted:
+        best = select_best(accepted, anchor_order)
+        role = (best.evidence.role or "参与") if best else "参与"
+        facts = compute_anchors(requirement, accepted, role)
+        state, score = apply_anchor_table(facts, required_signals_hit)
+    else:
+        # 一条都不算数 → 简历未证明。
+        # 这是**合法结果**，不是失败：模型确实认为候选集里没有能证明
+        # 本条要求的经历。分数留空（未证明无分）。
+        role = ""
+        facts = None
+        state, score = "简历未证明", None
+
+    diff = reconcile(model, state, score)
+
+    accepted_codes = {a.evidence.ev_code for a in accepted}
+    cited = [
+        m.evidence.ev_code
+        for m in candidates.all
+        if m.evidence.ev_code in accepted_codes
+    ][:5]
+
+    hit_count = facts.hit_signal_count if facts else 0
+
+    trace = dict(requirement.search_trace or {})
+    trace.update({
+        "strict_hit": [m.evidence.ev_code for m in candidates.strict],
+        "similar_recall": [m.evidence.ev_code for m in candidates.similar],
+        "accepted": [a.evidence.ev_code for a in accepted],
+        "rejected": rejected,
+        "dropped_signals": dropped,
+        "model_reasoning": model.reasoning,
+        "model_verdict": diff["model_verdict"],
+        "model_score": diff["model_score"],
+        "model_score_valid": diff["model_score_valid"],
+        "canonical_state": diff["canonical_state"],
+        "canonical_score": diff["canonical_score"],
+        "agreed": diff["agreed"],
+        "judging_prompt_version": JUDGING_PROMPT_VERSION,
+    })
+    if diff["note"]:
+        trace["judging_note"] = diff["note"]
+
+    outcome = JudgementOutcome(
+        req_code=requirement.req_code,
+        state=state,
+        score=score,
+        cited_ev=cited,
+        reason=compose_reason(
+            state, score, role, hit_count,
+            model_reasoning=model.reasoning,
+            rejected_count=len(rejected),
+        ),
+        missing=build_missing(requirement, state, score, hit_count, role),
+        hit_signal_count=hit_count,
+        search_trace=trace,
+        conflict=bool(requirement.conflict),
+    )
+
+    if requirement.is_gate:
+        # 门槛三态不受模型影响 —— PRD 的门槛表是确定性匹配，
+        # 而且要扫**全部**证据：负向信号、规模下限都在里面。
+        # 「自考本科（非全日制）」那段话本身就是「不通过」的证据，
+        # 而它很可能压根没进候选集 —— 只扫候选集会让门槛判错。
+        matched = match_evidence(requirement, evidences)
+        outcome.gate_state, outcome.gate_reason = judge_gate(
+            requirement, evidences, matched)
+
+    return outcome

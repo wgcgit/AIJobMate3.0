@@ -488,6 +488,28 @@ class TestCandidateSet:
         assert cands.strict == []
         assert cands.similar == []
 
+    def test_capability_substring_leaves_the_candidate_set_entirely(self):
+        """**候选集收缩** —— 兜底删掉后的用户可见变更，必须钉住。
+
+        能力名「Go」、证据原文「使用 Golang 重构网关」：
+        改前靠「能力名裸子串」兜底进 `strict`；删掉后 `strict` 空了，
+        而 `similar` 也捞不回来 —— `covered_ratio` 同样按词边界判，
+        「golang」里没有独立的「go」词项。
+
+        于是这条证据**整条从送给模型的候选集里消失**。
+        用户展开检索轨迹会少一条 —— 这是用户可见的变更，
+        没有回归防护就会在下一次「优化一下匹配」时被悄悄改回来。
+
+        所以这里断的是**候选集**（不是 `match_evidence`）：
+        `strict` 与 `similar` 都必须是空。
+        """
+        req = _req(signals=[], capability="Go")
+        ev = _ev(quote="使用 Golang 重构网关")
+        cands = build_candidates(req, [ev])
+        assert cands.strict == []
+        assert cands.similar == []
+        assert cands.codes() == []
+
     def test_all_keeps_strict_before_similar(self):
         """strict 在前、similar 在后 —— 模型先看到搜到的，再看到召回的。"""
         req = _req(signals=["Docker"])
