@@ -131,6 +131,8 @@ async def create_analysis(
     key = _make_key(current_user.id, jh, rh)
 
     # 命中重跑窗口内的既有报告
+    from app.services.persistence import is_rerun_cache_hit
+
     window_start = time.time() - settings.RERUN_WINDOW_HOURS * 3600
     existing = (
         db.query(ReportSnapshot)
@@ -142,21 +144,22 @@ async def create_analysis(
         .order_by(ReportSnapshot.created_at.desc())
         .first()
     )
-    if existing is not None:
+    # PRD §性能与成本：调用次数超 40 的那次评分不写缓存 ——
+    # 它虽然落了快照（带 high_cost 标记），但不再被当成缓存命中直接返回。
+    if is_rerun_cache_hit(existing, window_start):
         created = existing.created_at
         created_ts = created.timestamp() if created else 0
-        if created_ts >= window_start:
-            job_id = existing.job_snapshot_id or 0
-            remaining = int(
-                max(0, settings.RERUN_WINDOW_HOURS * 3600 - (time.time() - created_ts))
-            )
-            return TaskCreatedResponse(
-                job_id=job_id,
-                idempotent_key=key,
-                cached=True,
-                status="完成",
-                rerun_remaining_seconds=remaining,
-            )
+        job_id = existing.job_snapshot_id or 0
+        remaining = int(
+            max(0, settings.RERUN_WINDOW_HOURS * 3600 - (time.time() - created_ts))
+        )
+        return TaskCreatedResponse(
+            job_id=job_id,
+            idempotent_key=key,
+            cached=True,
+            status="完成",
+            rerun_remaining_seconds=remaining,
+        )
 
     # 建立 Job / Resume 记录（若未指定 id）
     job_id = payload.job_id

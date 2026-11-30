@@ -72,6 +72,32 @@ def extract_profile_weights(profile) -> Optional[Tuple[Dict[str, float], str]]:
     return weights, getattr(profile, "requirement_set_hash", "") or ""
 
 
+def is_rerun_cache_hit(snapshot, window_start: float) -> bool:
+    """这份快照能不能当缓存直接返回。
+
+    PRD §性能与成本：单次评分调用超过 40 次（`high_cost`）时，
+    **该次评分不写缓存** —— 所以这种快照不进缓存命中，
+    下次同样的输入要重新算。
+
+    报告快照本身照写（PRD 要求它带上 `high_cost=true` 标记），
+    只是不再被当成缓存命中直接返回。
+
+    纯函数，不碰数据库 —— 这样不起数据库基座也能测。
+    """
+    if snapshot is None:
+        return False
+    created = snapshot.created_at
+    if created is None:
+        # 老快照没有时间戳 —— 判不出在不在窗口内，不能算命中。
+        return False
+    created_ts = created.timestamp()
+    if created_ts < window_start:
+        return False
+    if getattr(snapshot, "high_cost", 0):
+        return False
+    return True
+
+
 def persist_analysis(
     db: Session,
     user_id: int,
