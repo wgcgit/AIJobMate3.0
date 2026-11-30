@@ -1,0 +1,251 @@
+"""五档锚定表 —— PRD §三态判定
+
+判定和打是两件事：
+
+- **判定**：命中了几项信号、时效如何、角色是什么 → 落到三态之一
+- **打分**：在状态之内，锚点组合落到五档的哪一档
+
+这两件事都由本模块算，**纯计算、不调模型**。
+
+**为什么单独抽出来**
+
+纯计算路径（模型不可用时的兜底）与模型路径必须用**同一份**锚定表代码。
+否则两条路径会给出不同的分数，「降级」就变成「换了一套口径」——
+用户会看到同一次评分里前后不一致的结论。
+
+**命中信号数是并集，不是最大值**
+
+一条证据命中 1 个信号、另一条命中另一个信号，
+这是「命中了 2 项信号」—— 取最大值会算成 1，把满足判成部分满足。
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from app.services.evidence import EvidenceBlock
+from app.services.structuring import StructuredRequirement
+
+# 角色优先级 —— PRD §三态判定：「命中证据按 role 取最高者（主导 > 参与 > 旁观）」
+ROLE_RANK: Dict[str, int] = {"主导": 3, "参与": 2, "旁观": 1}
+
+# 锚点属性的默认查阅顺序：角色 → 时间新旧 → 命中信号数
+#
+# PRD §三态判定前置：「命中证据按 role 取最高者（主导 > 参与 > 旁观），
+# time_range 取最近者。」所以角色第一、时间第二。
+# 信号数放最后，只是为了在角色与时间都相同时挑证据更全的那一条。
+DEFAULT_ANCHOR_ORDER: Tuple[str, ...] = ("role", "recent", "signals")
+
+_NUM = re.compile(r"[\d.]+")
+
+
+@dataclass
+class AcceptedEvidence:
+    """通过校验、进入锚定表的证据。
+
+    `hit_signals` 是**这条证据**命中的信号，不是全部 ——
+    全部的并集由 `compute_anchors` 算。
+    """
+
+    evidence: EvidenceBlock
+    hit_signals: List[str] = field(default_factory=list)
+
+    @property
+    def signal_count(self) -> int:
+        return len(self.hit_signals)
+
+
+@dataclass
+class AnchorFacts:
+    """锚点事实 —— 锚定表的全部输入"""
+
+    hit_signals: List[str] = field(default_factory=list)
+    role: str = "参与"
+    is_recent: bool = False
+    is_stale: bool = False
+    any_3_to_5: bool = False
+    has_time_info: bool = False
+    has_quant: bool = False
+    scale_ok: bool = False
+
+    @property
+    def hit_signal_count(self) -> int:
+        return len(self.hit_signals)
+
+
+def select_best(
+    accepted: Sequence[AcceptedEvidence],
+    anchor_order: Optional[Sequence[str]] = None,
+) -> Optional[AcceptedEvidence]:
+    """按锚点顺序挑最优证据。
+
+    PRD §三态判定前置：「命中证据按 role 取最高者（主导 > 参与 > 旁观），
+    time_range 取最近者。」默认顺序 role → recent → signals 就是这个意思。
+
+    **顺序敏感是有意的。** 稳定性采样会扰动这个顺序 ——
+    如果换个顺序结论就变了，说明判定对内部顺序敏感，
+    用户看到的分数会随实现细节漂移。这种敏感必须被测出来。
+    """
+    if not accepted:
+        return None
+
+    order = tuple(anchor_order) if anchor_order else DEFAULT_ANCHOR_ORDER
+
+    def sort_key(item: AcceptedEvidence):
+        parts = []
+        for attr in order:
+            if attr == "role":
+                parts.append(-ROLE_RANK.get(item.evidence.role or "参与", 2))
+            elif attr == "signals":
+                parts.append(-item.signal_count)
+            elif attr == "recent":
+                tr = item.evidence.time_range or {}
+                parts.append(0 if tr.get("recent_3y") else 1)
+            else:
+                parts.append(0)
+        return tuple(parts)
+
+    return sorted(accepted, key=sort_key)[0]
+
+
+def compute_anchors(
+    requirement: StructuredRequirement,
+    accepted: Sequence[AcceptedEvidence],
+    role: str,
+) -> AnchorFacts:
+    """从被采纳的证据算出锚点事实。
+
+    `role` 由调用方给出 —— 它取自**最优证据**，
+    因为挑最优证据要看锚点顺序，而那是判定层的事。
+    """
+    signals: List[str] = []
+    for item in accepted:
+        for s in item.hit_signals:
+            if s and s not in signals:
+                signals.append(s)
+
+    is_recent = False
+    any_3_to_5 = False
+    has_time_info = False
+    has_quant = False
+
+    for item in accepted:
+        ev = item.evidence
+        tr = ev.time_range or {}
+        if tr:
+            has_time_info = True
+            if tr.get("recent_3y"):
+                is_recent = True
+            if tr.get("stale_3_to_5y"):
+                any_3_to_5 = True
+        if ev.result_quant:
+            has_quant = True
+
+    # 全部来自 5 年前：每一条被采纳的证据都带 all_before_5y。
+    # 有一条没有时间信息就不算「全部来自 5 年前」——
+    # 「不知道」不等于「很久以前」。
+    stale_flags = [
+        bool((item.evidence.time_range or {}).get("all_before_5y"))
+        for item in accepted
+    ]
+    is_stale = bool(stale_flags) and all(stale_flags)
+
+    return AnchorFacts(
+        hit_signals=signals,
+        role=role,
+        is_recent=is_recent,
+        is_stale=is_stale,
+        any_3_to_5=any_3_to_5,
+        has_time_info=has_time_info,
+        has_quant=has_quant,
+        scale_ok=scale_meets(requirement, [item.evidence for item in accepted]),
+    )
+
+
+def apply_anchor_table(
+    facts: AnchorFacts,
+    required_signals_hit: int = 2,
+) -> Tuple[str, Optional[int]]:
+    """按 PRD §三态判定的五档锚定表落状态与分数。
+
+    返回 (state, score)。
+
+    | s | 锚定条件 |
+    |---|---|
+    | 5 | 主导 + 命中≥2 + 近3年 + 有量化或规模达标 |
+    | 4 | 主导 + 命中≥2 + 近3年 |
+    | 3 | 参与 + 命中≥2 + 近3年 |
+    | 2 | 命中=1；或命中≥2 但旁观且近3年；或命中≥2 但 3–5 年前 |
+    | 1 | 命中≤1 且无近期；或全部来自 5 年前；或旁观且无主导/参与动作 |
+
+    **没有时间信息时不按「不近期」扣分。**
+    学历、证书、项目片段常常不带年份 ——
+    把「不知道」当成「很久以前」会平白扣分：
+    2015 年拿的学位证不因为「没写年份」就不算数。
+    所以没有时间信息时，时效锚点整体不适用（既不加分也不扣分）。
+    """
+    n = facts.hit_signal_count
+    recent_ok = facts.is_recent or not facts.has_time_info
+
+    # ---- 状态判定
+    #   满足     = 命中信号 ≥2 且最近 3 年内使用，且角色不是旁观
+    #   部分满足 = 其余有证据的情况
+    #   未证明   = 等价检索后无任何对应证据（判定层提前返回，不走这里）
+    if n >= required_signals_hit and recent_ok and facts.role != "旁观":
+        state = "满足"
+    else:
+        state = "部分满足"
+
+    # ---- 分数：五档锚定表（分支顺序与 PRD 一致，不能换）
+    if state == "满足":
+        if facts.role == "主导":
+            score = 5 if (facts.has_quant or facts.scale_ok) else 4
+        else:
+            score = 3
+    else:
+        # 部分满足：
+        #   s=2 命中信号=1；或命中 ≥2 但旁观且近 3 年内有接触；或命中 ≥2 但 3–5 年前
+        #   s=1 命中信号 ≤1 且无近期接触；或全部证据来自 5 年前；或旁观且无主导/参与动作
+        if facts.is_stale:
+            score = 1
+        elif facts.any_3_to_5:
+            score = 2
+        elif facts.role == "旁观":
+            score = 2 if recent_ok else 1
+        elif n <= 1:
+            score = 2 if recent_ok else 1
+        else:
+            score = 1
+
+    return state, score
+
+
+def scale_meets(
+    requirement: StructuredRequirement,
+    evidences: Sequence[EvidenceBlock],
+) -> bool:
+    """规模是否达到 rubric 要求。
+
+    rubric 里没有 `min_scale` 就一律不达标。
+    """
+    rubric = requirement.rubric or {}
+    min_scale = rubric.get("min_scale")
+    if not min_scale:
+        return False
+    gate = str(min_scale)
+    for ev in evidences:
+        scale = ev.scale
+        if not scale:
+            continue
+        value = str(scale.get("value", ""))
+        if gate in value:
+            return True
+        nums = _NUM.findall(value)
+        gate_nums = _NUM.findall(gate)
+        if nums and gate_nums:
+            try:
+                if float(nums[0]) >= float(gate_nums[0]):
+                    return True
+            except ValueError:
+                continue
+    return False

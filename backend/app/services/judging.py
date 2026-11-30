@@ -14,6 +14,9 @@ PRD §三态判定：
 | 2 | 命中信号=1；或命中 ≥2 但角色=旁观且近 3 年内有接触；或命中 ≥2 但使用时间在 3–5 年前 |
 | 1 | 命中信号 ≤1 且无近期接触证据；或全部证据来自 5 年前；或角色=旁观且无主导/参与动作证据 |
 
+**这张表的实现在 `anchors.py`** —— 纯计算路径与模型路径共用同一份代码，
+否则「降级」就变成「换了一套口径」。
+
 门槛三态：通过 / 不通过 / 未提及 —— **只有「不通过」触发不可投**。
 
 设计要点：判定按项独立执行，不合并成一次调用（PRD §三态判定末段）。
@@ -23,6 +26,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from app.services.anchors import (
+    DEFAULT_ANCHOR_ORDER,  # noqa: F401  —— 供 stability.py 从这里导入
+    AcceptedEvidence,
+    apply_anchor_table,
+    compute_anchors,
+    select_best,
+)
 from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import (
@@ -32,13 +42,6 @@ from app.services.vocabulary import (
     query_terms,
     signal_matches,
 )
-
-# 锚点属性的默认查阅顺序：角色 → 时间新旧 → 命中信号数
-#
-# PRD §三态判定前置：「命中证据按 role 取最高者（主导 > 参与 > 旁观），
-# time_range 取最近者。」所以角色第一、时间第二。
-# 信号数放最后，只是为了在角色与时间都相同时挑证据更全的那一条。
-DEFAULT_ANCHOR_ORDER = ("role", "recent", "signals")
 
 # 信号命中判定：查询串与信号短语互相包含即算命中
 def hit_signals(query: str, signals: Sequence[str]) -> List[str]:
@@ -153,136 +156,74 @@ def judge_requirement(
     required_signals_hit: int = 2,
     anchor_order: Optional[Sequence[str]] = None,
 ) -> JudgementOutcome:
-    """对一条要求做判定。
+    """对一条要求做判定（**纯计算路径**）。
 
-    严格按 PRD 的五档锚定表落档，不在区间内自由取值。
+    这是模型不可用时的兜底，也是稳定性采样里不重调模型时走的路。
 
-    `anchor_order` 是**锚点属性的查阅顺序**（默认 role → signals → recent）。
+    `anchor_order` 是**锚点属性的查阅顺序**。
     命中多条证据时按这个顺序挑最优证据；顺序不同可能挑到不同的证据，
-    进而给出不同的档位。稳定性采样会扰动它 —— 顺序敏感本身就是不稳定源。
+    进而给出不同的档位。稳定性采样会传入**扰动过的**顺序 —— 那是有意的：
+    如果换个顺序结论就变了，说明判定对内部顺序敏感，
+    用户看到的分数会随实现细节漂移。这种敏感必须被测出来。
     """
     matched = match_evidence(requirement, evidences)
 
     if not matched:
-        # 简历未证明：完成等价检索后仍无任何对应证据
-        outcome = JudgementOutcome(
-            req_code=requirement.req_code,
-            state="简历未证明",
-            score=None,
-            reason="简历中未找到相关描述，可展开查看检索范围",
-            missing="简历中未找到相关描述",
-            hit_signal_count=0,
-        )
-        if requirement.is_gate:
-            # 门槛独立判定 —— 即使没有正向命中，
-            # 简历里的冲突表述本身就能判「不通过」。
-            outcome.gate_state, outcome.gate_reason = judge_gate(requirement, evidences, matched)
-        return outcome
+        return _unproven_outcome(requirement, evidences)
 
-    # 命中证据按锚点顺序取最优者。
-    #
-    # 默认顺序 role → recent → signals，是 PRD §三态判定前置规定的
-    # 「按 role 取最高者，time_range 取最近者」。
-    # 稳定性采样会传入**扰动过的**顺序 —— 那是有意的：
-    # 如果换个顺序结论就变了，说明判定对内部顺序敏感，
-    # 用户看到的分数会随实现细节漂移。这种敏感必须被测出来。
-    role_priority = {"主导": 0, "参与": 1, "旁观": 2}
-    order = tuple(anchor_order) if anchor_order else DEFAULT_ANCHOR_ORDER
-
-    def sort_key(m: MatchedEvidence):
-        parts = []
-        for attr in order:
-            if attr == "role":
-                parts.append(role_priority.get(m.evidence.role or "参与", 1))
-            elif attr == "signals":
-                parts.append(-m.signal_count)
-            elif attr == "recent":
-                parts.append(not m.is_recent)
-            else:
-                parts.append(0)
-        return tuple(parts)
-
-    best = sorted(matched, key=sort_key)[0]
-
-    role = best.evidence.role or "参与"
-    max_signals = max(m.signal_count for m in matched)
-    any_recent = any(m.is_recent for m in matched)
-    all_stale = all(m.is_stale for m in matched)
-    any_3_to_5 = any(
-        (m.evidence.time_range or {}).get("stale_3_to_5y", False) for m in matched
-    )
-    # 命中证据里有没有带时间信息。
-    #
-    # 「最近 3 年内使用」这个锚点只在**知道时间**时才有意义。
-    # 学历、证书、职称、项目片段常常不带年份 ——
-    # 把「不知道」当成「很久以前」，会平白扣分：
-    # 2015 年拿的学位证不因为「没写年份」就不算数。
-    # 所以没有时间信息时，这个锚点整体不适用（既不加分也不扣分）。
-    has_time_info = any((m.evidence.time_range or {}) for m in matched)
-    time_anchor_applies = has_time_info
-    recent_ok = any_recent or not time_anchor_applies
-    has_quant = any(m.evidence.result_quant for m in matched)
-    scale_ok = _scale_meets(requirement, matched)
-
-    # ---- 状态判定
-    # PRD §三态判定：
-    #   满足   = 命中信号 ≥2 且最近 3 年内使用
-    #   部分满足 = 命中信号 =1；或命中 ≥2 但角色为旁观；或命中 ≥2 但 3–5 年前
-    #   未证明 = 等价检索后无任何对应证据
-    if max_signals >= required_signals_hit and recent_ok and role != "旁观":
-        state = "满足"
-    else:
-        state = "部分满足"
-
-    # ---- 分数：五档锚定表
-    if state == "简历未证明":
-        score = None
-    elif state == "满足":
-        # 命中 ≥2 + 近 3 年 + 非旁观
-        if role == "主导":
-            score = 5 if (has_quant or scale_ok) else 4
-        else:
-            score = 3
-    else:
-        # 部分满足。锚定表：
-        #   s=2 命中信号=1；或命中 ≥2 但旁观且近 3 年内有接触；或命中 ≥2 但 3–5 年前
-        #   s=1 命中信号 ≤1 且无近期接触；或全部证据来自 5 年前；或旁观且无主导/参与动作
-        if all_stale:
-            # 全部证据来自 5 年前 —— 时效问题最严重的一档
-            score = 1
-        elif any_3_to_5:
-            # 命中 ≥2 但使用时间在 3–5 年前
-            score = 2
-        elif role == "旁观":
-            # 命中 ≥2 但旁观：有接触，近 3 年内 → 2；无近期接触 → 1
-            score = 2 if recent_ok else 1
-        elif max_signals <= 1:
-            # 命中信号 =1：有接触 → 2；无近期接触 → 1。
-            # 证据没写时间 → 不知道新旧，不按「不近期」扣到 1。
-            score = 2 if recent_ok else 1
-        else:
-            score = 1
-
-    cited = [m.evidence.ev_code for m in matched[:5]]
-    reason = _build_reason(state, score, role, max_signals, best, has_quant, scale_ok)
-    missing = _build_missing(requirement, state, score, max_signals, role)
+    accepted = [
+        AcceptedEvidence(evidence=m.evidence, hit_signals=list(m.hit_signals))
+        for m in matched
+    ]
+    best = select_best(accepted, anchor_order)
+    role = (best.evidence.role or "参与") if best else "参与"
+    facts = compute_anchors(requirement, accepted, role)
+    state, score = apply_anchor_table(facts, required_signals_hit)
 
     outcome = JudgementOutcome(
         req_code=requirement.req_code,
         state=state,
         score=score,
-        cited_ev=cited,
-        reason=reason,
-        missing=missing,
-        hit_signal_count=max_signals,
-        # 检索轨迹随判定一起落库 —— 用户在报告里要能看到
-        # 「查了哪些同义词、哪些等价路径、命中几条」（PRD §三态判定）。
+        # 引用按**证据顺序**取前 5 —— 与改动前一致。
+        # 证据顺序是稳定性采样扰动的对象之一，
+        # 引用顺序跟着变正是「顺序敏感」的表现。
+        cited_ev=[m.evidence.ev_code for m in matched[:5]],
+        reason=compose_reason(state, score, role, facts.hit_signal_count),
+        missing=build_missing(requirement, state, score, facts.hit_signal_count, role),
+        hit_signal_count=facts.hit_signal_count,
         search_trace=requirement.search_trace,
         conflict=bool(requirement.conflict),
     )
 
     if requirement.is_gate:
         outcome.gate_state, outcome.gate_reason = judge_gate(requirement, evidences, matched)
+    return outcome
+
+
+def _unproven_outcome(
+    requirement: StructuredRequirement,
+    evidences: Sequence[EvidenceBlock],
+) -> JudgementOutcome:
+    """简历未证明 —— 完成等价检索后仍无任何对应证据。
+
+    检索轨迹照样落库：PRD §三态判定要求「判定前必须跑等价检索，
+    检索轨迹落库」，而「未证明」恰恰是用户最需要看轨迹的状态 ——
+    文案里那句「可展开查看检索范围」指的就是它。
+    """
+    outcome = JudgementOutcome(
+        req_code=requirement.req_code,
+        state="简历未证明",
+        score=None,
+        reason="简历中未找到相关描述，可展开查看检索范围",
+        missing="简历中未找到相关描述",
+        hit_signal_count=0,
+        search_trace=requirement.search_trace,
+        conflict=bool(requirement.conflict),
+    )
+    if requirement.is_gate:
+        # 门槛独立判定 —— 即使没有正向命中，
+        # 简历里的冲突表述本身就能判「不通过」。
+        outcome.gate_state, outcome.gate_reason = judge_gate(requirement, evidences, [])
     return outcome
 
 
@@ -346,34 +287,6 @@ def judge_gate(
         return "未提及", "简历中未找到满足该硬性条件的证据"
 
     return "通过", f"命中 {len(hits)} 项正向信号：{'、'.join(list(hits)[:3])}"
-
-
-def _scale_meets(
-    requirement: StructuredRequirement, matched: Sequence[MatchedEvidence]
-) -> bool:
-    """规模是否达到 rubric 要求"""
-    rubric = requirement.rubric or {}
-    min_scale = rubric.get("min_scale")
-    if not min_scale:
-        return False
-    for m in matched:
-        scale = m.evidence.scale
-        if not scale:
-            continue
-        value = str(scale.get("value", ""))
-        if min_scale in value:
-            return True
-        # 数字比较：取 scale 里的第一个数字与门槛比较
-        import re
-        nums = re.findall(r"[\d.]+", value)
-        gate_nums = re.findall(r"[\d.]+", str(min_scale))
-        if nums and gate_nums:
-            try:
-                if float(nums[0]) >= float(gate_nums[0]):
-                    return True
-            except ValueError:
-                continue
-    return False
 
 
 _NUM = re.compile(r"[\d.]+")
@@ -442,11 +355,12 @@ def _negated_by_prefix(haystack: str, needle: str) -> bool:
 
 
 def _build_reason(
-    state: str, score: Optional[int], role: str,
-    hit_count: int, best: MatchedEvidence,
-    has_quant: bool, scale_ok: bool,
+    state: str, score: Optional[int], role: str, hit_count: int,
 ) -> str:
-    """判定理由 —— 文案必须符合 PRD §文案规范"""
+    """锚定表的摘要 —— 一句话说明为什么落到这一档。
+
+    文案必须符合 PRD §文案规范。
+    """
     if state == "简历未证明":
         return "简历中未找到相关描述，可展开查看检索范围"
     if state == "满足":
@@ -461,11 +375,45 @@ def _build_reason(
     return "有相关经历，但使用时间在 3–5 年前，时效性不足"
 
 
-def _build_missing(
+def compose_reason(
+    state: str,
+    score: Optional[int],
+    role: str,
+    hit_count: int,
+    model_reasoning: str = "",
+    rejected_count: int = 0,
+) -> str:
+    """报告里显示的判定理由。
+
+    - 纯计算路径：就是锚定表的摘要（模板）
+    - 模型路径：模型写的推理 + 锚定表的摘要
+
+    **未证明用 PRD 的固定文案。** PRD §文案规范规定了这个状态的措辞
+    （「简历中未找到相关描述，可展开查看检索范围」），
+    模型的话不替换它 —— 但要补一句「检索到几条但都不算数」，
+    因为那是用户最想知道的信息。
+    """
+    if state == "简历未证明":
+        base = "简历中未找到相关描述，可展开查看检索范围"
+        if rejected_count:
+            base += f"\n检索范围内找到 {rejected_count} 条相关经历，但都不足以证明本条要求"
+        return base
+    summary = _build_reason(state, score, role, hit_count)
+    if model_reasoning:
+        return f"{model_reasoning}\n{summary}"
+    return summary
+
+
+def build_missing(
     requirement: StructuredRequirement,
     state: str, score: Optional[int], hit_count: int, role: str,
 ) -> str:
-    """缺失点，一句话"""
+    """缺失点，一句话。
+
+    **为什么是公开的**：模型路径（`model_judging.py`）也要用「缺失点」文案。
+    跨模块 import 一个下划线开头的私有名在本项目里不合适，
+    而且 linter 会报。
+    """
     if state == "满足":
         if score == 5:
             return ""

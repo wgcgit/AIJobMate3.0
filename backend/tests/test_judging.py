@@ -293,6 +293,39 @@ class TestMatching:
         assert len(out.cited_ev) <= 5
 
 
+class TestUnionSignalCount:
+    """命中信号数是并集，不是最大值。
+
+    口径变更的回归点：并集口径**没有改动任何既有断言** ——
+    现有断言里只有一条用了多条证据，且每条都命中 2 个信号。
+    也就是说这个变更当时完全没有测试覆盖，所以必须补。
+    """
+
+    def test_two_evidence_one_signal_each_is_satisfied(self):
+        """两条证据各命中 1 个不同信号 → 命中 2 项 → 满足。
+
+        取最大值会算成 1，把满足判成部分满足 —— 白扣一档。
+
+        带量化成果是为了落到 s=5：主导 + 命中 2 项 + 近 3 年 + 有量化
+        —— 缺量化只有 s=4（见 `apply_anchor_table` 的五档表）。
+        """
+        req = _req(signals=["Java", "Spring"])
+        a = _ev(code="E01", quote="使用 Java 开发订单系统",
+                quant="QPS 从 500 提升到 3000")
+        b = _ev(code="E02", quote="用 Spring Boot 搭建服务")
+        out = judge_requirement(req, [a, b])
+        assert out.hit_signal_count == 2
+        assert out.state == "满足"
+        assert out.score == 5
+
+    def test_same_signal_twice_is_still_one(self):
+        req = _req(signals=["Java"])
+        a = _ev(code="E01", quote="使用 Java 开发订单系统")
+        b = _ev(code="E02", quote="Java 相关经验")
+        out = judge_requirement(req, [a, b])
+        assert out.hit_signal_count == 1
+
+
 class TestSignalMatching:
     """信号匹配的口径：判定层必须跟检索层一致。
 
