@@ -125,6 +125,11 @@
           <p v-if="j.reason" class="judge-reason">{{ j.reason }}</p>
           <p v-if="j.missing" class="judge-missing">缺失：{{ j.missing }}</p>
 
+          <!-- JD 内部矛盾：两条都保留，但要让用户看见它们打架 -->
+          <p v-if="j.conflict" class="judge-conflict">
+            JD 里这条和别的条目要求打架，已保留并标出
+          </p>
+
           <!-- 引用的简历原文 -->
           <div v-if="j.cited_evidence.length" class="quotes">
             <div
@@ -472,6 +477,8 @@ async function sendFeedback() {
 .report-page {
   max-width: 1000px;
   margin: 0 auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .block {
@@ -622,6 +629,18 @@ async function sendFeedback() {
   margin-top: 4px;
   font-size: 13px;
   color: #F59E0B;
+}
+
+/* 矛盾提示 —— 用警示色，但不用「不可投」那套红，
+   矛盾是 JD 的问题，不是用户简历的问题 */
+.judge-conflict {
+  margin-top: 4px;
+  font-size: 13px;
+  color: #B45309;
+  background: #FFFBEB;
+  border-left: 3px solid #F59E0B;
+  padding: 4px 10px;
+  border-radius: 0 4px 4px 0;
 }
 
 .quotes {

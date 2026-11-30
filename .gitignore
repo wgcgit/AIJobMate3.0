@@ -30,3 +30,6 @@ Thumbs.db
 
 # 运行时产物
 *.log
+
+# 真机验的截图产物（exp/check_layout.mjs、exp/verify_ui.mjs 生成的）
+frontend/exp/shots/

@@ -243,6 +243,9 @@ function formatRemaining(seconds: number): string {
 .analysis-page {
   max-width: 1400px;
   margin: 0 auto;
+  /* 不写 width，块级元素在 flex 容器里会被压扁 */
+  width: 100%;
+  min-width: 0;
 }
 
 .intro {
@@ -258,6 +261,13 @@ function formatRemaining(seconds: number): string {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 16px;
+}
+
+/* 窄屏：两栏并排会把输入框压得没法用 */
+@media (max-width: 900px) {
+  .input-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .input-card {

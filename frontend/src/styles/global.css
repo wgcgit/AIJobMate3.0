@@ -27,3 +27,21 @@ body {
 #app {
   min-height: 100vh;
 }
+
+/* 窄屏：卡片标题被右侧操作区挤没了
+   ---------------------------------------------------------------
+   naive-ui 的卡片头是 flex：标题 `flex: 1 1 0%`、右侧操作区 `flex: 0 1 auto`。
+   窄屏上右侧操作区（筛选下拉、按钮）比标题宽，标题就被压到 0 宽 ——
+   文字还在，但一行一个字，整张卡片看起来像坏了。
+
+   这里在窄屏把卡片头改成块级：标题占一整行，操作区落到下一行。
+   不用 flex-basis 那一套 —— naive-ui 的样式是运行时注入的，
+   靠层叠顺序压不住它（写 !important 能压住，但那是跟库较劲）。 */
+@media (max-width: 900px) {
+  .n-card-header {
+    display: block !important;
+  }
+  .n-card-header__extra {
+    margin-top: 8px;
+  }
+}

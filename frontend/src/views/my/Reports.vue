@@ -80,6 +80,8 @@ function formatDate(dateStr?: string | null): string {
 .reports-page {
   max-width: 900px;
   margin: 0 auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .row-head {

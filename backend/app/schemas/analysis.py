@@ -98,6 +98,8 @@ class JudgementItem(BaseModel):
     search_trace: Optional[Dict[str, Any]] = None
     gate_state: Optional[str] = None
     gate_reason: Optional[str] = None
+    # JD 内部矛盾标记（PRD §分支与失败处理：两条都保留并标冲突）
+    conflict: bool = False
     # 反馈接口要的是判定记录的数据库主键，不是 req_code。
     # 报告接口不返回它，前端就无从提交反馈。
     judgement_id: Optional[int] = None

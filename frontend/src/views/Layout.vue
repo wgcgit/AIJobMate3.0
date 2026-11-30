@@ -7,9 +7,10 @@
       :collapsed-width="64"
       :width="200"
       :collapsed="collapsed"
+      :native-scrollbar="false"
       show-trigger
-      @collapse="collapsed = true"
-      @expand="collapsed = false"
+      @collapse="handleCollapse"
+      @expand="handleExpand"
     >
       <div class="logo">{{ collapsed ? '求职' : '求职助手' }}</div>
       <n-menu
@@ -48,7 +49,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, h } from 'vue'
+import { ref, computed, h, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { NIcon } from 'naive-ui'
 import { PersonOutline } from '@vicons/ionicons5'
@@ -61,7 +62,40 @@ function renderIcon(icon: any) {
 const router = useRouter()
 const route = useRoute()
 const authStore = useAuthStore()
-const collapsed = ref(false)
+
+// 窄屏自动收起侧边栏。
+//
+// 不收的话，手机上 200px 的侧栏会把内容区压到 150px 上下 ——
+// 卡片标题被挤成 0 宽，一个字一行，整页没法看。
+// 用户在窄屏上主动展开侧栏是允许的，所以这里只在视口变宽时自动展开，
+// 不在视口变窄时强行盖住用户的选择。
+const NARROW = 900
+const userToggled = ref(false)
+const autoCollapsed = ref(false)
+
+const collapsed = computed(() => (autoCollapsed.value ? true : userToggled.value))
+
+function syncViewport() {
+  autoCollapsed.value = window.innerWidth < NARROW
+}
+
+onMounted(() => {
+  syncViewport()
+  window.addEventListener('resize', syncViewport)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', syncViewport)
+})
+
+function handleCollapse() {
+  userToggled.value = true
+}
+
+function handleExpand() {
+  userToggled.value = false
+}
+
 const activeKey = ref(route.name as string)
 
 const pageTitle = computed(() => {
@@ -162,5 +196,18 @@ function handleUserCommand(key: string) {
   padding: 24px;
   background: #F8FAFC;
   min-height: calc(100vh - 60px);
+  /* 内容区必须能撑满 —— 不写这一条，
+     窄屏上内容会被挤成 140px 宽，卡片标题一字一行 */
+  min-width: 0;
+}
+
+/* 窄屏：侧栏已经收成图标条，内容区还要再让一点 */
+@media (max-width: 900px) {
+  .content {
+    padding: 12px;
+  }
+  .header {
+    padding: 0 12px;
+  }
 }
 </style>

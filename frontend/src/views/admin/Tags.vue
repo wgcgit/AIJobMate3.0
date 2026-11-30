@@ -273,6 +273,8 @@ async function reject(c: CandidateItem) {
 .vocab-page {
   max-width: 1000px;
   margin: 0 auto;
+  width: 100%;
+  min-width: 0;
 }
 
 .mb {

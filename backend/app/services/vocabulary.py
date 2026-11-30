@@ -271,6 +271,10 @@ class Candidate:
     match_type: str = "none"      # exact / synonym / signal / vector
     matched_on: str = ""
     detail: str = ""
+    # 同义词检索轨迹：查了哪几个同义词、其中哪几个命中了。
+    # PRD §三态判定：「查了哪些同义词、哪些等价路径、命中几条」。
+    synonyms_checked: List[str] = field(default_factory=list)
+    synonym_hits: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -300,6 +304,8 @@ class SearchTrace:
                     "match_type": c.match_type,
                     "matched_on": c.matched_on,
                     "detail": c.detail,
+                    "synonyms_checked": c.synonyms_checked,
+                    "synonym_hits": c.synonym_hits,
                 }
                 for c in self.candidates
             ],
@@ -414,10 +420,15 @@ class VocabularyIndex:
                 best[c.tag_id] = c
 
         for e in pool:
+            # 查过的同义词记进候选 —— 用户要能看到「查了哪些等价路径」。
+            # 只记这个词表条目自己的同义词，不记全表 —— 1346 条全记下来没法看。
+            checked = list(e.synonyms)
+
             # exact
             if nq and nq == e.norm_name:
                 offer(Candidate(e.id, e.name, e.family_id, 1.00, "exact", e.name,
-                                "标准名精确匹配"))
+                                "标准名精确匹配",
+                                synonyms_checked=checked))
                 continue
 
             # 三类证据，各自算覆盖率，取最高的那个
@@ -434,10 +445,12 @@ class VocabularyIndex:
 
             top_syn = ""
             syn_ratio = 0.0
+            syn_hits: List[str] = []
             for s in e.norm_synonyms:
                 if not s:
                     continue
                 if contains_signal(nq, s):
+                    syn_hits.append(s)
                     r = covered_ratio(nq, s, terms)
                     if r > syn_ratio:
                         syn_ratio, top_syn = r, s
@@ -465,9 +478,14 @@ class VocabularyIndex:
                 cands.append((min(0.95, base), "signal", sig_hits[0],
                               f"证据信号命中 {len(sig_hits)} 条：{'、'.join(sig_hits[:3])}"))
 
+            # 查过的同义词记进候选 —— 用户要能看到「查了哪些等价路径」。
+            # 只记这个词表条目自己的同义词，不记全表 —— 1346 条全记下来没法看。
+
             for score, match_type, matched_on, detail in cands:
                 offer(Candidate(e.id, e.name, e.family_id, score, match_type,
-                                matched_on, detail))
+                                matched_on, detail,
+                                synonyms_checked=checked,
+                                synonym_hits=syn_hits))
 
             # vector
             if vector is not None and e.vector:

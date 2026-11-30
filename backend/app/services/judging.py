@@ -25,7 +25,13 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
-from app.services.vocabulary import contains_signal, normalize_for_match, normalize_text
+from app.services.vocabulary import (
+    contains_signal,
+    normalize_for_match,
+    normalize_text,
+    query_terms,
+    signal_matches,
+)
 
 # 锚点属性的默认查阅顺序：角色 → 时间新旧 → 命中信号数
 #
@@ -39,16 +45,28 @@ def hit_signals(query: str, signals: Sequence[str]) -> List[str]:
     """查询串命中了哪些证据信号。
 
     拉丁信号按词边界匹配（`ai` 不会命中 `email`），中文信号按子串匹配。
+
+    **用词项级匹配，不只做整串包含**
+
+    信号是词表派生的短语，常常比简历里写的更长：
+    词表信号 `Java开发`，简历写「使用 Java 与 Spring Boot 搭建下单链路」——
+    整串包含匹配不上，但词项 `java` 落在信号里，是实打实的命中。
+
+    检索层（`vocabulary._score_pool`）早就是按词项匹配的；
+    判定层如果只做整串包含，就会出现
+    「检索说这条要求挂靠到了某个标签，判定又说简历里没证据」——
+    同一条要求，前面说找得到，后面说找不到。用户只会觉得系统在胡扯。
     """
     nq = normalize_for_match(query)
     if not nq:
         return []
+    terms = query_terms(nq)
     hits = []
     for sig in signals:
         ns = normalize_for_match(sig)
         if not ns:
             continue
-        if contains_signal(nq, ns) or contains_signal(ns, nq):
+        if signal_matches(nq, ns, terms):
             hits.append(sig)
     return hits
 
@@ -66,6 +84,7 @@ class JudgementOutcome:
     gate_reason: str = ""
     hit_signal_count: int = 0
     search_trace: Optional[Dict] = None
+    conflict: bool = False       # JD 内部矛盾标记（PRD §分支与失败处理）
 
 
 @dataclass
@@ -192,6 +211,16 @@ def judge_requirement(
     any_3_to_5 = any(
         (m.evidence.time_range or {}).get("stale_3_to_5y", False) for m in matched
     )
+    # 命中证据里有没有带时间信息。
+    #
+    # 「最近 3 年内使用」这个锚点只在**知道时间**时才有意义。
+    # 学历、证书、职称、项目片段常常不带年份 ——
+    # 把「不知道」当成「很久以前」，会平白扣分：
+    # 2015 年拿的学位证不因为「没写年份」就不算数。
+    # 所以没有时间信息时，这个锚点整体不适用（既不加分也不扣分）。
+    has_time_info = any((m.evidence.time_range or {}) for m in matched)
+    time_anchor_applies = has_time_info
+    recent_ok = any_recent or not time_anchor_applies
     has_quant = any(m.evidence.result_quant for m in matched)
     scale_ok = _scale_meets(requirement, matched)
 
@@ -200,7 +229,7 @@ def judge_requirement(
     #   满足   = 命中信号 ≥2 且最近 3 年内使用
     #   部分满足 = 命中信号 =1；或命中 ≥2 但角色为旁观；或命中 ≥2 但 3–5 年前
     #   未证明 = 等价检索后无任何对应证据
-    if max_signals >= required_signals_hit and any_recent and role != "旁观":
+    if max_signals >= required_signals_hit and recent_ok and role != "旁观":
         state = "满足"
     else:
         state = "部分满足"
@@ -226,10 +255,11 @@ def judge_requirement(
             score = 2
         elif role == "旁观":
             # 命中 ≥2 但旁观：有接触，近 3 年内 → 2；无近期接触 → 1
-            score = 2 if any_recent else 1
+            score = 2 if recent_ok else 1
         elif max_signals <= 1:
-            # 命中信号 =1：有接触 → 2；无近期接触 → 1
-            score = 2 if any_recent else 1
+            # 命中信号 =1：有接触 → 2；无近期接触 → 1。
+            # 证据没写时间 → 不知道新旧，不按「不近期」扣到 1。
+            score = 2 if recent_ok else 1
         else:
             score = 1
 
@@ -245,6 +275,10 @@ def judge_requirement(
         reason=reason,
         missing=missing,
         hit_signal_count=max_signals,
+        # 检索轨迹随判定一起落库 —— 用户在报告里要能看到
+        # 「查了哪些同义词、哪些等价路径、命中几条」（PRD §三态判定）。
+        search_trace=requirement.search_trace,
+        conflict=bool(requirement.conflict),
     )
 
     if requirement.is_gate:

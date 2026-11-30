@@ -293,6 +293,73 @@ class TestMatching:
         assert len(out.cited_ev) <= 5
 
 
+class TestSignalMatching:
+    """信号匹配的口径：判定层必须跟检索层一致。
+
+    检索层（`vocabulary._score_pool`）用词项级匹配 `signal_matches`，
+    判定层如果只做整串包含，就会自相矛盾：
+    「这条要求挂靠到了『Java后端开发』标签」（检索说找得到）
+    vs「简历中未找到相关描述」（判定说找不到）。
+    """
+
+    def test_compound_signal_matches_by_term(self):
+        """词表信号比简历里写的更长时，词项命中也算命中。"""
+        req = _req(signals=["Java开发"])
+        ev = _ev(quote="使用 Java 与 Spring Boot 搭建核心下单链路")
+        matched = match_evidence(req, [ev])
+        assert len(matched) == 1, "信号『Java开发』应命中词项 java"
+        assert matched[0].signal_count == 1
+
+    def test_ascii_signal_still_respects_word_boundary(self):
+        """放松到词项级之后，词边界不能跟着失效。
+
+        `ai` 不能命中 `email` —— 否则「命中信号数」虚高，s 档整体上浮，
+        而用户看不出任何异常。
+        """
+        req = _req(signals=["ai"])
+        ev = _ev(quote="负责 email 系统的开发")
+        assert match_evidence(req, [ev]) == []
+
+    def test_unrelated_signal_still_does_not_match(self):
+        req = _req(signals=["Rust"])
+        ev = _ev(quote="使用 Java 与 Spring 开发")
+        assert match_evidence(req, [ev]) == []
+
+
+class TestUnknownTimeIsNotStale:
+    """证据没写时间 → 不知道新旧，不按「不近期」扣分。
+
+    学历、证书、职称、项目片段常常不带年份。
+    把「不知道」当成「很久以前」，会让 2015 年拿的学位证
+    因为「简历上没写年份」而被判成最差的一档。
+    """
+
+    def test_evidence_without_time_is_not_penalized(self):
+        """命中 1 项信号、证据无时间信息 → 2 分，不是 1 分。"""
+        req = _req(signals=["本科"])
+        ev = _ev(quote="本科毕业于某大学", tr=None)
+        out = judge_requirement(req, [ev])
+        assert out.score == 2, f"无时间信息不该判成 1 分，实际 {out.score}"
+
+    def test_evidence_with_old_time_is_still_penalized(self):
+        """有时间信息且确实陈旧 → 仍判 1 分。"""
+        req = _req(signals=["Java"])
+        ev = _ev(
+            quote="使用 Java 开发订单系统",
+            tr={"start_year": 2015, "end_year": 2018,
+                "recent_3y": False, "stale_3_to_5y": False, "all_before_5y": True},
+        )
+        out = judge_requirement(req, [ev])
+        assert out.score == 1, f"五年前的证据应判 1 分，实际 {out.score}"
+
+    def test_evidence_without_time_can_reach_满足(self):
+        """命中 ≥2 且角色主导、无时间信息 → 可以判满足。"""
+        req = _req(signals=["本科", "学士"])
+        ev = _ev(quote="本科毕业于某大学，获学士学位", tr=None)
+        out = judge_requirement(req, [ev])
+        assert out.state == "满足", f"实际 {out.state}（{out.reason}）"
+
+
 # ---------------------------------------------------------------- 文案规范
 
 

@@ -319,6 +319,72 @@ def structure_jd(
     return requirements, notes
 
 
+def structure_jd_by_rules(jd_text: str) -> Tuple[List[StructuredRequirement], List[str]]:
+    """模型不可用时的规则化结构化 —— PRD §错误码 E_SCHEMA_INVALID 的降级路径。
+
+    **什么时候走这条路**
+
+    模型输出不合结构契约（JSON 缺字段、要求数组为空），或者调用直接失败。
+    PRD 写的是「无需操作，系统降级」—— 不是把错误甩给用户。
+
+    **降级后能做什么、不能做什么**
+
+    能：按行切出要求、判定段落与层级、定位原文位置、给出可追溯的引用。
+    不能：算不出 `rubric`（量化要求）、`substitutes`（等价路径），
+    也判断不了哪些是门槛 —— 这些要靠模型读语义。
+    所以门槛项在降级模式下**一律不标 is_gate**：
+    宁可漏报门槛（用户看不到「不可投」），也不误报（用户白投一轮）。
+
+    降级出来的层级、引用一样进权重计算，用户看到的分数仍然有依据，
+    报告里也会标明「本次为规则匹配，部分结论可能不准」。
+    """
+    notes: List[str] = [
+        "模型结构化不可用，已降级为规则匹配：部分结论可能不准"
+    ]
+    requirements: List[StructuredRequirement] = []
+
+    lines = [ln.strip() for ln in (jd_text or "").splitlines()]
+    context = ""
+    for raw in lines:
+        line = raw.strip(" \t-•·*【】[]()（）")
+        if not line:
+            continue
+        if len(line) < 4:
+            context += raw + "\n"
+            continue
+        # 段落标题本身不是要求
+        if line.endswith(("：", ":")) and len(line) <= 12:
+            context += raw + "\n"
+            continue
+
+        paragraph = classify_paragraph(line, context)
+        wording = classify_wording(line)
+        level = classify_level(line)
+        # 降级模式不标门槛 —— 见上面的说明
+        span = find_span(jd_text, line)
+
+        requirements.append(StructuredRequirement(
+            req_code=f"R{len(requirements) + 1:02d}",
+            text=line[:200],
+            level=level,
+            paragraph=paragraph,
+            wording=wording,
+            count=count_occurrences(jd_text, line),
+            source_span=span,
+            is_gate=False,
+            gate_rule=None,
+            rubric={},
+            substitutes=[],
+            capability=None,
+        ))
+        context += raw + "\n"
+
+    if not requirements:
+        raise ValueError("规则化结构化也没能切出任何要求")
+    notes.append(f"规则匹配切出 {len(requirements)} 条要求，未识别门槛项")
+    return requirements, notes
+
+
 def _apply_level_demotion(
     requirements: List[StructuredRequirement], notes: List[str]
 ) -> None:
@@ -331,6 +397,102 @@ def _apply_level_demotion(
             old = r.level
             r.level = demote_level(r.level)
             notes.append(f"{r.req_code} 位于「{r.paragraph}」，层级由 {old} 降为 {r.level}")
+
+
+# ---------------------------------------------------------------- 冲突检测
+
+
+# 层级强度序：用来判断两条要求是否「打架」
+_LEVEL_STRENGTH = {"nice": 0, "plus": 1, "core": 2, "must": 3}
+
+
+def detect_conflicts(requirements: List[StructuredRequirement]) -> List[str]:
+    """标出 JD 内部的矛盾要求 —— PRD §分支与失败处理：
+
+    「JD 内部矛盾 | 两条都保留并标冲突 | 提示 JD 不一致」。
+
+    **怎么算矛盾**
+
+    同一条能力（挂到同一个标准标签，或标题一致）出现两次，且两次的要求打架：
+
+    1. 量化下限不同 —— 「3 年以上 Java 经验」与「5 年以上 Java 经验」。
+       这是硬矛盾：到底要几年？
+    2. 措辞强度一硬一软 —— 一处写「必须」，另一处写「了解」。
+       这是软矛盾：用户按「必须」准备会过度投入，按「了解」准备可能不够。
+
+    **哪些不算矛盾**
+
+    只是层级不同、但方向一致（「必须精通 Java」与「优先熟悉 Java」）不算 ——
+    那通常是 JD 写得啰嗦，不是自相矛盾。判成矛盾会平白让用户以为 JD 有问题。
+
+    **矛盾项怎么处理**
+
+    PRD 写「两条都保留」—— 不删任何一条。标上 `conflict`，
+    用户在报告里能看到「这条和那条打架」，可以自己去问 HR。
+    """
+    notes: List[str] = []
+
+    groups: Dict[str, List[StructuredRequirement]] = {}
+    for r in requirements:
+        key = _conflict_key(r)
+        if not key:
+            continue
+        groups.setdefault(key, []).append(r)
+
+    for key, group in groups.items():
+        if len(group) < 2:
+            continue
+
+        # ---- 1. 量化下限打架
+        years = {}
+        for r in group:
+            ry = r.rubric.get("min_years") if isinstance(r.rubric, dict) else None
+            if ry is not None:
+                years.setdefault(float(ry), []).append(r)
+        if len(years) > 1:
+            for rs in years.values():
+                for r in rs:
+                    r.conflict = 1
+            vals = "、".join(f"{v:g} 年" for v in sorted(years))
+            notes.append(
+                f"JD 内部矛盾：同一项能力（{group[0].text[:20]}）出现不同的年限要求"
+                f"（{vals}），已标冲突，相关条目均保留"
+            )
+            continue
+
+        # ---- 2. 一硬一软
+        # 只认**字面上的**「必须」与「了解」——「优先熟悉 Java」不算软，
+        # 那只是措辞习惯。「必须精通 Java」+「了解 Java」才是真矛盾。
+        hard = [r for r in group if r.wording == "必须"]
+        soft = [r for r in group if r.wording == "了解"]
+        if hard and soft:
+            # 强度差距够大才算矛盾：must 对 nice 打架，
+            # core 对 nice 只是强调程度不同。
+            hard_lv = max(_LEVEL_STRENGTH.get(r.level, 2) for r in hard)
+            soft_lv = min(_LEVEL_STRENGTH.get(r.level, 2) for r in soft)
+            if hard_lv - soft_lv >= 2:
+                for r in hard + soft:
+                    r.conflict = 1
+                notes.append(
+                    f"JD 内部矛盾：同一项能力（{group[0].text[:20]}）既写成硬性要求，"
+                    f"又写成了解即可，已标冲突，相关条目均保留"
+                )
+
+    return notes
+
+
+def _conflict_key(r: StructuredRequirement) -> Optional[str]:
+    """冲突分组的键：优先用标准标签 id，否则用标题归一。
+
+    挂靠不上标准标签的要求没法按能力分组，退回按标题 ——
+    标题一样就算同一件事，够用了。
+    """
+    if r.capability_tag_id:
+        return f"tag:{r.capability_tag_id}"
+    text = (r.text or "").strip()
+    if len(text) < 4:
+        return None
+    return f"text:{text}"
 
 
 # ---------------------------------------------------------------- 权重计算

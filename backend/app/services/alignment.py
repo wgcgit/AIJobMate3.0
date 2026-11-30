@@ -65,11 +65,16 @@ def align_requirements(
                 r.capability_tag_id = best.tag_id
                 r.family_id = best.family_id
                 r.signals = _signals_of(index, best.tag_id)
+                # 检索轨迹要挂到要求项上 —— PRD §三态判定：
+                # 「判定前必须跑等价检索，检索轨迹落库」。
+                # 挂在 AlignmentResult 上没人看得到，最终得进报告。
+                r.search_trace = trace.to_dict()
                 result.aligned += 1
                 continue
 
             result.unaligned.append(r.req_code)
             r.signals = _fallback_signals(r)
+            r.search_trace = trace.to_dict()
         else:
             result.unaligned.append(r.req_code)
             r.signals = _fallback_signals(r)
@@ -78,11 +83,27 @@ def align_requirements(
 
 
 def _signals_of(index: VocabularyIndex, tag_id: int) -> List[str]:
-    """取标准标签的证据信号"""
+    """取标准标签的证据信号。
+
+    **同义词与标签标准名也是信号**
+
+    词表的 `required_signals` 是「什么算证明了这条要求」，
+    但它只覆盖标准写法。简历上写的是别的写法时（PRD 验收用例 2：
+    简历写「容器平台运维」，JD 写 Kubernetes），
+    命中的就是同义词 —— 同义词是**等价路径**，与标准信号等价，
+    不参与判定就等于「等价检索跑了个寂寞」。
+
+    标签标准名也算一条：它是这个能力的规范写法，
+    简历里写「Kubernetes 容器编排」当然算证明了「熟悉 Kubernetes」。
+    """
     entry = index.by_id.get(tag_id)
     if entry is None:
         return []
-    return list(entry.required_signals)
+    signals: List[str] = []
+    for s in list(entry.required_signals) + [entry.name] + list(entry.synonyms):
+        if s and s not in signals:
+            signals.append(s)
+    return signals
 
 
 def _fallback_signals(r: StructuredRequirement) -> List[str]:

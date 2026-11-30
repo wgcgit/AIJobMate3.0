@@ -34,9 +34,11 @@ from app.services.scoring import (
 from app.services.structuring import (
     StructuredRequirement,
     compute_weights,
+    detect_conflicts,
     jd_hash,
     requirement_set_hash,
     structure_jd,
+    structure_jd_by_rules,
 )
 from app.services.stability import (
     StabilityReport,
@@ -120,7 +122,14 @@ def run_analysis(
 
     # ---- 1. 结构化 JD
     report("structuring", 0, 1, "正在拆解 JD 要求")
-    requirements, notes = structure_jd(jd_text, llm)
+    try:
+        requirements, notes = structure_jd(jd_text, llm)
+    except Exception as e:  # noqa: BLE001
+        # PRD §错误码 E_SCHEMA_INVALID：「无需操作，系统降级」
+        # 模型输出不合契约不是用户的错，不该把错误甩回给用户。
+        requirements, notes = structure_jd_by_rules(jd_text)
+        notes.append(f"结构化失败（{e}），已降级为规则匹配")
+        result.degraded = True
     result.requirements = requirements
     result.notes.extend(notes)
     report("structuring", 1, 1, f"已拆出 {len(requirements)} 条要求")
@@ -142,6 +151,12 @@ def run_analysis(
             f"未挂靠标准的 {len(alignment.unaligned)} 条已改用原文派生信号："
             f"{'、'.join(alignment.unaligned[:5])}"
         )
+
+    # ---- 2.6 JD 内部矛盾检测
+    # 必须在能力对齐之后 —— 冲突要按「同一条能力」分组，
+    # 而「是哪条能力」正是对齐这一步定下来的。
+    conflict_notes = detect_conflicts(requirements)
+    result.notes.extend(conflict_notes)
 
     # ---- 3. 用户系数 → 重新归一化 → 重新施加 must 地板
     levels = [r.level for r in requirements]
@@ -172,7 +187,15 @@ def run_analysis(
 
     # ---- 4. 抽取证据
     report("evidence", 0, 1, "正在抽取简历证据")
-    evidences, enotes = extract_evidence(resume_text, llm)
+    try:
+        evidences, enotes = extract_evidence(resume_text, llm)
+    except Exception as e:  # noqa: BLE001
+        # 简历里抽不出可验证的证据（如只写了姓名与联系方式），
+        # **不是失败**，是「证据不足」——
+        # PRD 验收用例 3 明确要求这种情况只出矩阵、不出分数。
+        # 抛出去会让整次评分失败，用户看到一句看不懂的报错。
+        evidences, enotes = [], [f"证据抽取失败或无有效证据（{e}）"]
+        result.degraded = True
     result.notes.extend(enotes)
     result.evidences = evidences
     report("evidence", 1, 1, f"已抽取 {len(evidences)} 条证据")

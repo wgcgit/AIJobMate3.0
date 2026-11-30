@@ -10,10 +10,12 @@ export default defineConfig({
     }
   },
   server: {
-    port: 3000,
+    port: Number(process.env.VITE_DEV_PORT || 3000),
     proxy: {
       '/api': {
-        target: 'http://localhost:8000',
+        // 目标地址走环境变量，不写死 localhost。
+        // 写死的话，换台机器、换个端口就静默连不上 —— V2.0 的偏差 #14。
+        target: process.env.VITE_API_TARGET || 'http://127.0.0.1:8000',
         changeOrigin: true
       }
     }

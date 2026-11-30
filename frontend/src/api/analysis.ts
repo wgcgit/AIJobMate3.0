@@ -106,6 +106,8 @@ export interface JudgementItem {
   search_trace?: Record<string, any> | null
   gate_state?: string | null
   gate_reason?: string | null
+  /** JD 内部矛盾标记 —— 两条都保留，但要让用户看见它们打架 */
+  conflict?: boolean
   /** 反馈接口要的是判定记录的数据库主键 */
   judgement_id?: number | null
 }

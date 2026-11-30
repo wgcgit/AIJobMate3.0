@@ -556,6 +556,7 @@ async def get_report(
             search_trace=j.search_trace,
             gate_state=j.gate_state,
             gate_reason=j.gate_reason,
+            conflict=bool(r.conflict),
             judgement_id=j.id,
         ))
 
