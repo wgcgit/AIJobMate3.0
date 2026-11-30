@@ -3195,6 +3195,18 @@ PRD §性能与成本：
 第 2、3 轮才按扰动后的证据顺序**重新调模型**。
 所以额外调用正好是 2×K。
 
+> ⚠️ **控制器改这一节的实现方式（2026-12-01）**：本节原来的参考代码让
+> `run_stability` 内联一个 `do_round` 循环，**把 `sample_once` 的判定逻辑抄了第二遍**，
+> 于是 `sample_once` 变成没人调用的死函数（本节末尾自己写着「如果 linter 抱怨就删掉它」）。
+> **不要抄第二遍，也不要删。**
+> Task 5 的评审刚立过家规：「同一件事只许一份实现，抄两份就会漂」。
+> **改成**：`sample_once` 扩成唯一实现，加**可选**参数
+> （`judge_fn` / `base_scores` / `sampled_codes`，都有默认值，旧调用不受影响），
+> 每条要求的判定顺序是：① 基线里有 → 直接用（不调模型）；② 被采样且有 `judge_fn`
+> → 调它；③ 否则 → 走纯计算。`run_stability` 的 `do_round` **调用 `sample_once`**，不自己写循环。
+> **两条硬验收**：① 给了 `base_scores` 时基线轮 `judge_fn` 被调用 **0 次**；
+> ② 未被采样的项**没有**被 `judge_fn` 调过。
+
 **为什么重新调模型**：PRD §稳定性说「扰动的不是重新问一遍模型」，
 指的是**扰动手段**（扰顺序而不是重问同一句），不是禁止重新调用。
 而模型在场时，扰动证据顺序真的会改变模型的裁决 ——
@@ -3771,7 +3783,9 @@ Expected: **全绿**。逐项判定还没接进 `run_analysis`，
     total = len(requirements)
     report("judging", 0, total, "正在逐项核对")
     judgements: List[JudgementOutcome] = []
-    model_failures: List[str] = []
+    # 结构化：**按 req_code 存**，不按字符串切「：」——
+    # 兜底的那几条要在报告里标出来（Task 9.5），按码取比切字符串稳。
+    model_failures: List[Dict[str, str]] = []   # {"req_code": ..., "error": ...}
 
     if settings.PER_ITEM_MODEL_JUDGING:
         judgements, model_failures = judge_many_with_model(
@@ -3790,7 +3804,21 @@ Expected: **全绿**。逐项判定还没接进 `run_analysis`，
     result.judgements = judgements
 
     if model_failures:
-        result.notes.extend(model_failures[:5])
+        result.notes.extend(
+            f"{f['req_code']}：{f['error']}" for f in model_failures[:5]
+        )
+        # 兜底的那几条**在报告里要看得见**：写进该条的 search_trace，
+        # 前端按 `fallback_error` 渲染「降级」标记（Task 9.5）。
+        # 不用加数据库字段 —— search_trace 已经是每条判定都有的 JSON 列。
+        failed_codes = {f["req_code"] for f in model_failures}
+        for j in judgements:
+            if j.req_code in failed_codes:
+                j.search_trace = {
+                    **(j.search_trace or {}),
+                    "judge_path": "pure_fallback",
+                    # 用户可读的那句（前端显示它）
+                    "fallback_error": "模型判定失败，本条按规则匹配得出",
+                }
         # 超过半数退回才算「这次结果不可信」。
         # 少数几条失败只记 notes —— 用户看到的是那几条的判定仍然给出来了。
         if len(model_failures) * 2 > total:
@@ -3800,6 +3828,13 @@ Expected: **全绿**。逐项判定还没接进 `run_analysis`，
                 f"本次部分结论基于降级判定"
             )
 ```
+
+> ⚠️ **控制器改这一节的形状（2026-12-01）**：
+> `judge_many_with_model` 的 `failures` 原来是 `List[str]`（`"R02：这一条挂了（RuntimeError）"`）。
+> **改成 `List[Dict[str, str]]`**，每项 `{"req_code": ..., "error": ...}` ——
+> Task 9/9.5 要**按 req_code** 标出受影响的条目，拿字符串切「：」是脆的。
+> `judge_many_with_model` 还没被别处消费，现在改零成本。
+> Task 9 的实现者要**顺手把 Task 7 的调用方与测试一起改掉**。
 
 在该文件的 import 段补上：
 
@@ -3985,6 +4020,44 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
+
+## Task 9.5: 降级在报告里看得见（逐条标记 + 告警文案改准）
+
+**Files:**
+- Modify: `frontend/src/views/analysis/Report.vue`
+
+**为什么单列一节（控制器查过的事实，不是推测）：**
+
+- 报告级 `degraded` 布尔 ✓，前端渲染成告警（`Report.vue:28`）
+  与列表页的「降级」标签（`Reports.vue:17`）✓
+- 告警文案写的是：
+  「本次部分结论基于规则匹配（模型调用超预算），**已标注受影响的条目**。」
+- **`notes` 不在报告 schema 里** —— 服务层记的 notes **用户根本看不到**
+  （前端全仓不引用 `notes`，`AnalysisResult` 响应模型也没有这个字段）
+- 报告里**没有任何逐条标记** —— `JudgementItem` 没有降级标志，
+  前端也不渲染 `search_trace`。那句「已标注受影响的条目」**从来没兑现过**
+  （`degraded` 在本功能之前就有三处会置位：结构化降级、证据抽取降级、超预算）。
+
+PRD §降级阶梯只要求「`degraded=true`，报告标注『部分结论基于降级判定』」——
+**报告级标注是够的，PRD 没要求逐条标注**。
+但既然告警文案已经承诺「已标注受影响的条目」，那就两条路选一条：
+**控制器决定：真标注**（用户有权知道哪几条的结论是模型失败后按规则算的）。
+
+**做什么：**
+
+1. **逐条标记**：每条判定下面，若 `j.search_trace?.fallback_error` 存在，
+   渲染一行「降级」标记，文案用 `fallback_error` 本身
+   （后端 Task 9 已经写进去：`"模型判定失败，本条按规则匹配得出"`）。
+2. **告警文案改准**：括号里的「超预算」改成「模型调用失败或超预算」
+   —— 原来的括号对**结构化降级**与**证据抽取降级**是错的（那两个不是超预算）；
+   而「模型调用失败」对三处降级都成立（结构化、证据抽取、逐项判定都是模型调用）。
+   「受影响的条目已单独标注」这半句**只有在真有被标记的条目时才说** ——
+   前端能自己判断（`judgements.some(j => j.search_trace?.fallback_error)`）。
+   没有被标记的条目时说「本次部分结论基于规则匹配（模型调用失败或超预算）。」
+3. **前端这一层没有单元测试**（jsdom 不加载 SFC 的 `<style>`，
+   而这个仓库的前端测试目前只覆盖 utils 一类）——
+   所以这条**只能靠 Task 11 的真机验收**：造一份带兜底条的报告，
+   在真浏览器里确认「降级」标记真的出现、告警文案也真的按有无标记分别显示。
 
 ## Task 10: `high_cost` 的评分不写缓存（PRD §性能与成本）
 
@@ -4238,6 +4311,9 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 - [ ] `cd frontend && npx vue-tsc --noEmit` → 0 错
 - [ ] `cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/live_run.py` → 跑通，调用次数 < 60，耗时 < 90 秒
 - [ ] e2e（桩模型路径）→ 报告能出来，分数不为空
+- [ ] **真机看降级标记**：造一份带兜底条的报告（模型桩返回失败），
+      报告页那条判定下面出现「降级」标记；告警文案按「有无被标记的条目」
+      分别显示。jsdom 测不出来 —— 只能真浏览器看。
 - [ ] `cd frontend && UI_LIVE=1 node exp/verify_ui.mjs` → 无报错
 - [ ] **真机视觉验收（jsdom 测不出来的）**：报告页里那条 `judge-reason`
       的多行文本（模型推理 + 系统摘要）**必须真的分行显示**。
