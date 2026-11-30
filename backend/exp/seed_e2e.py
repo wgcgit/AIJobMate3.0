@@ -33,6 +33,7 @@ from app.db.database import SessionLocal  # noqa: E402
 from app.core.security import get_password_hash  # noqa: E402
 from app.models.job import Job  # noqa: E402
 from app.models.snapshot import JobSnapshot  # noqa: E402
+from app.models.tag import TagCandidatePool  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.analysis import run_analysis  # noqa: E402
 from app.services.persistence import persist_analysis  # noqa: E402
@@ -51,6 +52,13 @@ RESUME_NAME = "E2E 冒烟 · 张工-后端工程师"
 
 #: ⚠️ **故意多建的那条 JD** ✓ ✓ —— 名字要一眼看出是「故意的」✓ ✓
 ID_DRIFT_JOB_NAME = "E2E 冒烟 · （故意的）多一条 JD，用来错开 id 空间"
+
+#: ⚠️ **两个待审候选词** ✓ ✓ —— 词表治理的写操作要有东西可点 ✓ ✓
+#: 一个给「通过」用 ✓ ✓、一个给「驳回」用 ✓ ✓ → **各一个** ✓ ✓
+#: （用**两个不同的词** ✓ ✓ → 不然一条被改成 approved 之后 ✓ ✗
+#:   另一条用例就找不到它了 ✓ ✗ → **两条用例会互相踩** ✓ ✗）
+CANDIDATE_FOR_APPROVE = "E2E候选词甲"
+CANDIDATE_FOR_REJECT = "E2E候选词乙"
 
 
 def ensure_user(db) -> User:
@@ -121,6 +129,48 @@ def ensure_id_drift(db, user) -> int:
     return created
 
 
+def ensure_candidates(db, user) -> dict:
+    """造**两个待审候选词** ✓ ✓ —— 词表治理的写操作要有东西可点 ✓ ✓
+
+    ## 为什么必须是「待审」✓ ✓
+
+    候选池页面默认只看 `status=pending` ✓ ✓
+    → 候选不是 pending ✓ ✗ → **页面里看不见** ✓ ✗ → 用例没法点 ✓ ✗
+
+    ## 为什么每个词**只造一条** ✓ ✓
+
+    approve / reject **都只改状态** ✓ ✓ → **同一个词点两次** ✓ ✗
+    → 第二次就**找不到它了** ✓ ✗ → **两条用例会互相踩** ✓ ✗
+    → 所以**两个不同的词** ✓ ✓ → **互不干扰** ✓ ✓
+
+    ⚠️ **这依赖 e2e 用自己的库** ✓ ✓ —— 库每次重建 ✓ ✓
+    → 所以这里**清掉重名的那几条** ✓ ✓ → **每次都是干净的两条** ✓ ✓
+
+    ⚠️ **只有快档会调它** ✓ ✓ —— 由 `E2E_SEED_CANDIDATES=1` 控制 ✓ ✓
+    → @live 档跑在**开发库**上 ✓ ✗ → 不该往那儿塞候选 ✓ ✓
+    """
+    out = {}
+    for key, name in (
+        ("approve", CANDIDATE_FOR_APPROVE),
+        ("reject", CANDIDATE_FOR_REJECT),
+    ):
+        db.query(TagCandidatePool).filter(
+            TagCandidatePool.tag_name == name
+        ).delete()
+        c = TagCandidatePool(
+            tag_name=name,
+            tag_desc=f"E2E 冒烟 · 用来测「{key}」的候选词",
+            category="E2E",
+            source_type="jd",
+            status="pending",
+        )
+        db.add(c)
+        db.flush()
+        out[key] = c.id
+    db.commit()
+    return out
+
+
 def main() -> int:
     db = SessionLocal()
     try:
@@ -159,6 +209,14 @@ def main() -> int:
         # → 如果**先**错开再落库 ✓ ✗ → 差值被**填平** ✓ ✗ → 又变成**假绿** ✓ ✗
         ensure_id_drift(db, user)
 
+        # ⚠️ **候选词只给「快档」种** ✓ ✓ —— 开关控制 ✓ ✓
+        # → @live 档跑在**开发库**上 ✓ ✗（那边没有 e2e 专用库 ✓ ✓）
+        # → 候选词**用不上** ✓ ✓（live spec 不测写操作 ✓ ✓）
+        # → 不种的话**开发库会多两条待审候选** ✓ ✗ → **污染** ✓ ✗
+        candidates = {}
+        if os.environ.get("E2E_SEED_CANDIDATES") == "1":
+            candidates = ensure_candidates(db, user)
+
         # ⚠️ **报告页的 URL id 是 `job_snapshot_id`** ✓ ✓ —— **不是 `report_id`** ✓ ✗
         # → 后端 `get_report` 按 `ReportSnapshot.job_snapshot_id == job_id` 查 ✓ ✓
         # → 列表接口给的 `job_id` 字段**就是它** ✓ ✓（`job_id=r.job_snapshot_id or 0` ✓ ✓）
@@ -186,6 +244,12 @@ def main() -> int:
             "job_id": job_id,
             "score": result.aggregate.score,
             "coverage": result.aggregate.coverage,
+            # ⚠️ **候选词的 id** ✓ ✓ —— 词表治理的写操作用例要用 ✓ ✓
+            # → 没开开关时是 `null` ✓ ✓ → 那两条用例会**明确报错** ✓ ✓（而不是莫名其妙地失败 ✓ ✗）
+            "candidate_for_approve": candidates.get("approve"),
+            "candidate_for_reject": candidates.get("reject"),
+            "candidate_name_for_approve": CANDIDATE_FOR_APPROVE,
+            "candidate_name_for_reject": CANDIDATE_FOR_REJECT,
         }
         # ⚠️ **只往 stdout 打这一行 JSON** ✓ ✓ —— 别的输出走 stderr ✓ ✓
         # → 调用方好解析 ✓ ✓（人读也读得懂 ✓ ✓）

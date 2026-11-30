@@ -56,6 +56,80 @@ export const BACKEND_PORT = 8011
 export const FRONTEND_PORT = 3110
 export const BASE_URL = `http://localhost:${FRONTEND_PORT}`
 
+/**
+ * ⚠️ **e2e 用自己的库** ✓ ✓ —— `AIJM_V31_E2E` ✓ ✓
+ *
+ * ## 为什么 ✓ ✓
+ *
+ * **词表治理页有写操作** ✓ ✓ ——「通过」把候选词**合并进标准标签的同义词表** ✓ ✓
+ * → 那是**改标准词表**的活 ✓ ✗
+ * → 跑在**开发库**上 → **开发库的词表被污染** ✓ ✗
+ * → 而且 approve 是**合并**（加同义词 ✓ ✓）→ **删不干净** ✓ ✗ → **不可回滚** ✓ ✗。
+ *
+ * → 所以 e2e **必须有自己的库** ✓ ✓ → 开发库**一个字都不动** ✓ ✓
+ * → **CI 本来就是全新库** ✓ ✓ → CI 里**直接就能跑** ✓ ✓。
+ *
+ * ## 库名从哪来 ✓ ✓
+ *
+ * ⚠️ **不写死连接串** ✓ ✗ —— 本机 MySQL 的密码跟 CI 不一样 ✓ ✗
+ * → 所以**从现役的 `DATABASE_URL` 换库名** ✓ ✓
+ * → 来源优先级 ✓ ✓：
+ * 1. `process.env.DATABASE_URL` ✓ ✓ —— **CI 走这条** ✓ ✓（workflow 里设了 ✓ ✓）
+ * 2. `backend/.env` 里的 ✓ ✓ —— 本机走这条 ✓ ✓
+ * 3. 兜底默认值 ✓ ✓
+ */
+const E2E_DB_NAME = process.env.E2E_DB_NAME ?? 'AIJM_V31_E2E'
+
+function resolveDatabaseUrl(): string {
+  const fromEnv = process.env.DATABASE_URL
+  if (fromEnv) return swapDbName(fromEnv, E2E_DB_NAME)
+
+  // 本机：backend/.env ✓ ✓
+  try {
+    const dotenv = require('fs').readFileSync(
+      path.join(BACKEND, '.env'), 'utf8'
+    ) as string
+    const line = dotenv
+      .split(/\r?\n/)
+      .find(l => l.trim().startsWith('DATABASE_URL='))
+    if (line) {
+      const url = line.trim().slice('DATABASE_URL='.length).replace(/^["']|["']$/g, '')
+      return swapDbName(url, E2E_DB_NAME)
+    }
+  } catch {
+    // 没有 .env —— 兜底 ✓ ✓
+  }
+  return `mysql+pymysql://root:@127.0.0.1:3306/${E2E_DB_NAME}`
+}
+
+/** 只换库名，不动主机/端口/用户/密码 ✓ ✓ */
+function swapDbName(url: string, dbName: string): string {
+  const at = url.lastIndexOf('/')
+  if (at < 0) return url
+  return `${url.slice(0, at + 1)}${dbName}`
+}
+
+const E2E_DATABASE_URL = resolveDatabaseUrl()
+
+/**
+ * ⚠️ **把它写回 `process.env`** ✓ ✓ —— **globalSetup 也需要它** ✓ ✓
+ *
+ * → `globalSetup` 跑在 **Playwright 主进程**里 ✓ ✓ → 同一个 `process.env` ✓ ✓
+ * → 而 `webServer.env` **只**作用于 webServer 子进程 ✓ ✗ → **globalSetup 拿不到** ✓ ✗
+ * → 种子脚本 `seed_e2e.py` 要写库 ✓ ✓ → 它**必须**指到 e2e 那个库 ✓ ✓
+ * → 不然它会**写进开发库** ✓ ✗ → **污染开发数据** ✓ ✗。
+ */
+process.env.DATABASE_URL = E2E_DATABASE_URL
+
+/**
+ * ⚠️ **候选词只给快档种** ✓ ✓ —— 开关 ✓ ✓
+ *
+ * → 快档跑在 **e2e 专用库**上 ✓ ✓ → 种了**不污染开发库** ✓ ✓
+ * → @live 档跑在**开发库**上 ✓ ✗ → **不种** ✓ ✓
+ * → （`playwright.live.config.ts` 里**不设**这个变量 ✓ ✓ → 默认不种 ✓ ✓）
+ */
+process.env.E2E_SEED_CANDIDATES = '1'
+
 export default defineConfig({
   testDir: './e2e',
   // ⚠️ **live 那档不在这里跑** ✓ ✓ —— 它要真模型 ✓ ✗ → 另一个配置 ✓ ✓
@@ -95,13 +169,19 @@ export default defineConfig({
       stderr: 'pipe'
     },
     {
-      // ---- 后端（指着桩模型）----
-      command: `"${PYTHON}" -m uvicorn app.main:app --port ${BACKEND_PORT}`,
+      // ---- 后端（指着桩模型 + 自己的库）----
+      //
+      // ⚠️ **先建库再起服务** ✓ ✓ —— `prepare_e2e_db` **删库 + 重建** ✓ ✓
+      // → 每次 e2e 都是**确定的状态** ✓ ✓ → 词表断言**能写死** ✓ ✓
+      // → 约 6 秒 ✓ ✓（实测 ✓ ✓）→ 比重灌词表便宜 ✓ ✓
+      command: `"${PYTHON}" exp/prepare_e2e_db.py && "${PYTHON}" -m uvicorn app.main:app --port ${BACKEND_PORT}`,
       cwd: BACKEND,
       url: `http://127.0.0.1:${BACKEND_PORT}/health`,
       reuseExistingServer: false,
-      timeout: 60_000,
+      timeout: 120_000,
       env: {
+        // ⚠️ **e2e 专用库** ✓ ✓ —— 开发库一个字都不动 ✓ ✓
+        DATABASE_URL: E2E_DATABASE_URL,
         OPENAI_BASE_URL: `http://127.0.0.1:${STUB_PORT}/v1`,
         // ⚠️ **key 随便给** ✓ ✓ —— 请求根本不发到真模型 ✓ ✓
         OPENAI_API_KEY: 'stub-key',

@@ -4,6 +4,17 @@
       <!-- 标准标签浏览 -->
       <n-tab-pane name="tags" tab="标准标签">
         <n-card :bordered="false">
+          <!--
+            ⚠️ **`#header` 必须有** ✓ ✓ —— naive-ui 的 `header-extra` **只**在
+            「卡片有 header」的时候才渲染 ✓ ✓
+            → 只写 `#header-extra` **不写** `#header` ✓ ✗
+            → 下面这个筛选条**从来没出现过** ✓ ✗（从上线起就是这样 ✓ ✗）
+            → **搜索框、岗位族筛选、查询按钮全是死的** ✓ ✗
+            → e2e 跑词表治理的写操作时**撞见的** ✓ ✓
+          -->
+          <template #header>
+            <span>标准标签</span>
+          </template>
           <template #header-extra>
             <n-space size="small" align="center">
               <n-select

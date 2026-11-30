@@ -35,6 +35,11 @@ export interface SeedData {
   job_id: number
   score: number
   coverage: number
+  // ⚠️ **候选词的 id** ✓ ✓ —— 词表治理的写操作用例要用 ✓ ✓
+  candidate_for_approve: number
+  candidate_for_reject: number
+  candidate_name_for_approve: string
+  candidate_name_for_reject: string
 }
 
 export default function globalSetup(): void {
