@@ -516,20 +516,98 @@ class TestZeroHitsButRetrievedEvidence:
         assert out.missing == "简历中未找到相关描述"
 
 
+class TestPurePathZeroHitsCopy:
+    """I-5 —— 纯计算路径「命中 0 项」的文案与缺失点写反了。
+
+    场景：一条门槛要求，简历写「参与高并发架构的容量规划」——
+    证据命中的是**门槛信号**（在 `effective_signals` 里，
+    但既不在 aspects 也不在 identity）→ 命中数 n=0。
+
+    纯计算路径此前落回 `_build_reason` 的「命中 ≤1 项」那一支：
+    理由「有相关经历，但只命中 0 项信号，证据不足」——
+    读来像「系统什么都没找到」；
+    缺失点「缺少第二个证据信号」—— 事实是一个都没算数，与事实相反。
+
+    模型路径同一情形走 `_rejected_note`
+    （「检索范围内找到 N 条相关经历，但都不足以证明本条要求」）——
+    **同一个逻辑结果，两种文案**，而纯计算路径是 V3.1 已上线路径。
+    """
+
+    @staticmethod
+    def _req_zero_hit():
+        return StructuredRequirement(
+            req_code="R01", text="具备高并发架构的容量规划经验",
+            level="must", paragraph="要求段", wording="必须", count=1,
+            signals=[], is_gate=True,
+            gate_rule={"required_signals": ["高并发架构的容量规划"],
+                       "negative_signals": []},
+            capability="分布式系统设计", rubric={},
+            # 门槛信号既不是细项也不是身份写法 → 命中数 0
+            search_trace={"counting_groups": {"aspects": ["接口开发"],
+                                              "identity": ["分布式系统设计"]}},
+        )
+
+    @staticmethod
+    def _ev_gate_hit():
+        return _ev(quote="参与高并发架构的容量规划")
+
+    def test_the_case_is_really_zero_hits(self):
+        """前提：这条确实是「检索到了、但一项都没算数」。"""
+        out = judge_requirement(self._req_zero_hit(), [self._ev_gate_hit()])
+        assert out.hit_signal_count == 0
+        assert out.state == "部分满足"
+        assert out.score == 1
+
+    def test_the_reason_says_the_evidence_was_found_but_did_not_count(self):
+        out = judge_requirement(self._req_zero_hit(), [self._ev_gate_hit()])
+        assert "只命中 0 项信号" not in out.reason
+        assert "证据不足" not in out.reason
+        assert "检索范围内找到 1 条相关经历" in out.reason
+        assert "都不足以证明本条要求" in out.reason
+
+    def test_the_missing_point_is_not_the_second_signal(self):
+        """「缺少第二个证据信号」是在说「已经有一个、缺第二个」——
+        事实是「一个都没算数」。"""
+        out = judge_requirement(self._req_zero_hit(), [self._ev_gate_hit()])
+        assert "缺少第二个证据信号" not in out.missing
+        assert out.missing == "缺少能直接证明本条要求的相关描述"
+
+    def test_the_pure_path_uses_the_same_sentence_as_the_model_path(self):
+        """**同一句话只有一份** —— 两条路径共用 `_rejected_note`。
+
+        纯计算路径此前落不到这一支（`compose_reason` 的 n==0 分支
+        要求 `rejected_count or accepted_count` 非零，纯计算路径不传），
+        于是同一件事长出两种说法。
+        """
+        pure = judge_requirement(self._req_zero_hit(), [self._ev_gate_hit()])
+        model = compose_reason("部分满足", 1, "", 0, rejected_count=1)
+        assert pure.reason == model
+
+    def test_one_hit_keeps_its_own_copy(self):
+        """**不许连坐** —— 命中 1 项还是「只命中 1 项信号，证据不足」。"""
+        req = StructuredRequirement(
+            req_code="R01", text="熟悉 Java 开发", level="core",
+            paragraph="要求段", wording="优先", count=1,
+            signals=["Java"], rubric={},
+            search_trace={"counting_groups": {"aspects": ["Java"],
+                                              "identity": []}},
+        )
+        out = judge_requirement(req, [_ev(quote="使用 Java 开发订单系统")])
+        assert out.hit_signal_count == 1
+        assert "只命中 1 项信号" in out.reason
+        assert out.missing == "缺少第二个证据信号"
+
+
 # ---------------------------------------------------------------- 候选集
 
 class TestCandidateSet:
     """候选集 = 严格命中 ∪ 词面相似 Top-K。
 
     **为什么要有相似召回**
-    信号是词表派生的复合短语（「Java开发」），
-    简历写的是「使用 Java 与 Spring Boot 搭建下单链路」——
-    严格匹配一个都命中不了，那条要求直接判未证明，模型连看都没机会看。
-
-    注：判定层的信号匹配早就是词项级的（见 `TestSignalMatching`），
-    「Java开发」这类复合信号现在能被严格匹配捞到。
-    所以下面「严格命中为空」的场景用的是**信号词项与证据毫无重叠**的要求，
-    这才是相似召回真正要救的缺口。
+    判定层的信号匹配是**词项级**的（见 `TestSignalMatching`）：
+    信号 `Java开发` 里的词项 `java` 落在简历里就能被严格匹配捞到。
+    相似召回真正要救的缺口是：**信号词项与证据毫无重叠，
+    但要求（能力名，没有能力名时是要求原文）与证据有字面重叠**。
     """
 
     def test_strict_hit_goes_to_strict(self):
@@ -631,6 +709,21 @@ class TestEffectiveSignals:
                    gate_rule={"required_signals": ["Java", "本科"]})
         sigs = effective_signals(req)
         assert len(sigs) == len(set(sigs))
+
+    def test_the_capability_is_not_duplicated_when_it_is_already_a_signal(self):
+        """能力名已经在信号集里时**不许再追加一份**（台账 #11）。
+
+        多一份同样的信号，命中数就可能被数成两项 ——
+        这条去重动的是 PRD 冻结的纯计算路径，得钉住。
+        """
+        req = _req(signals=["Java", "Spring"], capability="Java")
+        assert effective_signals(req) == ["Java", "Spring"]
+
+    def test_the_first_occurrence_wins_and_the_order_is_kept(self):
+        """去重是「保留第一次出现」，顺序不动（台账 #11）。"""
+        req = _req(signals=["Java", "Spring", "Java"], is_gate=True,
+                   gate_rule={"required_signals": ["Spring", "本科"]})
+        assert effective_signals(req) == ["Java", "Spring", "本科"]
 
 
 # ---------------------------------------------------------------- 不变量

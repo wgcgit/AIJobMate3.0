@@ -252,6 +252,21 @@ class AggregateResult:
     judged_codes: List[str] = field(default_factory=list)
 
 
+def _is_unmentioned_gate(result: JudgementResult) -> bool:
+    """这条是不是「门槛未提及」。
+
+    **门槛三态与聚合必须用同一个判据** —— 门槛统计那边把
+    `gate_state` 缺省当成「未提及」（`gs = r.gate_state or "未提及"`），
+    聚合这边也必须这么判，否则两处对同一条给出相反的结论。
+
+    门槛项没判出状态（`gate_state` 为空）时按「未提及」处理 ——
+    门槛三态是穷尽的，「没判出来」就是「没提到」。
+    """
+    if not result.is_gate:
+        return False
+    return (result.gate_state or "未提及") == "未提及"
+
+
 def aggregate(
     results: List[JudgementResult],
     weights: List[float],
@@ -266,6 +281,16 @@ def aggregate(
     J = 已判定的项（含 s=1 计入分母、贡献 0）。
     「简历未证明」的项完全不进 J，只影响覆盖度。
     门槛「未提及」的项计入全量分母，但不进入分子。
+
+    **门槛「未提及」的项不进 J**（PRD §聚合与护栏第 1 条）。
+
+    「未提及」的含义是「简历里没找到任何相关证据、无法确认是否满足」——
+    这种项进分子，等于系统一边说「没找到证据」，一边拿它当分。
+    报告顶部写着「1 项硬性条件未提及」，证据矩阵里那条却是「满足 4 分」，
+    **同一页两处自相矛盾**。
+
+    ⚠️ 分母是**全量权重**（`total_weight`），分母不许动 ——
+    未提及项的权重照样在分母里，它压的是覆盖度。
     """
     total_weight = sum(weights)
     if total_weight <= 0 or not results:
@@ -276,7 +301,10 @@ def aggregate(
             must_weight_ratio=0.0,
         )
 
-    judged_idx = [i for i, r in enumerate(results) if r.state != "简历未证明"]
+    judged_idx = [
+        i for i, r in enumerate(results)
+        if r.state != "简历未证明" and not _is_unmentioned_gate(r)
+    ]
     judged_weight = sum(weights[i] for i in judged_idx)
 
     coverage = judged_weight / total_weight if total_weight > 0 else 0.0

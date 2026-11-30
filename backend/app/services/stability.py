@@ -39,6 +39,7 @@
 """
 
 import random
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
@@ -59,6 +60,20 @@ RoundJudgeFn = Callable[
 # 采样次数
 SAMPLES_BASE = 3
 SAMPLES_EXTENDED = 5
+
+# **采样轮的并发度 —— 上限 2。**
+#
+# 只并行「扰动轮」（第 2..n 轮）：它们互不依赖。
+# 第 1 轮是基线（`use_base=True` → 零模型调用），必须先跑完；
+# 「边界加采」那一段依赖中位数（要不要加采由中位数决定），必须留串行。
+#
+# ⚠️ **上限是 2，不是 8** —— 逐项判定阶段才是 8 路并发。
+# 这把 key 与另外两个项目共用，在飞请求上去了就是别人的限流。
+# 「同一时刻在飞 2 个请求」是控制器给的口径（终审 I-7）。
+#
+# **并行只改「怎么调度」，不改「算什么」** ——
+# 每一轮的输入（seed、扰动）完全独立，中位数逐位相同（有用例钉住）。
+SAMPLING_PARALLEL_WORKERS = 2
 
 # 极差阈值：超过即判低稳定（PRD §稳定性第 3 条）
 RANGE_THRESHOLD = 8.0
@@ -93,6 +108,14 @@ class StabilityReport:
 class _Sample:
     """一次采样的结果"""
     scores: Dict[str, int] = field(default_factory=dict)   # req_code → s
+    # **这一轮算出来的完整判定结果**（req_code → outcome）。
+    #
+    # 中位数只告诉我们「采用哪个分数」，不告诉我们「那一份判定长什么样」——
+    # 理由、缺失点、命中口径、引用都住在 outcome 里。
+    # 采样轮换了分数却留着基线轮的文案，是终审 I-3 说的那个洞。
+    #
+    # 基线轮复用基线分数、不重算 → 那一轮**没有** outcome（这里是空的）。
+    outcomes: Dict[str, JudgementOutcome] = field(default_factory=dict)
 
 
 def select_sampled_codes(
@@ -184,6 +207,7 @@ def sample_once(
     eligible: Optional[set] = None if sampled_codes is None else set(sampled_codes)
 
     out: Dict[str, int] = {}
+    outcomes: Dict[str, JudgementOutcome] = {}
     for r in requirements:
         # 1. 基线分数优先 —— 复用就是复用，一次模型调用都不该有
         if base_scores is not None and r.req_code in base_scores:
@@ -203,7 +227,9 @@ def sample_once(
                 anchor_order=anchor_order,
             )
         out[r.req_code] = outcome.score if outcome.score is not None else 0
-    return _Sample(scores=out)
+        # **这一轮的完整判定结果也留着** —— 落中位数时要整套替换（终审 I-3）
+        outcomes[r.req_code] = outcome
+    return _Sample(scores=out, outcomes=outcomes)
 
 
 def _median(values: Sequence[float]) -> float:
@@ -232,6 +258,8 @@ def run_stability(
     band_edge_margin: float = BAND_EDGE_MARGIN,
     base_scores: Optional[Dict[str, int]] = None,
     round_judge_fn: Optional[RoundJudgeFn] = None,
+    parallel_workers: int = SAMPLING_PARALLEL_WORKERS,
+    outcome_sink: Optional[Dict[str, JudgementOutcome]] = None,
 ) -> Tuple[StabilityReport, Dict[str, int]]:
     """跑稳定性采样。
 
@@ -252,6 +280,16 @@ def run_stability(
     只对**被采样的项**调用 —— 成本在那儿；
     其余项走纯计算。
 
+    `parallel_workers` 是**扰动轮的并发度**（默认 2）。
+    并行只改调度，不改算法：每一轮的输入（seed → 扰动）完全独立，
+    合并顺序固定（按 seed 顺序），所以中位数逐位相同。
+    传 1 即退回串行（调试用）。
+
+    `outcome_sink` 给了的话，把**中位数那一轮的完整判定结果**填进去
+    （req_code → `JudgementOutcome`）——
+    调用方据此把落档**整套替换**，而不只是换一个分数（终审 I-3）。
+    取哪一轮：**合并顺序里第一个分数等于中位数的、且算出了完整结果的那一轮**。
+
     返回 (稳定性报告, 实际采用的 s 字典)。
 
     **极差算的是「对外报出的那个分数」的极差**，不是某一轮原始采样的极差：
@@ -271,10 +309,12 @@ def run_stability(
 
     scores_by_code: Dict[str, List[int]] = {}
     samples: List[Dict[str, int]] = []
+    # 每一轮算出来的完整判定结果 —— 与 `samples` **同序**。
+    round_outcomes: List[Dict[str, JudgementOutcome]] = []
 
-    def do_round(seed: int, use_base: bool = False):
+    def do_round(seed: int, use_base: bool = False) -> _Sample:
         """跑一轮采样 —— 判定逻辑只有 `sample_once` 这一份。"""
-        sample = sample_once(
+        return sample_once(
             requirements, evidences, seed,
             required_signals_hit=required_signals_hit,
             # **基线轮不发模型调用** —— 额外调用正好 2×K。
@@ -282,17 +322,39 @@ def run_stability(
             base_scores=base_scores if use_base else None,
             sampled_codes=list(sampled),
         )
+
+    def merge(sample: _Sample) -> None:
+        """把一轮的结果并进累计 —— **顺序固定**（按 seed 顺序）。
+
+        并行只发生在「跑」上，「并」永远是串行且有序的 ——
+        这样中位数与 `item_scores` 的顺序与串行跑时逐位相同。
+        """
         for code, s in sample.scores.items():
             scores_by_code.setdefault(code, []).append(s)
         samples.append(sample.scores)
+        round_outcomes.append(sample.outcomes)
 
     # ---- 第 1 轮：基线采样
     # 有基线分数就用基线（不重算、不调模型），
     # 于是额外调用正好是 2×K —— PRD §成本预算说的「三次采样即额外 2 次」。
     n = base_samples
-    do_round(seed=1000, use_base=base_scores is not None)
-    for k in range(1, n):
-        do_round(seed=1000 + k)
+    merge(do_round(seed=1000, use_base=base_scores is not None))
+
+    # ---- 第 2..n 轮：扰动轮 —— **互不依赖，可以并行**
+    #
+    # 每一轮只依赖自己的 seed（扰动由 seed 决定），
+    # 不依赖别的轮，也不依赖中位数。
+    # 合并仍然按 seed 顺序串行做 → 结果与串行跑时逐位相同。
+    perturb_seeds = [1000 + k for k in range(1, n)]
+    workers = max(1, min(parallel_workers, len(perturb_seeds)))
+    if workers > 1 and len(perturb_seeds) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(do_round, seed) for seed in perturb_seeds]
+            rounds = [f.result() for f in futures]
+    else:
+        rounds = [do_round(seed) for seed in perturb_seeds]
+    for sample in rounds:
+        merge(sample)
 
     def finalize(sample_scores: Dict[str, int]) -> Dict[str, int]:
         """采样项用中位数，其余项用本轮的值"""
@@ -315,17 +377,42 @@ def run_stability(
         return aggregate_fn(finalize(samples[0]))
 
     # ---- 第 2 条：分数距最近档位线小于 3 分 → 加采到五次
+    #
+    # **加采轮必须串行** —— 「要不要加采」由中位数决定，
+    # 而且这里要按顺序把轮次并进去（`item_scores` 的顺序不能乱）。
     extended = False
     if band_enabled and band_thresholds:
         margin = _distance_to_nearest_band(reported_total(), band_thresholds)
         if margin is not None and margin < band_edge_margin:
             extended = True
             for k in range(n, extended_samples):
-                do_round(seed=1000 + k)
+                merge(do_round(seed=1000 + k))
             raw_totals = [aggregate_fn(s) for s in samples]
 
     # ---- 实际采用的分数：采样项取中位数
     adopted = finalize(samples[0])
+
+    # ---- 中位数那一轮的完整判定结果（终审 I-3）
+    #
+    # **只换分数不换文案**是终审点名的洞：状态换成「部分满足 1 分」，
+    # 理由却还是满足档的「命中 2 项信号」，缺失点还是未证明档的
+    # 「简历中未找到相关描述」—— 报告里三处自相矛盾。
+    #
+    # 取哪一轮：**合并顺序里第一个分数等于中位数的、且算出了完整结果的那一轮**。
+    # 基线轮复用基线分数、不重算 → 那一轮没有完整结果；
+    # 中位数若就等于基线分，调用方那边分数没变，也就不需要替换。
+    if outcome_sink is not None:
+        for code, value in adopted.items():
+            if code not in sampled:
+                continue
+            for outcomes in round_outcomes:
+                chosen = outcomes.get(code)
+                if chosen is None:
+                    continue
+                if (chosen.score if chosen.score is not None else 0) != value:
+                    continue
+                outcome_sink[code] = chosen
+                break
 
     # ---- 极差与低稳定判定
     spread = (max(raw_totals) - min(raw_totals)) if raw_totals else 0.0

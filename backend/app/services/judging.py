@@ -229,7 +229,12 @@ def build_candidates(
     严格匹配**能**捞到（词项 `java` 落在信号 `java开发` 里）。
 
     相似召回真正要救的缺口是：**信号词项与证据毫无重叠，
-    但要求原文与证据有重叠**。
+    但要求与证据有字面重叠**。
+
+    ⚠️ 相似召回用的查询串是 **`requirement.capability or requirement.text`**
+    （归一化后取词项），**不是信号全集** ——
+    能力名在信号全集里，但要求原文不在。
+    文档里写「要求原文」时，指的正是这个 `capability or text` 的结果。
 
     相似召回把「差一点」的证据送到模型面前，模型仍然可以否掉它 ——
     候选集不是「放宽标准」，只是「把门开大一点，让模型自己判」。
@@ -294,6 +299,16 @@ def judge_requirement(
     role = (best.evidence.role or "参与") if best else "参与"
     facts = compute_anchors(requirement, accepted, role)
     state, score = apply_anchor_table(facts, required_signals_hit)
+    hit_count = facts.hit_signal_count
+
+    # **候选证据条数** —— 「命中 0 项」时要说的那句「检索范围内找到 N 条，
+    # 但都不足以证明本条要求」里的 N 就是它。
+    #
+    # 纯计算路径此前不传这个数 → `compose_reason` 的 n==0 分支进不去
+    # → 落回「只命中 0 项信号，证据不足」（终审 I-5：与事实相反）。
+    # 命中数不为 0 时这个数用不上（文案走别的分支），传 0 也一样 ——
+    # 但**统一传真实的数**更诚实：轨迹与文案说的是同一件事。
+    n_candidates = len(matched)
 
     outcome = JudgementOutcome(
         req_code=requirement.req_code,
@@ -303,9 +318,11 @@ def judge_requirement(
         # 证据顺序是稳定性采样扰动的对象之一，
         # 引用顺序跟着变正是「顺序敏感」的表现。
         cited_ev=[m.evidence.ev_code for m in matched[:5]],
-        reason=compose_reason(state, score, role, facts.hit_signal_count),
-        missing=build_missing(requirement, state, score, facts.hit_signal_count, role),
-        hit_signal_count=facts.hit_signal_count,
+        reason=compose_reason(state, score, role, hit_count,
+                              rejected_count=n_candidates),
+        missing=build_missing(requirement, state, score, hit_count, role,
+                              rejected_count=n_candidates),
+        hit_signal_count=hit_count,
         search_trace=requirement.search_trace,
         conflict=bool(requirement.conflict),
     )
@@ -329,8 +346,8 @@ def _unproven_outcome(
         req_code=requirement.req_code,
         state="简历未证明",
         score=None,
-        reason="简历中未找到相关描述，可展开查看检索范围",
-        missing="简历中未找到相关描述",
+        reason=UNPROVEN_REASON,
+        missing=UNPROVEN_MISSING,
         hit_signal_count=0,
         search_trace=requirement.search_trace,
         conflict=bool(requirement.conflict),
@@ -469,21 +486,50 @@ def _negated_by_prefix(haystack: str, needle: str) -> bool:
         start = idx + 1
 
 
+# 「简历未证明」的固定文案 —— **只有一份**（终审 M-9）。
+#
+# 这两句以前散在 5 处（`_unproven_outcome` 的 reason/missing、
+# `_build_reason` 的未证明分支、`compose_reason` 的底、
+# `build_missing` 的未证明分支）——
+# PRD 改一次文案要改五处，必漂。收成两个常量。
+UNPROVEN_REASON = "简历中未找到相关描述，可展开查看检索范围"
+UNPROVEN_MISSING = "简历中未找到相关描述"
+
+# 「命中 0 项」的缺失点 —— **只有一份**。
+#
+# 「缺少第二个证据信号」是在说「已经有一个、缺第二个」——
+# 事实是「一个都没算数」。命中 0 项与命中 1 项是**两件事**，
+# 文案必须分开（终审 I-5 / 拍板 5）。
+MISSING_ZERO_HITS = "缺少能直接证明本条要求的相关描述"
+
+
 def _build_reason(
     state: str, score: Optional[int], role: str, hit_count: int,
+    rejected_count: int = 0, accepted_count: int = 0,
 ) -> str:
     """锚定表的摘要 —— 一句话说明为什么落到这一档。
 
     文案必须符合 PRD §文案规范。
     """
     if state == "简历未证明":
-        return "简历中未找到相关描述，可展开查看检索范围"
+        return UNPROVEN_REASON
     if state == "满足":
         if score == 5:
             return f"有明确证据支持：{role}且有量化成果，命中 {hit_count} 项信号"
         return f"有明确证据支持：{role}，命中 {hit_count} 项信号"
     # 部分满足
-    if hit_count <= 1:
+    if hit_count == 0:
+        # **命中 0 项** —— 检索找到了候选证据，但一条都没算数。
+        #
+        # 与「命中 1 项」必须分开说（终审 I-5）：
+        # 前者是「找到了，都没算数」，后者是「有，但只中了一个」。
+        # 写「只命中 0 项信号，证据不足」读来像「系统什么都没找到」，
+        # 与事实相反 —— 纯计算路径此前就落在这里。
+        #
+        # **与模型路径共用同一份文案**（`_rejected_note`）——
+        # 抄第二份就是 Task 12 的 M1 刚踩过的坑。
+        return _rejected_note(rejected_count, accepted_count)
+    if hit_count == 1:
         return f"有相关经历，但只命中 {hit_count} 项信号，证据不足"
     if role == "旁观":
         return "有相关经历，但以旁观角色接触，缺少主导或参与的动作证据"
@@ -547,20 +593,20 @@ def compose_reason(
     那句话在用户读来是「系统没找到」，而事实是「找到了，都没算数」——
     两件事。文案与事实打架，用户只会觉得系统坏了。
     这种情形用 `_rejected_note` 那句（与未证明分支共用一份，不抄第二份）。
+    **那条分支在 `_build_reason` 里** —— 纯计算路径与模型路径都从那里走，
+    两条路径同一件事、同一句话。
 
     `rejected_count` 是**被模型否决的候选数**，`accepted_count` 是
     **被模型采纳的候选数** —— 两个数分开，文案才说得准
     （Task 12 修复轮 M1：数字与措辞不许自相矛盾）。
     """
     if state == "简历未证明":
-        base = "简历中未找到相关描述，可展开查看检索范围"
+        base = UNPROVEN_REASON
         if rejected_count:
             base += "\n" + _rejected_note(rejected_count, accepted_count)
         return base
-    if state == "部分满足" and hit_count == 0 and (rejected_count or accepted_count):
-        summary = _rejected_note(rejected_count, accepted_count)
-    else:
-        summary = _build_reason(state, score, role, hit_count)
+    summary = _build_reason(
+        state, score, role, hit_count, rejected_count, accepted_count)
     if model_reasoning:
         # **模型那段加标签。** 没有标签时，用户在同一段里读到
         # 「简历里主导过 Java」与「证据不足」这样的两句打架的话，
@@ -588,6 +634,11 @@ def _rejected_note(rejected_count: int, accepted_count: int = 0) -> str:
             f"其中被采纳的 {accepted_count} 条未产生命中项，"
             f"其余 {rejected_count} 条不足以证明本条要求"
         )
+    if not rejected_count:
+        # **一条都没检索到** —— 这不该走到「部分满足」分支
+        # （真走到了，说明上游把「检索为空」写成了「命中 0 项」）。
+        # 不编一个「找到 0 条」出来 —— 那句话读着像系统坏了。
+        return "有相关经历，但都不足以证明本条要求"
     return f"检索范围内找到 {rejected_count} 条相关经历，但都不足以证明本条要求"
 
 
@@ -613,14 +664,16 @@ def build_missing(
     那是在说「已经有一个、缺第二个」，事实是「一个都没算数」。
     """
     if state == "简历未证明":
-        return "简历中未找到相关描述"
+        return UNPROVEN_MISSING
     if state == "满足":
         if score == 5:
             return ""
         return "缺少可量化的成果或达标的规模证明"
     if state == "部分满足":
-        if hit_count == 0 and (rejected_count or accepted_count):
-            return "缺少能直接证明本条要求的相关描述"
+        if hit_count == 0:
+            # **命中 0 项** —— 「一个都没算数」，不是「缺第二个」。
+            # 缺失点这一句**只有一份**（与模型路径共用）。
+            return MISSING_ZERO_HITS
         if hit_count <= 1:
             return "缺少第二个证据信号"
         if role == "旁观":

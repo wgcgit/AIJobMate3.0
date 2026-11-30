@@ -250,3 +250,36 @@ class TestLocationlessItemsAreNotRendered:
         )
         assert len(r.gate_items) == 1, "门槛项被一起滤掉了 —— 用户看不到是哪一条不通过"
         assert r.gate_conclusion == "不可投", "门槛结论被「不展示」改掉了"
+
+
+class TestGateItemCarriesTheSearchTrace:
+    """I-6 —— 门槛项也要带检索轨迹。
+
+    PRD §报告承诺「可展开查看检索范围」——
+    判定项早就有轨迹，门槛项没有 → 用户点开「不可投」那条，
+    **看不到这条到底检索了什么**。
+
+    ⚠️ **后端只负责传，不负责筛** ——
+    `search_trace` 里混着模型原文（`model_reasoning_raw`），
+    筛选是前端白名单的事（`frontend/src/components/searchTrace.ts`）。
+    """
+
+    def test_gate_item_carries_the_search_trace(self):
+        trace = {"query": "本科 学历", "total_in_table": 340}
+        r = build_report_response(
+            _report(),
+            [_req(gate_rule={"bypassable": False})],
+            [_judgement(gate_state="未提及", search_trace=trace)],
+            [], 42,
+        )
+        assert len(r.gate_items) == 1
+        assert r.gate_items[0].search_trace == trace
+
+    def test_gate_item_without_a_trace_is_none(self):
+        r = build_report_response(
+            _report(),
+            [_req(gate_rule={"bypassable": False})],
+            [_judgement(gate_state="通过", search_trace=None)],
+            [], 42,
+        )
+        assert r.gate_items[0].search_trace is None

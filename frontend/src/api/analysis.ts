@@ -120,6 +120,11 @@ export interface GateItem {
   reason?: string | null
   conflict_quote?: string | null
   bypassable?: boolean | null
+  /**
+   * 检索轨迹 —— PRD §报告「可展开查看检索范围」。
+   * ⚠️ 里面混着模型原文，**只渲染白名单字段**（见 `@/components/searchTrace.ts`）。
+   */
+  search_trace?: Record<string, any> | null
 }
 
 export interface HighlightItem {

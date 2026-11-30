@@ -112,6 +112,15 @@ class GateItem(BaseModel):
     reason: Optional[str] = None
     conflict_quote: Optional[str] = None
     bypassable: Optional[bool] = None
+    # **检索轨迹** —— PRD §报告：「可展开查看检索范围」。
+    #
+    # 判定项早就有这个字段了，门槛项没有 → 用户点开「不可投」那条，
+    # **看不到这条到底检索了什么**（PRD 的承诺落空了一半）。
+    #
+    # ⚠️ **里面混着模型原文**（`model_reasoning_raw`）与
+    # `accepted_detail[].why` —— **前端只渲染白名单里的字段**，
+    # 不许整个渲染出来（`app/schemas` 只负责传，不负责筛）。
+    search_trace: Optional[Dict[str, Any]] = None
 
 
 class HighlightItem(BaseModel):

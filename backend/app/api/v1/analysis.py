@@ -670,6 +670,10 @@ def build_report_response(
                 reason=j.gate_reason,
                 conflict_quote=(cited[0].raw_quote if (j.gate_state == "不通过" and cited) else None),
                 bypassable=r.gate_rule.get("bypassable"),
+                # **检索轨迹也带上** —— PRD §报告承诺「可展开查看检索范围」，
+                # 门槛项同样要看得到它检索了什么。
+                # ⚠️ 前端只渲染白名单字段（模型原文不进前端渲染）。
+                search_trace=j.search_trace,
             ))
 
     # 高亮点：满分项

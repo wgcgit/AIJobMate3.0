@@ -72,12 +72,14 @@ mysql数据库」四种身份写法 —— 一起数就是 9 项独立命中，
 （`search_trace[COUNTING_GROUPS_KEY]`），落库白拿（`search_trace`
 本来就是 JSON 列），判定层读它不用新开依赖。
 读不到分组时（老数据、没对齐过的要求）退回旧口径（命中数 = |命中|），
-**不许崩、不许静默算成 0**。
+**不许崩、不许静默算成 0** —— 但**必须留痕**：
+「本次按哪一套口径数」写进检索轨迹（`mark_counting_basis`），
+否则「词表有没有 seed，出来的分数不一样」这件事没人查得到。
 """
 
 import re
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
@@ -87,6 +89,19 @@ from app.services.vocabulary import normalize_for_match
 
 # 计数分组在 `search_trace` 里的键名 —— 对齐阶段写，判定层读。
 COUNTING_GROUPS_KEY = "counting_groups"
+
+# **计数口径的痕迹键** —— 「本次命中数按哪一套算」写进检索轨迹。
+#
+# 读不到分组时会退回旧口径（命中数 = |命中|）。老数据、没对齐过的要求
+# 读不到是正常的，**不许崩**；但也**不许静默** ——
+# 静默的后果是「同一份简历，词表有没有 seed，分数不一样」，
+# 而且没人查得到为什么。
+#
+# 痕迹写在**要求的检索轨迹**里：判定层本来就把 `requirement.search_trace`
+# 抄进判定结果的轨迹，落库也是白拿（JSON 列），报告里也看得见。
+COUNTING_BASIS_KEY = "counting_basis"
+COUNTING_BASIS_VOCAB = "vocab_groups"        # 按词表分组数（细项 / 身份写法）
+COUNTING_BASIS_LEGACY = "legacy_flat_count"  # 读不到分组 → 旧口径（命中数 = |命中|）
 
 # 角色优先级 —— PRD §三态判定：「命中证据按 role 取最高者（主导 > 参与 > 旁观）」
 ROLE_RANK: Dict[str, int] = {"主导": 3, "参与": 2, "旁观": 1}
@@ -162,6 +177,40 @@ def extract_counting_groups(
     return {"aspects": aspects, "identity": identity}
 
 
+def mark_counting_basis(
+    requirement: StructuredRequirement,
+    groups: Optional[Dict[str, List[str]]] = None,
+) -> Dict[str, Any]:
+    """把「本次命中数按哪一套口径算」写进要求的检索轨迹。
+
+    **旧口径兜底不许再静默**（终审 I-1a）。
+
+    读不到计数分组时退回旧口径（命中数 = |命中|）是对的 ——
+    老数据、没对齐过的要求都没有这个键，不能崩，更不能算成 0。
+    但退回旧口径这件事**必须看得见**，否则：
+
+    - 同一份简历，部署的机器跑过 seed 与没跑过 seed，分数不一样，
+      而报告里没有任何地方说明这件事；
+    - 排查「为什么这条是 2 分那条是 4 分」时，没有线索。
+
+    **痕迹写在要求的检索轨迹里** —— 判定层本来就把 `requirement.search_trace`
+    抄进判定结果的轨迹（纯计算路径直接引用，模型路径 `dict(...)` 拷一份），
+    落库是白拿（本来就是 JSON 列），报告里也看得见。
+    写在这里而不是散在两条判定路径里，是因为**口径只有一份**：
+    两条路径都调这一个函数，就不会漂。
+
+    返回写好的轨迹（调用方一般不用拿，但 model_judging 抄轨迹时要用）。
+    """
+    trace = requirement.search_trace
+    if not isinstance(trace, dict):
+        trace = {}
+        requirement.search_trace = trace
+    trace[COUNTING_BASIS_KEY] = (
+        COUNTING_BASIS_VOCAB if groups else COUNTING_BASIS_LEGACY
+    )
+    return trace
+
+
 def count_hit_signals(
     hit_signals: Sequence[str],
     groups: Optional[Dict[str, List[str]]] = None,
@@ -197,6 +246,9 @@ def count_hit_signals(
 
     **没有分组时退回旧口径**（命中数 = |命中|）：
     老数据、没对齐过的要求读不到分组，退回旧口径而不是算成 0。
+    **但退回旧口径这件事会留痕** —— `compute_anchors` 会把
+    「本次按哪套口径数」写进检索轨迹（`mark_counting_basis`），
+    不许静默换口径。
 
     **这是唯一的一份实现。** 纯计算路径（`compute_anchors`）与
     模型路径（`pure_hit_count`）都调它 —— 两边各数一遍就会漂。
@@ -311,6 +363,11 @@ def compute_anchors(
     ]
     is_stale = bool(stale_flags) and all(stale_flags)
 
+    # **计数口径留痕** —— 有分组还是退回旧口径，写进检索轨迹。
+    # 两条判定路径都走 `compute_anchors`，所以痕迹只写一次，不会漂。
+    groups = extract_counting_groups(requirement)
+    mark_counting_basis(requirement, groups)
+
     return AnchorFacts(
         hit_signals=signals,
         role=role,
@@ -321,7 +378,7 @@ def compute_anchors(
         has_quant=has_quant,
         scale_ok=scale_meets(requirement, [item.evidence for item in accepted]),
         # **计数分组随要求带下来** —— 判定层不查库。
-        counting_groups=extract_counting_groups(requirement),
+        counting_groups=groups,
     )
 
 

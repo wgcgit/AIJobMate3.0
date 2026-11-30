@@ -1,5 +1,27 @@
 # 逐项判定独立调模型 —— 实施计划
 
+> ⚠️ **⚠️ 本文件是「历史施工图」，不是规范文档 —— 不要照抄 ⚠️**（终审 M-4）
+>
+> **判定**：**非规范，不要照抄。** 理由：
+>
+> 1. 这是**逐任务的历史工件**（Task 1~12 的施工图）——
+>    里面的参考实现片段**已经与生产代码不同步**：
+>    - `:84-126`、`:321-573` 的 `anchors.py` 骨架**没有** `count_hit_signals`、
+>      没有 `counting_groups`（全文 grep 这两个词 = 0 命中）；
+>      生产实现在 `backend/app/services/anchors.py`。
+>    - `:536` 的 `elif n <= 1:` 生产代码已拆成独立的 `elif n == 0:`（Task 12 的 12-C）。
+>    - `:1023-1030` 的 `effective_signals` docstring 说
+>      「能力名直接出现在证据里也算命中」—— 该兜底**已在 `6f783ed` 删除**（台账 #10）。
+> 2. 下面的 Global Constraints 复述过「两条路径必须同口径」的旧形式 ——
+>    **那句是旧宣称**（终审 M-1）：**口径只有一份**
+>    （共用同一张锚定表、同一个计数函数），
+>    但**命中集合各有来源**（模型报上来的 vs 按词表算出来的）。
+> 3. **规范在哪里**：PRD（`docs/V3.1 PRD：JD 与简历匹配度评分.md`）
+>    + 生产代码 + `docs/V3.1-交付状态.md`。
+>    拿不准的时候以**生产代码**为准，再回头改这份计划。
+>
+> **要照抄的时候**：先比一遍生产代码，别信这里的片段。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 让每条要求的判定都由一次独立的模型调用产出「证据归属 + 推理」，状态与分数仍由 PRD 的五档锚定表说了算。

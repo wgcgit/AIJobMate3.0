@@ -485,6 +485,88 @@ class TestStabilityIntegration:
         for j in result.judgements:
             assert j.state == _state_from_score(j.score)
 
+    # ---- I-3：采样中位数要**整套**接管落档
+
+
+class TestSampledMedianAdoption:
+    """I-3 —— 采样中位数只换分数，文案 / 缺失点 / 命中口径全留在基线轮。
+
+    终审实测（把采样层桩成「所有项中位数 = 1」）产出过这样的报告：
+
+        state=部分满足 score=1
+           reason  : ... | 有明确证据支持：主导且有量化成果，命中 2 项信号   ← 满足档的文案
+           missing :
+        state=部分满足 score=1
+           reason  : ... | 简历中未找到相关描述，可展开查看检索范围          ← 未证明档的文案
+
+    三处同时错。修法：**落中位数时整套重算**，不只改两个字段。
+    """
+
+    @staticmethod
+    def _fake_run_stability(captured):
+        """桩掉采样层：所有项中位数 = 1，并把那一轮的完整结果交回来。"""
+        from app.services.judging import JudgementOutcome
+        from app.services.stability import StabilityReport
+
+        def fake(*args, **kwargs):
+            codes = list(kwargs.get("sampled_codes") or [])
+            captured["codes"] = codes
+            sink = kwargs.get("outcome_sink")
+            if sink is not None:
+                for code in codes:
+                    sink[code] = JudgementOutcome(
+                        req_code=code, state="部分满足", score=1,
+                        reason="检索范围内找到 2 条相关经历，但都不足以证明本条要求",
+                        missing="缺少能直接证明本条要求的相关描述",
+                        hit_signal_count=0,
+                        search_trace={"hits_basis": "命中数按 0 项计"},
+                    )
+            return (StabilityReport(note="桩：所有项中位数 = 1"),
+                    {code: 1 for code in codes})
+        return fake
+
+    def test_the_whole_landing_follows_the_median(self, llm, index, monkeypatch):
+        """分数、状态、理由、缺失点、命中口径 —— **一起换**。"""
+        import app.services.analysis as analysis_mod
+
+        captured = {}
+        monkeypatch.setattr(
+            analysis_mod, "run_stability", self._fake_run_stability(captured))
+
+        result = run_analysis(JD, RESUME, llm, index)
+
+        assert captured["codes"], "采样项不该是空的"
+        by_code = {j.req_code: j for j in result.judgements}
+        for code in captured["codes"]:
+            j = by_code[code]
+            assert j.score == 1
+            assert j.state == "部分满足"
+            # **文案必须跟着换** —— 否则是「部分满足 1 分」配满足档的文案
+            assert "都不足以证明本条要求" in j.reason, j.reason
+            assert "只命中" not in j.reason, j.reason
+            assert j.missing == "缺少能直接证明本条要求的相关描述"
+            # **命中口径必须跟着换** —— 前端显示的「命中口径：…」
+            assert (j.search_trace or {}).get("hits_basis") == "命中数按 0 项计"
+            assert j.hit_signal_count == 0
+
+    def test_the_degradation_marker_survives_the_adoption(self, llm, index, monkeypatch):
+        """**降级标记不许被采样轮的结果冲掉** ——
+        那是编排层写在主判定结果上的（这条是降级判的）。"""
+        import app.services.analysis as analysis_mod
+
+        captured = {}
+        monkeypatch.setattr(
+            analysis_mod, "run_stability", self._fake_run_stability(captured))
+
+        result = run_analysis(JD, RESUME, llm, index)
+
+        by_code = {j.req_code: j for j in result.judgements}
+        for code in captured["codes"]:
+            trace = by_code[code].search_trace or {}
+            # 采样轮的轨迹没有 judge_path / fallback_error，
+            # 主判定路径的那份必须被保留（报告里要看得见降级）
+            assert "judge_path" in trace or "fallback_error" in trace, trace
+
     def test_run_analysis_call_sites_use_keyword_arguments(self):
         """锁住 API 层的调用约定。
 

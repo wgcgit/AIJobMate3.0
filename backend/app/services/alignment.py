@@ -88,6 +88,28 @@ def align_requirements(
         else:
             result.unaligned.append(r.req_code)
             r.signals = _fallback_signals(r)
+            # **空词表分支也要写检索轨迹**（终审 I-1a）。
+            #
+            # 这个分支以前**不写 `search_trace`** → 判定层读不到计数分组
+            # → 静默退回旧口径（命中数 = |命中|）——
+            # 正是 Task 12 花三轮修掉的旧口径。
+            # 后果是「同一份简历，词表有没有 seed，分数不一样」。
+            #
+            # 这里没有 `trace` 对象（压根没跑检索），所以**照着
+            # `SearchTrace.to_dict()` 的形状手写一份**：
+            # 字段名与形状必须一致，前端的「展开查看检索范围」
+            # 与排障时读轨迹的人都在按那套字段读。
+            r.search_trace = {
+                "query": query,
+                "family_filter": family,
+                "total_in_family": 0,
+                "total_in_table": 0,
+                "fallback_used": True,
+                "notes": ["词表未加载（索引为空），本次未执行等价检索 —— "
+                          "计数分组按派生信号兜底生成"],
+                "candidates": [],
+                COUNTING_GROUPS_KEY: _fallback_counting_groups(r),
+            }
 
     return result
 
@@ -153,26 +175,56 @@ def _counting_groups_of(
 
 
 def _fallback_counting_groups(r: StructuredRequirement) -> Dict[str, List[str]]:
-    """挂靠不上时的计数分组 —— 派生信号各自算一项，没有身份组。
+    """挂靠不上时的计数分组 —— 与 `_counting_groups_of` **同构**。
 
-    未挂靠标签的要求（R16 之类）**没有身份写法**：
-    派生信号不是「同一个能力的多种写法」，是若干个独立的切出来的短语。
-    这里的「全部派生信号」= 这条要求判定时实际可用的信号全集
-    （派生信号 + 门槛正向信号 + 能力名）——
-    没有词表条目可依时，这条要求的**全部**可用信号都是细项。
+    | 组 | 内容 | 怎么数 |
+    |---|---|---|
+    | 细项 `aspects` | 要求原文派生的短语（**不含门槛信号**） | 各自算一项 |
+    | 身份写法 `identity` | 能力名 | **合成一项**（同一个能力） |
+
+    **必须与挂靠成功的分支同构**（终审 I-1b）。
+
+    缺陷（终审实测）：未对齐分支把门槛信号当细项、把能力名当细项，
+    于是**同一条要求、同一段证据，挂靠到词表就掉一档**
+    （对齐时 n=1 部分满足/2，未对齐时 n=3 满足/4）。
+
+    两条分支的差别只应该有「**命中集合从哪来**」这一个：
+
+    | | 细项从哪来 | 身份写法从哪来 |
+    |---|---|---|
+    | 挂靠成功 | 词表条目的 `required_signals` | 标签名 + 同义词 |
+    | 挂靠不上 | 要求原文派生的短语 | 能力名 |
+
+    **门槛的正向信号不是证据细项。** `gate_rule.required_signals` 是
+    「这条硬性条件怎么算通过」的判据 —— 门槛的状态由门槛三态判定说了算，
+    不用命中数。它照样参与匹配（信号全集一个字都不改），
+    但不参与「命中了几项证据信号」的计数。
+
+    **能力名归身份，不归细项。** 能力名是「这个能力的名字」，
+    是身份写法 —— 与词表分支里「标签名 + 同义词」同一个位置。
+    归成细项的话，「同一种能力的不同写法」会被数成多项命中。
     """
+    gate_signals = set(_gate_signals(r))
     aspects: List[str] = []
-    for s in (list(r.signals or []) + _gate_signals(r)
-              + ([r.capability] if r.capability else [])):
-        if s and s not in aspects:
-            aspects.append(s)
-    return {"aspects": aspects, "identity": []}
+    for s in (r.signals or []):
+        if not s or s in aspects:
+            continue
+        # **门槛信号不计入细项**（与挂靠成功的分支一致）。
+        if s in gate_signals:
+            continue
+        aspects.append(s)
+    identity: List[str] = []
+    if r.capability and r.capability not in identity:
+        identity.append(r.capability)
+    return {"aspects": aspects, "identity": identity}
 
 
 def _gate_signals(r: StructuredRequirement) -> List[str]:
-    """门槛的正向信号（只用于挂靠不上时的兜底分组）。
+    """门槛的正向信号。
 
-    挂靠到词表时它们**不算**细项 —— 门槛判据不是证据细项。
+    挂靠到词表时它们**不算**细项 —— 门槛判据不是证据细项；
+    挂靠不上时也一样不算（终审 I-1b：两条分支必须同构）。
+    这个函数只用来**把它们从细项里剔出去**。
     """
     if not (r.is_gate and r.gate_rule):
         return []

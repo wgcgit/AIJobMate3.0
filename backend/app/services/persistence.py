@@ -33,6 +33,7 @@ from app.services.scoring import (
     apply_user_coefficients,
     assign_band,
     must_ratio,
+    validate_state_score,
 )
 
 CONFIG_VERSION = "3.1.0"
@@ -272,14 +273,41 @@ def persist_analysis(
 
     # ---- 6. 判定留痕
     for r, j in zip(result.requirements, result.judgements):
+        state, score = j.state, j.score
+        trace = j.search_trace
+
+        # **落库校验器强制检查**（PRD §三态判定：
+        # 「state 与 score 一一对应，落库校验器强制检查
+        # （满足↔{3,4,5}，部分满足↔{1,2}，未证明↔null）」）。
+        #
+        # **今天以前生产路径一次都没调过它**（终审 I-4）——
+        # `analysis.py` 里那句「否则落库校验器会拦下」的注释，
+        # 引用的是一个**不存在的守卫**。
+        #
+        # **不匹配时降级，不抛异常** ——
+        # 抛异常会让整份分析失败，用户什么都看不到；
+        # 降级丢掉分数但保住报告（终审 I-4 给的取舍）。
+        # 降级要**留痕**：写进检索轨迹，事后查得到这一条被改过。
+        try:
+            validate_state_score(state, score)
+        except ValueError:
+            state, score = "简历未证明", None
+            trace = {
+                **(trace or {}),
+                "state_score_degraded": (
+                    f"状态与分数不匹配（{j.state}/{j.score}），"
+                    "已降级为「简历未证明」"
+                ),
+            }
+
         row = Judgement(
             requirement_id=req_ids[r.req_code],
-            state=j.state,
-            score=j.score,
+            state=state,
+            score=score,
             cited_ev=j.cited_ev,
             reason=j.reason,
             missing=j.missing,
-            search_trace=j.search_trace,
+            search_trace=trace,
             gate_state=j.gate_state,
             gate_reason=j.gate_reason,
             model_ver=MODEL_VER,

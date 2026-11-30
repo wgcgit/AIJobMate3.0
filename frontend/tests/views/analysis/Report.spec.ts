@@ -121,6 +121,12 @@ async function mountReport(report = makeReport()) {
         NForm: { template: '<form><slot /></form>' },
         NFormItem: { template: '<div><slot /></div>' },
         NSlider: { template: '<input type="range" />' },
+        NCollapse: { template: '<div class="n-collapse"><slot /></div>' },
+        NCollapseItem: {
+          props: ['title'],
+          template:
+            '<div class="n-collapse-item"><div class="collapse-title">{{ title }}</div><slot /></div>'
+        },
         NSpin: true,
         NPagination: true
       }
@@ -397,5 +403,107 @@ describe('报告页命中口径', () => {
 
     expect(wrapper.text()).toContain('模型采纳 1 条证据')
     expect(wrapper.text()).not.toContain('这段模型原文不许出现在报告里')
+  })
+})
+
+// ---------------------------------------------------------------- 检索范围
+
+/**
+ * PRD §报告承诺了三处「**可展开查看检索范围**」——
+ * 报告页一个都没有（终审 I-6）。
+ *
+ * 这里钉住：门槛项与证据矩阵**都要有**这个折叠面板，
+ * 而且面板里**不许出现模型原文**。
+ */
+describe('报告页检索范围', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const trace = {
+    query: 'Scala 函数式',
+    family_filter: '后端开发',
+    total_in_family: 12,
+    total_in_table: 340,
+    fallback_used: false,
+    notes: ['同义词命中 1 个'],
+    candidates: [
+      {
+        tag_id: 'T-007',
+        tag_name: 'Scala',
+        score: 0.93,
+        match_type: '字面',
+        matched_on: 'Scala',
+        detail: '内部细节',
+        synonyms_checked: 2,
+        synonym_hits: 1
+      }
+    ],
+    model_reasoning_raw: '这段模型原文不许出现在报告里',
+    accepted_detail: [{ ev_code: 'E01', hit_signals: ['Java'], why: '模型逐条解释' }]
+  }
+
+  it('证据矩阵里每一条都要能展开查看检索范围', async () => {
+    const report = makeReport({ judgements: [judgementWithTrace(trace)] })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    // **面板本身要在**（折叠面板的标题）
+    expect(wrapper.findAll('.n-collapse').length).toBe(1)
+    expect(text).toContain('检索范围')
+    // 面板里的内容（用不会与别的文案撞上的值）
+    expect(text).toContain('Scala 函数式')
+    expect(text).toContain('同义词命中 1 个')
+  })
+
+  it('门槛项也要能展开查看检索范围', async () => {
+    const report = makeReport({
+      gate_items: [
+        {
+          req_code: 'G01',
+          text: '本科学历',
+          state: '未提及',
+          reason: '简历中未找到相关描述，可展开查看检索范围',
+          conflict_quote: null,
+          bypassable: null,
+          search_trace: trace
+        }
+      ]
+    })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    expect(wrapper.findAll('.n-collapse').length).toBe(1)
+    expect(text).toContain('Scala 函数式')
+  })
+
+  it('检索范围面板里不许出现模型原文', async () => {
+    const report = makeReport({
+      judgements: [judgementWithTrace(trace)],
+      gate_items: [
+        {
+          req_code: 'G01',
+          text: '本科学历',
+          state: '未提及',
+          reason: '简历中未找到相关描述',
+          conflict_quote: null,
+          bypassable: null,
+          search_trace: trace
+        }
+      ]
+    })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    expect(text).not.toContain('这段模型原文不许出现在报告里')
+    expect(text).not.toContain('模型逐条解释')
+    expect(text).not.toContain('内部细节')
+  })
+
+  it('没有轨迹的条目不该出现检索范围面板', async () => {
+    const report = makeReport({ judgements: [judgementWithTrace(null)] })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.findAll('.n-collapse').length).toBe(0)
   })
 })

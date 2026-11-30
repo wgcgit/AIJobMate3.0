@@ -299,20 +299,30 @@ class TestModelRounds:
     def test_baseline_is_one_of_the_three_samples(self):
         """基线值是三次采样之一 —— 中位数把它算进去。
 
-        判定回调依次返回 5 分与 1 分，基线 4 分 → 三次 [4, 5, 1] → 中位数 4。
+        基线 4 分、两次扰动轮各 5 分与 1 分 → 三次 [4, 5, 1] → 中位数 4。
         若基线没被采进来（那一轮走纯计算，2 分），三次是 [2, 5, 1] → 中位数 2。
+
+        ⚠️ **判定回调不能靠「第几次被调用」决定分数** ——
+        扰动轮之间是**并发**的，谁先被调用取决于线程调度。
+        这里改成靠「这一轮长什么样」（扰动后的证据顺序）决定：
+        seed 1001 的证据顺序是 (E02, E01)、seed 1002 是 (E01, E02)，
+        两轮各给一个固定分数，与调用先后无关。
         """
         calls = []
-        seq = [5, 1]
+        score_by_order = {
+            ("E02", "E01"): 5,
+            ("E01", "E02"): 1,
+        }
 
         def judge_fn(r, evs, order):
             calls.append(r.req_code)
+            key = tuple(e.ev_code for e in evs)
             return JudgementOutcome(
                 req_code=r.req_code, state="部分满足",
-                score=seq[len(calls) - 1])
+                score=score_by_order[key])
 
         report, adopted = run_stability(
-            [_req("R01", "must")], [_ev()], aggregate_fn=_aggregate,
+            [_req("R01", "must")], [_ev("E01"), _ev("E02")], aggregate_fn=_aggregate,
             sampled_codes=["R01"], base_samples=3,
             base_scores={"R01": 4},
             round_judge_fn=judge_fn,
@@ -328,8 +338,10 @@ class TestModelRounds:
         R02 被采样但基线分数没覆盖它：基线轮**不能**顺手补一次模型调用，
         它在基线轮走纯计算。所以模型调用只发生在第 2、3 轮，每轮 2 次 = 4 次。
 
-        调用序列也钉住轮次：基线轮若调了模型，第一个被调的会是 R02，
-        序列会变成 ["R02", "R01", "R02", "R01", "R02"]（5 次）。
+        ⚠️ **调用顺序不再确定** —— 扰动轮之间是**并发**的，
+        谁先被调用取决于线程调度。所以这里钉的是「次数与轮次」，
+        不是「先后顺序」：基线轮若调了模型，总次数会变成 5 次
+        （而且第一条会是 R02）。
         """
         calls = []
         report, _adopted = run_stability(
@@ -339,7 +351,10 @@ class TestModelRounds:
             round_judge_fn=self._judge_fn(calls),
         )
         assert report.samples == 3
-        assert calls == ["R01", "R02", "R01", "R02"]
+        # 两个扰动轮 × 两条要求 = 4 次；基线轮 0 次
+        assert len(calls) == 4
+        assert calls.count("R01") == 2
+        assert calls.count("R02") == 2
 
     def test_unsampled_item_never_reaches_the_judge_fn(self):
         """未采样的项走纯计算 —— 一次模型调用都不该有它。"""
@@ -448,3 +463,179 @@ class TestSingleImplementation:
         run_stability([_req("R01", "must")], [_ev()], aggregate_fn=_aggregate)
 
         assert len(seen) == 3
+
+
+# ---------------------------------------------------------------- 采样轮并行
+
+
+class TestParallelSampling:
+    """I-7 —— 采样轮并行化。
+
+    **并行只改「怎么调度」，不改「算什么」。**
+
+    扰动轮（第 2..n 轮）互不依赖 —— 每一轮的输入只由自己的 seed 决定，
+    不依赖别的轮，也不依赖中位数。所以它们可以同时跑。
+
+    ⚠️ **并发度上限是 2** —— 逐项判定阶段才是 8 路并发；
+    这把 key 与另外两个项目共用，在飞请求上去了就是别人的限流。
+    """
+
+    def test_the_median_is_identical_with_and_without_parallelism(self):
+        """**并行前后的中位数逐位相同** —— 这条是硬约束。
+
+        并行化只改调度：每一轮的输入（seed → 扰动）完全独立，
+        合并顺序固定（按 seed 顺序）→ 分数、极差、采用的分数全一样。
+        """
+        reqs = [_req("R01", "must"), _req("R02", "core")]
+        evs = [_ev("E01", "使用 Java 开发订单系统", role="主导"),
+               _ev("E02", "使用 Java 协助开发订单系统", role="参与")]
+
+        serial_report, serial_adopted = run_stability(
+            reqs, evs, aggregate_fn=_aggregate, parallel_workers=1)
+        par_report, par_adopted = run_stability(
+            reqs, evs, aggregate_fn=_aggregate, parallel_workers=2)
+
+        assert par_adopted == serial_adopted
+        assert par_report.item_scores == serial_report.item_scores
+        assert par_report.scores == serial_report.scores
+        assert par_report.range == serial_report.range
+        assert par_report.low == serial_report.low
+
+    def test_the_two_perturbation_rounds_really_run_at_the_same_time(self):
+        """两个扰动轮**必须同时在飞** —— 串行跑就不叫并行化。
+
+        用一道「栅栏」逼它们同时到场：两个扰动轮各调一次判定回调，
+        谁先到谁等着；另一个不到，栅栏就超时炸掉。
+        """
+        import threading
+
+        barrier = threading.Barrier(2, timeout=10)
+
+        def judge_fn(r, evs, order):
+            barrier.wait()
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足", score=2)
+
+        run_stability(
+            [_req("R01", "must")], [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 4},
+            round_judge_fn=judge_fn,
+        )
+
+    def test_at_most_two_rounds_are_in_flight(self):
+        """**并发度上限是 2** —— 不是 8，不是 21。
+
+        这把 key 与另外两个项目共用；在飞请求上去了就是别人的限流。
+        """
+        import threading
+        import time
+
+        lock = threading.Lock()
+        state = {"now": 0, "peak": 0}
+
+        def judge_fn(r, evs, order):
+            with lock:
+                state["now"] += 1
+                state["peak"] = max(state["peak"], state["now"])
+            time.sleep(0.05)
+            with lock:
+                state["now"] -= 1
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足", score=2)
+
+        run_stability(
+            [_req("R01", "must")], [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 4},
+            round_judge_fn=judge_fn,
+        )
+        assert state["peak"] == 2
+
+    def test_the_base_round_stays_serial(self):
+        """基线轮**必须先跑完** —— 它是后面两轮的前置（零模型调用那一轮）。"""
+        import threading
+
+        order_seen = []
+        lock = threading.Lock()
+
+        def judge_fn(r, evs, order):
+            with lock:
+                order_seen.append(r.req_code)
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足", score=2)
+
+        run_stability(
+            [_req("R01", "must")], [_ev()], aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 4},
+            round_judge_fn=judge_fn,
+        )
+        # 基线轮复用基线分数 → 一次模型调用都不发 → 只有两个扰动轮调了它
+        assert len(order_seen) == 2
+
+
+class TestOutcomeSink:
+    """I-3 —— 中位数那一轮的**完整判定结果**要交得回去。
+
+    只换分数不换文案，报告里会同时出现
+    「部分满足 1 分」配满足档文案、「部分满足 1 分」配未证明档文案，
+    以及与新分数对不上的命中口径。
+    """
+
+    def test_the_sink_carries_the_whole_outcome_of_the_median_round(self):
+        sink = {}
+        reqs = [_req("R01", "must")]
+        evs = [_ev("E01"), _ev("E02")]
+
+        def judge_fn(r, evs_, order):
+            key = tuple(e.ev_code for e in evs_)
+            score = 5 if key == ("E02", "E01") else 1
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足", score=score,
+                reason=f"第 {score} 轮的理由", missing=f"第 {score} 轮的缺失点",
+                hit_signal_count=score,
+                search_trace={"hits_basis": f"第 {score} 轮的口径"})
+
+        report, adopted = run_stability(
+            reqs, evs, aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 4},
+            round_judge_fn=judge_fn,
+            outcome_sink=sink,
+        )
+        # 中位数 = 4（基线）→ 采用的是基线分 → 那一轮没有完整结果
+        assert adopted["R01"] == 4
+        assert "R01" not in sink
+
+    def test_the_sink_carries_the_outcome_when_the_median_moves(self):
+        """中位数**离开基线**时，交回去的是中位数那一轮的完整结果。"""
+        sink = {}
+        reqs = [_req("R01", "must")]
+        evs = [_ev("E01"), _ev("E02")]
+
+        def judge_fn(r, evs_, order):
+            key = tuple(e.ev_code for e in evs_)
+            score = 1 if key == ("E02", "E01") else 1
+            return JudgementOutcome(
+                req_code=r.req_code, state="部分满足", score=score,
+                reason="采样轮的理由", missing="采样轮的缺失点",
+                hit_signal_count=0,
+                search_trace={"hits_basis": "采样轮的口径"})
+
+        report, adopted = run_stability(
+            reqs, evs, aggregate_fn=_aggregate,
+            sampled_codes=["R01"], base_samples=3,
+            base_scores={"R01": 5},
+            round_judge_fn=judge_fn,
+            outcome_sink=sink,
+        )
+        # 三次 [5, 1, 1] → 中位数 1（离开基线）
+        assert adopted["R01"] == 1
+        assert "R01" in sink
+        chosen = sink["R01"]
+        assert chosen.score == 1
+        assert chosen.reason == "采样轮的理由"
+        assert chosen.missing == "采样轮的缺失点"
+        assert chosen.hit_signal_count == 0
+        assert chosen.search_trace["hits_basis"] == "采样轮的口径"

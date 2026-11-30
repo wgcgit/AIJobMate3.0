@@ -85,6 +85,9 @@
                 <div v-if="g.conflict_quote" class="conflict-quote">
                   「{{ g.conflict_quote }}」
                 </div>
+                <!-- 检索范围：PRD §报告「可展开查看检索范围」——
+                     门槛项同样要看得到它检索了什么。 -->
+                <search-trace-panel :trace="g.search_trace" />
               </template>
             </n-thing>
           </n-list-item>
@@ -142,6 +145,11 @@
           <p v-if="fallbackText(j)" class="judge-fallback">
             降级：{{ fallbackText(j) }}
           </p>
+
+          <!-- 检索范围：PRD §报告「可展开查看检索范围」——
+               「简历中未找到相关描述，可展开查看检索范围」这句话
+               说的就是这块面板。**只渲染白名单字段**。 -->
+          <search-trace-panel :trace="j.search_trace" />
 
           <!-- JD 内部矛盾：两条都保留，但要让用户看见它们打架 -->
           <p v-if="j.conflict" class="judge-conflict">
@@ -256,6 +264,7 @@ import {
   JudgementItem,
   ReportResponse
 } from '@/api/analysis'
+import SearchTracePanel from '@/components/SearchTracePanel.vue'
 
 const route = useRoute()
 const message = useMessage()

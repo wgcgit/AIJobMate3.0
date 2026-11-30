@@ -12,8 +12,6 @@ import os
 import re
 import sys
 
-import pytest
-
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.anchors import (  # noqa: E402
@@ -24,6 +22,7 @@ from app.services.anchors import (  # noqa: E402
     compute_anchors,
     count_hit_signals,
     extract_counting_groups,
+    scale_meets,
     select_best,
 )
 from app.services.evidence import EvidenceBlock  # noqa: E402
@@ -219,8 +218,16 @@ class TestAlignmentProducesTheGroups:
         # 身份写法 = 标签名 + 同义词，合成一项
         assert groups["identity"] == ["SQL性能优化", "sql性能", "慢查询"]
 
-    def test_unaligned_requirement_has_aspects_but_no_identity(self):
-        """挂靠不上 → 派生信号各自算一项，**没有身份组**。"""
+    def test_unaligned_requirement_has_aspects_and_the_capability_as_identity(self):
+        """挂靠不上 → 派生信号算细项，**能力名归身份**。
+
+        ⚠️ 这条断言以前写的是「挂靠不上 → **没有身份组**」——
+        那正是终审 I-1(b) 说的口径分裂：挂靠成功时能力名在身份组
+        （`_counting_groups_of`），挂靠不上时能力名被当成了细项
+        （`_fallback_counting_groups`），
+        于是**同一条要求挂不挂词表，拿到的分数不一样**。
+        断言改成与挂靠成功的分支**同构**。
+        """
         from app.services.alignment import align_requirements
 
         req = StructuredRequirement(
@@ -232,7 +239,9 @@ class TestAlignmentProducesTheGroups:
         assert req.req_code in result.unaligned
         groups = extract_counting_groups(req)
         assert groups is not None
-        assert groups["identity"] == []
+        # 能力名归**身份**（同一个能力的多种写法合成一项）
+        assert groups["identity"] == ["本科学历"]
+        assert "本科学历" not in groups["aspects"]
         assert groups["aspects"]
 
 
@@ -688,6 +697,44 @@ class TestApplyAnchorTable:
                     state, score = apply_anchor_table(facts)
                     allowed = {"满足": {3, 4, 5}, "部分满足": {1, 2}}
                     assert score in allowed[state], (role, n, recent, state, score)
+
+    # ---- M-11：台账 #7 的三处覆盖缺口（钉子，不是 bug 复现） ----
+
+    def test_non_default_required_signals_hit_is_honoured(self):
+        """**覆盖缺口 1** —— 非默认的 `required_signals_hit` 从来没被测过。
+
+        这个参数是判定内核的一部分（门槛项可以要求更多命中数），
+        改错了没有任何用例会响。
+        """
+        facts = AnchorFacts(hit_signals=["Java"], role="主导",
+                            is_recent=True, has_time_info=True)
+        # 要求 2 条 → 命中 1 条不满足
+        assert apply_anchor_table(facts, required_signals_hit=2) == ("部分满足", 2)
+        # 要求 1 条 → 命中 1 条就满足
+        assert apply_anchor_table(facts, required_signals_hit=1) == ("满足", 4)
+
+    def test_bystander_without_recent_contact_is_exactly_one(self):
+        """**覆盖缺口 2** —— 「旁观 + 无近期」那条分支的具体值 1 没被钉住。
+
+        以前只有一条宽松的 allowed-set 断言（「分数落在 {1,2} 里」），
+        把它改成 2 也不会有任何用例响。
+        """
+        facts = AnchorFacts(hit_signals=["Java", "Spring"], role="旁观",
+                            is_recent=False, has_time_info=True)
+        assert apply_anchor_table(facts) == ("部分满足", 1)
+
+    def test_scale_meets_compares_numbers_not_only_substrings(self):
+        """**覆盖缺口 3** —— `scale_meets` 的数字比较分支没被直接测过。
+
+        以前只覆盖了「规模文本里含门槛值」的子串路径
+        （`min_scale="1000"` 撞上「1000+ 用户」），
+        纯数字的比较分支（5000 ≥ 1000）没测 —— 改坏了没人知道。
+        """
+        req = _req(rubric={"min_scale": "1000"})
+        assert scale_meets(req, [_ev(scale={"value": "服务 5000 个请求"})]) is True
+        assert scale_meets(req, [_ev(scale={"value": "服务 500 个请求"})]) is False
+        # 没有规模信息 → 不达标
+        assert scale_meets(req, [_ev(scale=None)]) is False
 
 
 class TestSelectBest:

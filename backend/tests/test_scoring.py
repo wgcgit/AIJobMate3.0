@@ -240,6 +240,45 @@ class TestAggregate:
         assert res.coverage == pytest.approx(4.0 / 6.0)   # 分母含未提及项
         assert res.gate_conclusion == "未提及"
 
+    def test_unmentioned_gate_with_a_satisfied_state_does_not_enter_the_numerator(self):
+        """**真出问题的组合**：`state="满足"` + `gate_state="未提及"`。
+
+        上一条用例用的是 `state="简历未证明"` ——
+        那种情形本来就被「未证明不进 J」排掉了，**恰好绕开了这个洞**。
+        真正的问题是：门槛项自己判「未提及」
+        （简历里没找到任何相关证据、无法确认是否满足），
+        却因为状态是「满足」而进了 S 的分子 ——
+        报告顶部说「1 项硬性条件未提及」，
+        底下这条却以「满足 4 分」出现在证据矩阵里，**同一页两处自相矛盾**。
+
+        PRD §聚合与护栏第 1 条：「门槛『未提及』的项计入全量分母
+        （要求确实未被证明），但不进入分子。」
+        """
+        results = [
+            _result("R01", "core", 4.0, "满足", 5),
+            _result("R02", "must", 2.0, "满足", 4, gate_state="未提及", is_gate=True),
+        ]
+        res = aggregate(results, [4.0, 2.0], ["core", "must"])
+
+        assert "R02" not in res.judged_codes
+        # **分母是全量权重（PRD:249），分母不许动** —— R02 的权重还在分母里
+        assert res.coverage == pytest.approx(4.0 / 6.0)
+        # 分子里没有 R02 → S 与「R02 根本不存在」时一样
+        without = aggregate([_result("R01", "core", 4.0, "满足", 5)], [4.0], ["core"])
+        assert res.score == pytest.approx(without.score)
+        # 门槛结论仍然是「未提及」（不是不可投）
+        assert res.gate_conclusion == "未提及"
+
+    def test_a_mentioned_gate_still_enters_the_numerator(self):
+        """**不许连坐**：门槛「通过」的项照旧进分子。"""
+        results = [
+            _result("R01", "core", 4.0, "满足", 5),
+            _result("R02", "must", 2.0, "满足", 4, gate_state="通过", is_gate=True),
+        ]
+        res = aggregate(results, [4.0, 2.0], ["core", "must"])
+        assert "R02" in res.judged_codes
+        assert res.coverage == pytest.approx(1.0)
+
 
 class TestGateThreeStates:
     def test_only_failed_gate_triggers_block(self):

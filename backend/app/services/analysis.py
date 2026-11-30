@@ -31,6 +31,7 @@ from app.services.model_judging import (
 from app.services.scoring import (
     COVERAGE_FLOOR,
     MUST_WEIGHT_FLOOR,
+    STATE_SCORE_RANGE,
     JudgementResult,
     aggregate,
     apply_must_floor,
@@ -38,6 +39,7 @@ from app.services.scoring import (
     assign_band,
     must_ratio,
     normalize,
+    validate_state_score,
 )
 from app.services.structuring import (
     StructuredRequirement,
@@ -62,12 +64,91 @@ ProgressFn = Callable[[str, int, int, str], None]
 def _state_from_score(score: Optional[int]) -> str:
     """由分数反推状态。
 
-    PRD §三态判定要求 state 与 score 一一对应（满足↔{3,4,5}，
-    部分满足↔{1,2}，未证明↔null），所以两处必须同步改。
+    **读 `scoring.STATE_SCORE_RANGE`，不要自己再写一遍映射**（终审 I-4）。
+
+    以前这里手写着 `score >= 3 → 满足`，
+    与 `anchors.apply_anchor_table`、`scoring.STATE_SCORE_RANGE`
+    是**三处手写重复** —— 改其中一处，另外两处不会有人拦。
+    现在只有一份映射（`scoring` 那份），这里是读它。
+
+    `score=0` 是采样轮「未证明」的哨兵值（采样用 0，落库用 None），
+    它不属于任何合法分数区间，按未证明处理。
     """
     if not score:
         return "简历未证明"
-    return "满足" if score >= 3 else "部分满足"
+    for state, allowed in STATE_SCORE_RANGE.items():
+        if score in allowed:
+            return state
+    raise ValueError(f"分数 {score} 不在任何状态的合法区间里：{STATE_SCORE_RANGE}")
+
+
+def _enforce_state_score(
+    judgements: Sequence[JudgementOutcome], result: "AnalysisResult",
+) -> None:
+    """state ↔ score 一一对应 —— 不匹配的降级为「简历未证明」并记一条 note。
+
+    PRD §三态判定：「state 与 score 一一对应，落库校验器强制检查」。
+
+    **为什么不抛异常**：抛异常会让整份分析失败，用户什么都看不到；
+    降级丢掉分数但保住报告（终审 I-4 的取舍）。
+
+    **为什么在聚合之前也做一遍**：落库校验器（`persistence`）是最后一道，
+    但**聚合用的就是这些 state/score** —— 不匹配的话，
+    分数与分档是按一份自相矛盾的数据算出来的。
+    """
+    for j in judgements:
+        try:
+            validate_state_score(j.state, j.score)
+        except ValueError:
+            if len(result.notes) < 20:
+                result.notes.append(
+                    f"{j.req_code}：状态与分数不匹配"
+                    f"（{j.state}/{j.score}），已降级为「简历未证明」"
+                )
+            j.state = "简历未证明"
+            j.score = None
+
+
+def _merge_search_trace(
+    main_trace: Optional[Dict], chosen_trace: Optional[Dict],
+) -> Optional[Dict]:
+    """采样轮的检索轨迹 + 主判定路径的降级标记。
+
+    **降级标记不许丢** —— 那是编排层写在主判定结果上的
+    （「这条是降级判的」「采样轮退回过规则匹配」），
+    采样轮的轨迹里没有。丢了，报告里就看不出这条被降级过。
+    """
+    merged = dict(chosen_trace or {})
+    for key in ("judge_path", "fallback_error", "sampling_fallback_error"):
+        value = (main_trace or {}).get(key)
+        if value is not None:
+            merged[key] = value
+    return merged
+
+
+def _adopt_sampled_outcome(
+    j: JudgementOutcome, chosen: JudgementOutcome,
+) -> None:
+    """把采样轮那一轮的完整判定结果**整套**搬过来（终审 I-3）。
+
+    **整套替换，不只是换分数。**
+
+    只换分数会留下三处自相矛盾（终审实测）：
+    状态「部分满足 1 分」配满足档的文案、
+    状态「部分满足 1 分」配未证明档的文案、
+    前端「命中口径：…」显示的还是上一轮数出来的命中数。
+
+    分数、状态、理由、缺失点、命中数、引用、门槛三态、检索轨迹 —— 一起换。
+    """
+    j.state = chosen.state
+    j.score = chosen.score
+    j.reason = chosen.reason
+    j.missing = chosen.missing
+    j.hit_signal_count = chosen.hit_signal_count
+    j.cited_ev = list(chosen.cited_ev)
+    j.gate_state = chosen.gate_state
+    j.gate_reason = chosen.gate_reason
+    j.search_trace = _merge_search_trace(j.search_trace, chosen.search_trace)
 
 
 def _mark_sampling_fallback(judgements: Sequence[JudgementOutcome], req_code: str) -> None:
@@ -426,6 +507,10 @@ def run_analysis(
         # （PRD §成本预算：「三次采样即额外 2 次」）。
         base_scores = {j.req_code: (j.score or 0) for j in judgements}
 
+        # **中位数那一轮的完整判定结果**（终审 I-3）——
+        # 采样层把「采用哪一轮」的结果交回来，落档时整套替换。
+        median_outcomes: Dict[str, JudgementOutcome] = {}
+
         stab_report, median_scores = run_stability(
             requirements,
             evidences,
@@ -436,26 +521,44 @@ def run_analysis(
             required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
             base_scores=base_scores,
             round_judge_fn=round_judge_fn,
+            outcome_sink=median_outcomes,
         )
         # 采样轮的兜底说明（最多 5 条）也要进 notes
         result.notes.extend(sampling_notes)
         result.stability = stab_report
         result.notes.append(stab_report.note)
 
-        # 用采样后的分数替换判定结果 —— 这才是「实际采用」的那一份。
+        # 用采样后的结果替换判定结果 —— 这才是「实际采用」的那一份。
         # 只替换 PRD 点名的项：must 项与权重前三项。
+        #
+        # **整套替换，不只是换分数**（终审 I-3）。
+        # 采样轮换了分数却留着基线轮的文案，报告里会同时出现
+        # 「部分满足 1 分」配满足档文案、「部分满足 1 分」配未证明档文案，
+        # 以及与新分数对不上的命中口径 —— 三处自相矛盾。
         for j in judgements:
             if j.req_code not in set(sampled_codes):
                 continue
             m = median_scores.get(j.req_code)
             if m is None or m == j.score:
                 continue
-            # 分数变了，状态必须跟着变，否则落库校验器（state↔score 一一对应）会拦下。
-            # 采样用 0 表示「未证明」，落库要用 None —— PRD §三态判定要求未证明 ↔ null。
-            j.score = m if m > 0 else None
-            j.state = _state_from_score(m)
+            chosen = median_outcomes.get(j.req_code)
+            if chosen is None:
+                # 拿不到那一轮的完整结果（老数据/老路径）→
+                # 退而求其次：只换分数与状态（分数与状态必须一起换，
+                # 否则 state↔score 对不上，落库校验器会拦下）。
+                j.score = m if m > 0 else None
+                j.state = _state_from_score(m)
+                continue
+            _adopt_sampled_outcome(j, chosen)
     else:
         result.stability = StabilityReport(note="未启用稳定性采样")
+
+    # ---- 6.5 state ↔ score 一一对应（PRD §三态判定：落库校验器强制检查）
+    #
+    # **在聚合之前先修好** —— 聚合用的就是这些 state/score，
+    # 不匹配的话分数与分档是按一份自相矛盾的数据算出来的。
+    # 落库时还会再校验一次（`persistence`），那是最后一道。
+    _enforce_state_score(judgements, result)
 
     # ---- 7. 聚合
     report("aggregating", 0, 1, "正在生成结论")
