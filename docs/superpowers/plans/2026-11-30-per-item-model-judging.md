@@ -850,9 +850,18 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 两件事。
 
 **(a) 候选集 = 严格命中集 ∪ 词面相似 Top-K。**
-`match_evidence` 用信号短语做**词面**匹配。信号是词表派生的复合短语时
-（`Java开发`），简历写的是「使用 Java 与 Spring Boot 搭建下单链路」，
-**一个候选都匹配不上** → 那条要求直接判未证明，模型连看的机会都没有。
+`match_evidence` 用信号短语做**词面**匹配。
+
+> **⚠️ 计划初稿这里的前提是错的，已由实现 Task 2 时实测纠正。**
+> 初稿写「信号是复合短语（`Java开发`）时严格匹配一个都命中不上」——
+> **不对**。`vocabulary.signal_matches` 的第三条路径是
+> 「信号包含查询的某个词项」，所以查询词项 `java` 落在信号 `java开发` 里，
+> 严格匹配**能**命中（实测：`signal_matches(证据原文, "java开发") == True`）。
+>
+> 相似召回真正要救的缺口比初稿窄：**信号词项与证据毫无重叠，
+> 但要求原文与证据有重叠**。下面测试用的就是这种夹具。
+> 相似召回依然值得做 —— 但别把它当成「补严格匹配的漏」，
+> 它是「在信号完全对不上时，按要求原文找一找」。
 
 两类都进模型，但**检索轨迹里分开记** —— 轨迹要诚实：用户要能看到
 「哪些是搜到的、哪些是相似召回的、模型最终认了哪几条」。
@@ -873,9 +882,12 @@ class TestCandidateSet:
     """候选集 = 严格命中 ∪ 词面相似 Top-K。
 
     **为什么要有相似召回**
-    信号是词表派生的复合短语（「Java开发」），
-    简历写的是「使用 Java 与 Spring Boot 搭建下单链路」——
-    严格匹配一个都命中不了，那条要求直接判未证明，模型连看都没机会看。
+    判定层的信号匹配是词项级的（`signal_matches` 第三条路径：
+    信号包含查询的某个词项）—— 所以「Java开发」这类复合信号
+    严格匹配**能**捞到（词项 `java` 落在信号 `java开发` 里）。
+
+    相似召回真正要救的缺口是：**信号词项与证据毫无重叠，
+    但要求原文与证据有重叠**。下面用的是这种夹具。
     """
 
     def test_strict_hit_goes_to_strict(self):
@@ -886,26 +898,38 @@ class TestCandidateSet:
         assert cands.similar == []
 
     def test_similar_recall_when_strict_misses(self):
-        """严格命中为空时，相似召回把「差一点」的证据捞回来。"""
-        req = _req(signals=["Java开发"])
-        ev = _ev(quote="使用 Java 与 Spring Boot 搭建下单链路")
+        """严格命中为空时，相似召回把「差一点」的证据捞回来。
+
+        信号「Docker」与证据毫无词项重叠 → 严格匹配不上；
+        但要求原文说「Kubernetes 集群运维」，证据里写了 Kubernetes → 召回来。
+        """
+        req = _req(signals=["Docker"], text="熟悉 Kubernetes 集群运维")
+        ev = _ev(quote="搭建了 Kubernetes 集群")
         cands = build_candidates(req, [ev])
         assert cands.strict == []
         assert len(cands.similar) == 1
         assert cands.similar[0].evidence.ev_code == "E01"
 
     def test_similar_recall_does_not_duplicate_strict(self):
-        """已经在严格命中里的证据不重复出现在相似召回里。"""
-        req = _req(signals=["Java"])
-        ev = _ev(quote="使用 Java 开发订单系统")
-        cands = build_candidates(req, [ev])
+        """已经在严格命中里的证据不重复出现在相似召回里。
+
+        这里让两种来源同时存在：E01 命中信号「Docker」→ 严格；
+        E02 只命中要求原文里的「Java」→ 只能靠相似召回捞进来。
+        """
+        req = _req(signals=["Docker"], text="熟悉 Java 开发")
+        a = _ev(code="E01", quote="使用 Docker 部署服务")
+        b = _ev(code="E02", quote="使用 Java 开发订单系统")
+        cands = build_candidates(req, [a, b])
+        assert [m.evidence.ev_code for m in cands.strict] == ["E01"]
         assert "E01" not in [m.evidence.ev_code for m in cands.similar]
+        assert "E02" in [m.evidence.ev_code for m in cands.similar]
 
     def test_similar_recall_is_capped(self):
-        req = _req(signals=["Java开发"])
+        """召回条数封顶 —— 不相关经历不能一股脑塞给模型。"""
+        req = _req(signals=["Docker"], text="熟悉 Java 后端开发")
         evs = [_ev(code=f"E{i:02d}", quote=f"使用 Java 搭服务 {i}") for i in range(1, 9)]
         cands = build_candidates(req, evs)
-        assert len(cands.similar) <= SIMILAR_RECALL_K
+        assert len(cands.similar) == SIMILAR_RECALL_K
 
     def test_unrelated_evidence_is_not_recalled(self):
         """毫不相干的证据不该被捞进来 —— 相似召回要有底线。"""
