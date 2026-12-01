@@ -31,7 +31,7 @@
 | 11 | **引用不在原文 → 降级或不渲染** —— 逐字校验 | `test_prd_acceptance.py::TestPrdCase6InvalidCitation::test_evidence_not_in_resume_is_dropped` |
 | 12 | **无定位不展示** —— `source_span` 缺失的项不渲染 | ✅ `test_report_response.py::TestLocationlessItemsAreNotRendered::*`（4 条）—— **2026-11-30 补上** ✓ |
 | 13 | **禁止「你不具备」** —— 未提及/未证明不得这样写 | `test_judging.py::TestCopy::test_unproven_copy_is_neutral` |
-| 14 | **判定逐项独立，不合并** —— 降级时也不得合并调用 | ⚠️ **半条** —— `test_pipeline.py::TestJudgements::test_judgement_per_requirement`；「降级时」那半条见 §五 |
+| 14 | **判定逐项独立，不合并** —— 降级时也不得合并调用 | ✅ **已补齐（「⚠️ 半条」标记已过期，2026-12-01 更正）** —— 「逐项独立」：`test_pipeline.py::TestPipelineRuns::test_judgement_per_requirement`（`:238`；⚠️ 旧台账把它挂在 `TestJudgements` 名下，**类名引错**）；「降级时也不得合并调用」：`test_pipeline.py::TestDegradationLadder::test_per_item_judging_is_never_merged`（`:867`） |
 
 ## 三、性能与成本（PRD §性能与成本）
 
@@ -65,12 +65,19 @@
 **守着它的用例** ✓ ✓ —— `backend/tests/test_report_response.py::TestLocationlessItemsAreNotRendered`（4 条 ✓ ✓）
 → `coverage` **不受**这个过滤影响 ✓ ✓（少展示一项 ≠ 证据变多 ✓ ✓）
 
-### 5.2 硬约束 14：降级时不得合并调用 —— **半条**
+### 5.2 硬约束 14：降级时不得合并调用 —— ✅ **已补齐**（2026-12-01 更正）
 
-现在的判定是**纯本地计算** ✓ → 「逐项独立」是构造上就成立的 ✓
-→ 但「**降级时**也不得合并调用」**现在没有对象** ✓ ✗
-→ **逐项判定独立调模型那条线落地之后** ✓ → 这条规则才真正有牙齿 ✓
-→ 那时候必须补：**降级路径下每条要求仍是一次独立调用** ✓ ✓
+⚠️ **旧台账把这条标成「半条」，那个标记已过期。**
+
+现在的判定**已经是逐项独立调模型** ✓ → 「逐项独立」不再是构造上就成立，
+而是**有牙齿的断言** ✓：
+
+| 半条 | 守着的用例 | 位置 |
+|---|---|---|
+| 「逐项独立」 | `test_judgement_per_requirement` | `test_pipeline.py:238`（`TestPipelineRuns`）—— ⚠️ 旧台账写成 `TestJudgements`，**类名引错** |
+| 「降级时也不得合并调用」 | `test_per_item_judging_is_never_merged` | `test_pipeline.py:867`（`TestDegradationLadder`） |
+
+→ 两条半条**都补上了** ✓ → 本条**整体转为 ✅ 已补齐** ✓
 
 ### 5.3 硬约束 15：60 / 45 这两个数没被钉 —— ✅ **已补**（2026-11-30）
 
@@ -84,11 +91,13 @@
 
 ⚠️ **这类测试天生是绿的** ✓ ✓ —— 它**锁数值**、不测行为 ✓ ✓ → 价值在**将来** ✓ ✓
 
-### 5.4 硬约束 18：两套分数不并列 —— **规则空转**
+### 5.4 硬约束 18：两套分数不并列 —— **规则空转** —— ✅ **已失效**（2026-12-01 标注）
 
 代码里**根本没有 V2.0 的旧分数** ✓ ✓（`grep v2_score|legacy|旧口径` 全空 ✓ ✓）
 → 不是缺口 ✓ ✓ → 但**留着一条永远为真的约束** ✓ ✗
-→ 建议**标成「已失效」** ✓ ✓，或者在 V3.2 里删掉 ✓ ✓。
+→ ✅ **已标注「已失效」**（终审建议，2026-12-01 落标）：
+规则本身空转、永远为真，留着只会让人以为「还有两套分数要并列」——
+V3.1 的现状是**只有一套分数** ✓✓，V3.2 再决定要不要加新的维度。
 
 ---
 
