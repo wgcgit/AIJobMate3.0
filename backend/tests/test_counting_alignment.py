@@ -39,6 +39,7 @@ from app.services.structuring import StructuredRequirement  # noqa: E402
 # 也能跑起来（那时 `anchors` 里还没有这个常量）。
 _BASIS_KEY = "counting_basis"
 _BASIS_VOCAB = "vocab_groups"
+_BASIS_DERIVED = "derived_groups"
 _BASIS_LEGACY = "legacy_flat_count"
 
 
@@ -115,20 +116,124 @@ class TestEmptyVocabularyStillCarriesTheGroups:
             "退回旧口径时没有留痕：", out.search_trace)
 
     def test_the_vocabulary_counting_is_recorded_too(self):
-        """走了新口径时也要记一笔 —— 轨迹里能看出「这次按哪套数」。"""
+        """走了新口径时也要记一笔 —— 轨迹里能看出「这次按哪套数」。
+
+        ⚠️ **断言改了**（终审复审 I-1a 的一半修）：空词表分支的细项
+        是**要求原文派生的短语**，不是词表的 `required_signals` ——
+        所以口径名必须是 `derived_groups`。
+        以前这里断言 `vocab_groups`，那是**一个假的口径名**：
+        排障的人打开轨迹看到「按词表分组数」，而那次压根没用词表。
+        """
         from app.services.alignment import align_requirements
         from app.services.judging import judge_requirement
 
         req = _req(text="熟悉 Java 与 java 开发")
         align_requirements([req], None)
         out = judge_requirement(req, [_ev("使用 Java 开发订单系统")])
-        assert out.search_trace.get(_BASIS_KEY) == _BASIS_VOCAB
+        assert out.search_trace.get(_BASIS_KEY) == _BASIS_DERIVED, (
+            "空词表分支的细项是派生短语，口径名不该写成词表口径：",
+            out.search_trace)
 
     def test_the_basis_key_lives_in_anchors(self):
         """痕迹键名住在 `anchors` 里（判定内核只有一份实现）。"""
         from app.services import anchors
 
         assert getattr(anchors, "COUNTING_BASIS_KEY", None) == _BASIS_KEY
+
+
+class TestTheSourceOfTheCountingBatch:
+    """**批次来源要标出来**（终审复审 I-1a 的一半修 / N-3）。
+
+    计数**规则**只有一份（同一个 `count_hit_signals`），
+    但两条对齐分支的**细项批次不是同一批**：
+
+    | 分支 | 细项 | 偏松还是偏严 |
+    |---|---|---|
+    | 挂靠到词表 | 词表条目的 `required_signals` | 基准 |
+    | 挂靠不上 | 要求原文派生的短语 | **偏松**（与简历原句字面重合度高，命中更多） |
+
+    → 同一条要求、同一段证据，走不同分支**会差一档**。
+    → 所以「走的是哪一批」必须**看得见**，不许靠猜。
+    """
+
+    @staticmethod
+    def _matching_index():
+        from app.services.vocabulary import TagEntry, VocabularyIndex
+
+        return VocabularyIndex([
+            TagEntry(id=7, name="后端开发", family_id="后端开发",
+                     required_signals=["接口开发", "服务端实现"],
+                     synonyms=["backend"]),
+        ])
+
+    @staticmethod
+    def _empty_index():
+        from app.services.vocabulary import TagEntry, VocabularyIndex
+
+        return VocabularyIndex([
+            TagEntry(id=8, name="视觉设计", family_id="设计",
+                     required_signals=["视觉稿"], synonyms=[]),
+        ])
+
+    def test_the_aligned_branch_marks_the_vocabulary_source(self):
+        from app.services.alignment import align_requirements
+
+        req = _req(text="后端开发")
+        align_requirements([req], self._matching_index())
+        raw = (req.search_trace or {}).get("counting_groups")
+        assert isinstance(raw, dict)
+        assert raw.get("source") == "vocab", raw
+        assert req.search_trace.get(_BASIS_KEY) == _BASIS_VOCAB
+
+    def test_the_fallback_branch_marks_the_derived_source(self):
+        """挂靠不上时用的也是派生短语 —— 必须标成 `derived`。"""
+        from app.services.alignment import align_requirements
+
+        req = _req(text="后端开发")
+        align_requirements([req], self._empty_index())
+        raw = (req.search_trace or {}).get("counting_groups")
+        assert isinstance(raw, dict)
+        assert raw.get("source") == "derived", raw
+        assert req.search_trace.get(_BASIS_KEY) == _BASIS_DERIVED
+
+    def test_the_source_is_written_next_to_the_groups(self):
+        """来源与分组写在**同一个地方** —— 判定层不许靠「有没有分组」去猜。"""
+        from app.services import anchors
+
+        assert hasattr(anchors, "COUNTING_SOURCE_KEY")
+        assert hasattr(anchors, "COUNTING_BASIS_DERIVED")
+
+
+class TestTheUnprovenItemsAlsoCarryTheBasis:
+    """**「简历未证明」的项也要留痕**（终审复审 M-F）。
+
+    实测过这份快照的 21 条里，8 条全是「简历未证明」——
+    而它们**一条都没记下「本次按哪套口径数」**：
+    判定层在未证明分支**提前返回**，没走到 `compute_anchors`，
+    于是 `mark_counting_basis` 压根没被调用。
+    """
+
+    def test_an_unproven_aligned_item_carries_the_basis(self):
+        from app.services.alignment import align_requirements
+        from app.services.judging import judge_requirement
+
+        req = _req(text="熟悉 Java 与 java 开发")
+        align_requirements([req], None)
+        # 简历里没有对应证据 → 落「简历未证明」
+        out = judge_requirement(req, [_ev("负责供应链运营与流程梳理")])
+        assert out.state == "简历未证明"
+        assert isinstance(out.search_trace, dict)
+        assert out.search_trace.get(_BASIS_KEY), out.search_trace
+
+    def test_an_unproven_item_in_the_empty_vocabulary_branch_carries_the_basis(self):
+        from app.services.alignment import align_requirements
+        from app.services.judging import judge_requirement
+
+        req = _req(text="熟悉 Java 与 java 开发")
+        align_requirements([req], None)
+        out = judge_requirement(req, [_ev("负责供应链运营与流程梳理")])
+        assert out.state == "简历未证明"
+        assert out.search_trace.get(_BASIS_KEY) == _BASIS_DERIVED
 
 
 class TestBothBranchesCountTheSameWay:

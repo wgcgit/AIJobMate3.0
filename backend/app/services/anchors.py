@@ -17,7 +17,8 @@
 两条路径的**命中集合来源不同**：纯计算路径数的是匹配器找到的信号，
 模型路径数的是模型报上来、并且在原文里验证通过的信号。
 模型少报一项，那条就掉一档 —— 这是事实，不是口径漂移。
-别再写成「两条路径同口径」：**口径只有一份，命中集合各有来源。**
+别再写成「两条路径同口径」：
+**计数规则只有一份；命中的细项批次各有来源，同一条要求走不同分支会差一档。**
 
 **命中信号数是并集，不是最大值**
 
@@ -100,8 +101,26 @@ COUNTING_GROUPS_KEY = "counting_groups"
 # 痕迹写在**要求的检索轨迹**里：判定层本来就把 `requirement.search_trace`
 # 抄进判定结果的轨迹，落库也是白拿（JSON 列），报告里也看得见。
 COUNTING_BASIS_KEY = "counting_basis"
-COUNTING_BASIS_VOCAB = "vocab_groups"        # 按词表分组数（细项 / 身份写法）
+COUNTING_BASIS_VOCAB = "vocab_groups"        # 词表细项（对齐成功）
+COUNTING_BASIS_DERIVED = "derived_groups"    # 派生细项（对齐不上 / 词表为空）
 COUNTING_BASIS_LEGACY = "legacy_flat_count"  # 读不到分组 → 旧口径（命中数 = |命中|）
+
+# **分组自己的来源标记** —— 写在 `counting_groups` 里，跟着分组一起走。
+#
+# **为什么必须标来源**：两条对齐分支的**细项批次不是同一批** ——
+# 对齐成功时细项是词表条目的 `required_signals`，
+# 对齐不上时细项是**要求原文派生的短语**。
+# 计数**规则**只有一份（同一个 `count_hit_signals`），
+# 但**批次来源不同 ⇒ 同一条要求、同一段证据，走不同分支会差一档**。
+#
+# 以前「有没有分组」被当成了「是不是词表口径」——
+# 空词表分支明明用的是派生短语，痕迹却写着 `vocab_groups`，
+# 排障的人打开轨迹看到的是一个**假的**口径名。
+# → 来源由**写分组的那一层**标（`alignment.py`），
+#   读的时候**只认这个标记**，不许拿「有没有分组」去猜。
+COUNTING_SOURCE_KEY = "source"
+COUNTING_SOURCE_VOCAB = "vocab"
+COUNTING_SOURCE_DERIVED = "derived"
 
 # 角色优先级 —— PRD §三态判定：「命中证据按 role 取最高者（主导 > 参与 > 旁观）」
 ROLE_RANK: Dict[str, int] = {"主导": 3, "参与": 2, "旁观": 1}
@@ -179,7 +198,6 @@ def extract_counting_groups(
 
 def mark_counting_basis(
     requirement: StructuredRequirement,
-    groups: Optional[Dict[str, List[str]]] = None,
 ) -> Dict[str, Any]:
     """把「本次命中数按哪一套口径算」写进要求的检索轨迹。
 
@@ -196,8 +214,24 @@ def mark_counting_basis(
     **痕迹写在要求的检索轨迹里** —— 判定层本来就把 `requirement.search_trace`
     抄进判定结果的轨迹（纯计算路径直接引用，模型路径 `dict(...)` 拷一份），
     落库是白拿（本来就是 JSON 列），报告里也看得见。
-    写在这里而不是散在两条判定路径里，是因为**口径只有一份**：
+    写在这里而不是散在两条判定路径里，是因为**计数规则只有一份**：
     两条路径都调这一个函数，就不会漂。
+
+    **口径名由分组自己带的来源标记决定，不许拿「有没有分组」去猜**
+    （终审 I-1a 的一半修）：空词表分支用的也是派生短语，
+    拿「有没有分组」猜会把 `derived_groups` 标成 `vocab_groups` ——
+    排障的人打开轨迹看到的是一个**假的**口径名。
+
+    | 分组里的来源标记 | 口径名 | 含义 |
+    |---|---|---|
+    | `vocab` | `vocab_groups` | 细项 = 词表条目的 `required_signals` |
+    | `derived` | `derived_groups` | 细项 = 要求原文派生的短语 |
+    | 没有分组 | `legacy_flat_count` | 旧口径（命中数 = 命中条数） |
+    | 有分组但没有来源标记 | `vocab_groups` | 老数据的分组（向前兼容，按历史上写下的口径算） |
+
+    ⚠️ **同一个要求走不同分支会差一档** —— 计数规则只有一份，
+    但**命中的细项批次各有来源**（词表细项 vs 要求原文派生短语）。
+    「口径只有一份」这句话**只对规则成立**，不对批次成立。
 
     返回写好的轨迹（调用方一般不用拿，但 model_judging 抄轨迹时要用）。
     """
@@ -205,9 +239,18 @@ def mark_counting_basis(
     if not isinstance(trace, dict):
         trace = {}
         requirement.search_trace = trace
-    trace[COUNTING_BASIS_KEY] = (
-        COUNTING_BASIS_VOCAB if groups else COUNTING_BASIS_LEGACY
-    )
+    raw = trace.get(COUNTING_GROUPS_KEY)
+    source = raw.get(COUNTING_SOURCE_KEY) if isinstance(raw, dict) else None
+    if source == COUNTING_SOURCE_DERIVED:
+        basis = COUNTING_BASIS_DERIVED
+    elif source == COUNTING_SOURCE_VOCAB:
+        basis = COUNTING_BASIS_VOCAB
+    elif isinstance(raw, dict) and (raw.get("aspects") or raw.get("identity")):
+        # 老数据的分组没有来源标记 —— 历史上它写下的就是词表口径。
+        basis = COUNTING_BASIS_VOCAB
+    else:
+        basis = COUNTING_BASIS_LEGACY
+    trace[COUNTING_BASIS_KEY] = basis
     return trace
 
 
@@ -365,8 +408,10 @@ def compute_anchors(
 
     # **计数口径留痕** —— 有分组还是退回旧口径，写进检索轨迹。
     # 两条判定路径都走 `compute_anchors`，所以痕迹只写一次，不会漂。
+    # 口径名由分组自带的来源标记决定（`mark_counting_basis` 内部读它），
+    # **不许**在这里拿「有没有分组」去猜 —— 空词表分支用的也是派生短语。
+    mark_counting_basis(requirement)
     groups = extract_counting_groups(requirement)
-    mark_counting_basis(requirement, groups)
 
     return AnchorFacts(
         hit_signals=signals,

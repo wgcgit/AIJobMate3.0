@@ -18,7 +18,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
-from app.services.anchors import COUNTING_GROUPS_KEY
+from app.services.anchors import (
+    COUNTING_GROUPS_KEY,
+    COUNTING_SOURCE_DERIVED,
+    COUNTING_SOURCE_KEY,
+    COUNTING_SOURCE_VOCAB,
+    mark_counting_basis,
+)
 from app.services.structuring import StructuredRequirement
 from app.services.vocabulary import TagEntry, VocabularyIndex
 
@@ -76,6 +82,11 @@ def align_requirements(
                     # 不用加数据库列；判定层读它也不用新开依赖。
                     COUNTING_GROUPS_KEY: _counting_groups_of(index, best.tag_id, r),
                 }
+                # **计数口径的痕迹跟分组写在同一个地方** ——
+                # 分组从哪来，这一层是**唯一知道**的；
+                # 写在判定层就得靠「有没有分组」去猜（那就猜错了，
+                # 空词表分支的派生短语会被标成词表口径）。
+                mark_counting_basis(r)
                 result.aligned += 1
                 continue
 
@@ -85,6 +96,7 @@ def align_requirements(
                 **trace.to_dict(),
                 COUNTING_GROUPS_KEY: _fallback_counting_groups(r),
             }
+            mark_counting_basis(r)
         else:
             result.unaligned.append(r.req_code)
             r.signals = _fallback_signals(r)
@@ -110,6 +122,9 @@ def align_requirements(
                 "candidates": [],
                 COUNTING_GROUPS_KEY: _fallback_counting_groups(r),
             }
+            # **这一支的口径是「派生细项」，不是「词表细项」** ——
+            # 标记由分组自带的 `source` 决定（`mark_counting_basis` 内部读它）。
+            mark_counting_basis(r)
 
     return result
 
@@ -171,7 +186,14 @@ def _counting_groups_of(
     for s in [entry.name] + list(entry.synonyms) + ([r.capability] if r.capability else []):
         if s and s not in identity:
             identity.append(s)
-    return {"aspects": aspects, "identity": identity}
+    return {
+        "aspects": aspects,
+        "identity": identity,
+        # **来源标记** —— 「这批细项是词表的」。
+        # 计数规则只有一份，但**批次来源不同 ⇒ 同一条要求走不同分支会差一档**；
+        # 排障的人要看得出走的是哪一支，不许靠猜。
+        COUNTING_SOURCE_KEY: COUNTING_SOURCE_VOCAB,
+    }
 
 
 def _fallback_counting_groups(r: StructuredRequirement) -> Dict[str, List[str]]:
@@ -188,12 +210,22 @@ def _fallback_counting_groups(r: StructuredRequirement) -> Dict[str, List[str]]:
     于是**同一条要求、同一段证据，挂靠到词表就掉一档**
     （对齐时 n=1 部分满足/2，未对齐时 n=3 满足/4）。
 
-    两条分支的差别只应该有「**命中集合从哪来**」这一个：
+    两条分支的**计数规则**相同（同一个 `count_hit_signals`），
+    但**细项批次各有来源** —— 这是事实，不是 bug，也不是「同一份口径」：
 
-    | | 细项从哪来 | 身份写法从哪来 |
-    |---|---|---|
-    | 挂靠成功 | 词表条目的 `required_signals` | 标签名 + 同义词 |
-    | 挂靠不上 | 要求原文派生的短语 | 能力名 |
+    | | 细项从哪来 | 身份写法从哪来 | 来源标记 |
+    |---|---|---|---|
+    | 挂靠成功 | 词表条目的 `required_signals` | 标签名 + 同义词 | `vocab` |
+    | 挂靠不上 | 要求原文派生的短语 | 能力名 | `derived` |
+
+    ⚠️ **同一条要求、同一段证据，走不同分支会差一档** ——
+    派生短语与简历原句的字面重合度高，命中的项更多，
+    于是「部分满足/2」在未对齐分支上变成「满足/4」。
+    **「计数规则只有一份」这句话只对规则成立，不对批次成立。**
+
+    ⚠️ **要不要让两条分支用同一批细项，是一条口径决策** ——
+    它会动分数基线，且与词表侧的整改耦合，**留给 V3.2**。
+    这一层只负责**把走的是哪一支标出来**（`counting_basis`）。
 
     **门槛的正向信号不是证据细项。** `gate_rule.required_signals` 是
     「这条硬性条件怎么算通过」的判据 —— 门槛的状态由门槛三态判定说了算，
@@ -216,7 +248,18 @@ def _fallback_counting_groups(r: StructuredRequirement) -> Dict[str, List[str]]:
     identity: List[str] = []
     if r.capability and r.capability not in identity:
         identity.append(r.capability)
-    return {"aspects": aspects, "identity": identity}
+    return {
+        "aspects": aspects,
+        "identity": identity,
+        # **来源标记** —— 「这批细项是要求原文派生的」，**不是词表的**。
+        #
+        # ⚠️ 这一支**偏松**：派生短语与简历原句的字面重合度高，
+        # 同一条要求、同一段证据，挂上词表判「部分满足/2」、
+        # 挂不上就判「满足/4」—— **差一档**。
+        # 那是**口径决策**（要不要让未对齐要求也用词表细项），
+        # **留给 V3.2**，这一层只负责**把它标出来**。
+        COUNTING_SOURCE_KEY: COUNTING_SOURCE_DERIVED,
+    }
 
 
 def _gate_signals(r: StructuredRequirement) -> List[str]:

@@ -26,6 +26,7 @@ from app.models.analysis import (
 )
 from app.models.snapshot import JobSnapshot, ResumeSnapshot
 from app.services.analysis import AnalysisResult
+from app.services.judging import degrade_to_unproven
 from app.services.scoring import (
     JudgementResult,
     aggregate,
@@ -274,6 +275,8 @@ def persist_analysis(
     # ---- 6. 判定留痕
     for r, j in zip(result.requirements, result.judgements):
         state, score = j.state, j.score
+        # **文案默认跟判定结果走** —— 降级时才会被换掉（见下）。
+        reason, missing = j.reason, j.missing
         trace = j.search_trace
 
         # **落库校验器强制检查**（PRD §三态判定：
@@ -291,7 +294,14 @@ def persist_analysis(
         try:
             validate_state_score(state, score)
         except ValueError:
-            state, score = "简历未证明", None
+            # **状态、分数、文案一起降**（终审复审 N-1）——
+            # 只降状态不降文案，落库行就是
+            # 「简历未证明」配「有明确证据支持：主导，命中 4 项信号」，
+            # 报告页上三处自相矛盾。
+            # 降级文案只有一份（`judging.degrade_to_unproven` 用的是
+            # `UNPROVEN_REASON` / `UNPROVEN_MISSING` 那两句固定文案）。
+            state, score, reason, missing = degrade_to_unproven(
+                state, score, j.reason, j.missing)
             trace = {
                 **(trace or {}),
                 "state_score_degraded": (
@@ -305,8 +315,8 @@ def persist_analysis(
             state=state,
             score=score,
             cited_ev=j.cited_ev,
-            reason=j.reason,
-            missing=j.missing,
+            reason=reason,
+            missing=missing,
             search_trace=trace,
             gate_state=j.gate_state,
             gate_reason=j.gate_reason,

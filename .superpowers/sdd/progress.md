@@ -792,7 +792,7 @@ before/after 对照见修复报告 §3。
 |---|---|---|---|
 | 1 | 未证明文案硬编码五处 | ✅ **修**（M-9） | 收成 `UNPROVEN_REASON` / `UNPROVEN_MISSING` / `MISSING_ZERO_HITS` 三个常量 |
 | 2 | `compose_reason` 的 `model_reasoning`/`rejected_count` 无调用方 | ✅ **失效（已复核）** | 现在有两个真实调用方：`judging.py:321`（纯计算）与 `model_judging.py:1024`（模型路径） |
-| 3 | `MatchedEvidence` 的 `signal_count`/`is_recent`/`is_stale` 不再被读 | ⚠️ **部分失效（复核后修正终审的结论）** | `is_recent`/`is_stale` **确实没有读者**（死字段）；但 **`signal_count` 有读者** —— `anchors.py:313` 的同分决胜（`-item.signal_count`）→ **不能删**。终审写「三个字段全是死字段」不准确 |
+| 3 | `MatchedEvidence` 的 `signal_count`/`is_recent`/`is_stale` 不再被读 | ✅ **失效（2026-12-01 复审复核后更正）** | **终审是对的，复审的 grep 也对**：三个字段在生产里**确实是死字段**。⚠️ 修复波报告曾说「`signal_count` 有读者（`anchors.py:313`）」—— **那个读者是 `AcceptedEvidence.signal_count`（另一个类的 property，`anchors.py:150`）**，不是 `MatchedEvidence.signal_count`（`judging.py:98` 的普通字段）→ 修复波那句**已更正**（见 `final-fix-report.md` §6 第 6 条） |
 | 4 | `role` 取自单条最优证据而非最高 role | 📌 **留给 V3.2（已写进交付文档）** | PRD §三态判定写的是「取**最高者**」，今天只在**默认锚点顺序**下成立。改它会连带改分数基线 |
 | 5 | 未证明路径也设 `conflict` | 📌 **记进文档（不改行为）** | 与匹配路径一致、无害；改它会让两条路径不一致 |
 | 6 | `tests/test_anchors.py` 未使用的 `import pytest` | ✅ **修**（M-7） | 删一行 |
@@ -816,5 +816,66 @@ before/after 对照见修复报告 §3。
 4. **未对齐分支的命中集合仍比对齐分支「松」**（派生信号就是要求原文）——
    I-1(b) 修的是**计数规则**（同构），不是**命中来源**（那是设计）→ 需要一条口径决策。
 5. **模型路径的分数随模型输出波动**（两次真跑 22.49 / 33.10）——
-   本波只跑了 2 次（派单上限），**无法用多次采样坐实**；采样范围内 4 条逐位相同。
+   本波只跑了 2 次（派单上限），**无法用多次采样坐实**。
+   ⚠️ **「采样范围内 4 条逐位相同」这句是错的**（收尾前复审 M-C 核实）：
+   本轮自己比对两份实测输出 → **21 条里 11 条判定细节有差异**，
+   **采样范围内 R07 的 `sampling_fallback_error` 也不同**。
+   → **47.0 → 31.8 秒的差不能全部归因于并行化**。
 6. 词表/检索那一波的两笔债（`covered_ratio` 方向反了、细项串味）**没动**。
+
+---
+
+## 收尾前最后一波（3 Important + 7 Minor）—— 2026-12-01
+
+> 复审报告：`.superpowers/sdd/final-fix-review-report.md`（**还要再修：3 Important、7 Minor**）
+> 派单：`.superpowers/sdd/last-fix-brief.md`
+> 修复报告：`.superpowers/sdd/last-fix-report.md`
+> 后端 **659 通过** / 前端 **57 通过**（本波后端 +10、前端 +3）
+
+复审结论：上一波的 7 条 Important 里 **5 条完全修对**
+（I-2 / I-3 / I-5 / I-6 + I-7 的实现），
+**2 条只修一半**（I-1 的 a / b），
+而 **I-4 的降级路径引出一条新的 Important（N-1）**。
+
+### 这一波修了什么
+
+| # | 改了什么 | 影响 |
+|---|---|---|
+| **N-1** | state↔score 不匹配时**降级连文案一起降** —— 新增 `judging.degrade_to_unproven`（**全仓一份实现**，聚合前 `analysis.py` 与落库前 `persistence.py` 两处都调它）；`state_score_degraded` 进前端白名单 | 以前落库行是「简历未证明」配「有明确证据支持：主导，命中 4 项信号」→ **报告页三处自相矛盾**；而且降级**页面上一个字都没有**（不落 notes、不进 API、不在白名单） |
+| **I-1(a)** | `counting_basis` 加第三个值 `derived_groups`；口径名由**分组自带的 `source` 标记**决定（`COUNTING_SOURCE_KEY`），不许再拿「有没有分组」去猜 | 空词表分支以前把**派生短语**标成 `vocab_groups` —— 那是**一个假的口径名** |
+| **I-1(b)** | 「口径只有一份」改成**实话**：「计数规则只有一份；命中的细项批次各有来源，同一条要求走不同分支会差一档」 | 代码注释 / 交付文档 / 台账全改；`judging.py` 那三处**是真的**（信号全集同一份、匹配对象同一个函数），**没动**；**PRD 不用改** |
+| **M-A** | `judging.py` 锚定表 docstring 与 PRD s=1 行**逐字对齐**（补「命中信号 = 0」） | 以前 docstring 漏了「命中 0 项」这个新情形 |
+| **M-B / M-D** | `counting_basis` 进前端白名单（标签「计数口径」，值翻成人话） | 老数据那条只剩这一个键 → 白名单一个都不匹配 → **折叠面板整个不出现** |
+| **M-C** | 「47.0 → 31.8 秒」的归因**改软** | 本轮自己比对两份实测输出：**21 条里 11 条判定细节有差异**；**采样范围内 R07 的 `sampling_fallback_error` 也不同** ⇒「采样范围内 4 条逐位相同」**是错的** |
+| **M-F** | 口径痕迹**跟分组写在同一个地方**（`alignment.py` 写分组时顺手写） | 以前只在 `compute_anchors` 里写 ⇒ 未证明分支提前返回 ⇒ **8 条「简历未证明」一条都没留痕** |
+| **M-G** | 交付文档 4 处数字 | 命中合计 **26 → 25**；极差 **16.2 → 35.4 / 17.0**；**65.68 有两个来源**；「口径只有一份」改成实话 |
+
+### 这一波**没做**什么（口径决策，控制器已拍：进 V3.2）
+
+1. **未对齐分支偏松**（细项批次不同 ⇒ 同要求差一档）——
+   只做「让来源**看得见**」（`counting_basis` 三个值 + 报告页写出来），
+   **不许**为了让两条分支分数一样去改计数规则。
+2. **纯计算路径的「检索范围」比模型路径窄**（M-E：严格命中 vs 严格∪相似召回）
+   ⇒ 兜底路径给的状态与主路径不同。
+   改它会动纯计算路径的分数基线，与上一条耦合 → 一起排。
+
+### 实测
+
+- **纯计算路径 57.871064467766125**（与修复波测的**同一个数** ⇒ 这一波确实没碰计数规则）
+- 命中信号合计 **25**；「简历未证明」**8** 条（与上一波一致）
+- 后端 **659** / 前端 **57**
+
+### 变异复现（每条新用例都先证明它在缺陷还在的代码上会红）
+
+| 退回的缺陷 | 变红的用例 |
+|---|---|
+| 降级不改文案（`analysis.py` + `persistence.py`） | `test_the_aggregation_stage_degrades_the_copy_too`、`test_the_persisted_row_keeps_no_satisfied_tier_copy` |
+| 不写 `source` 标记 + 不写口径痕迹（`alignment.py`） | `test_the_aligned_branch_marks_the_vocabulary_source`、`test_the_fallback_branch_marks_the_derived_source`、`test_an_unproven_aligned_item_carries_the_basis`、`test_an_unproven_item_in_the_empty_vocabulary_branch_carries_the_basis`、`test_the_vocabulary_counting_is_recorded_too` |
+| 前端白名单去掉两个键 | 3 条前端新用例全红 |
+
+### 台账更正
+
+**#3 改成完全失效** —— 复审 grep 确认终审是对的：
+`anchors.py:356` 读的是 **`AcceptedEvidence.signal_count`（另一个类的 property）**，
+`MatchedEvidence` 的三个字段在生产里**确实是死字段**。
+修复波报告里那句「`signal_count` 有读者」**已更正**（`final-fix-report.md` §6 第 6 条）。

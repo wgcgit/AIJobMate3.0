@@ -21,6 +21,7 @@ from app.services.evidence import EvidenceBlock, extract_evidence
 from app.services.judging import (
     JudgementOutcome,
     build_candidates,
+    degrade_to_unproven,
     judge_requirement,
 )
 from app.services.llm import LLMClient, CallMeter
@@ -105,8 +106,12 @@ def _enforce_state_score(
                     f"{j.req_code}：状态与分数不匹配"
                     f"（{j.state}/{j.score}），已降级为「简历未证明」"
                 )
-            j.state = "简历未证明"
-            j.score = None
+            # **文案跟着一起降**（终审复审 N-1）——
+            # 只改状态不改文案，报告页会出现
+            # 「简历未证明」配「有明确证据支持：主导，命中 4 项信号」，
+            # 同一页三处自相矛盾。降级文案只有一份（`judging.degrade_to_unproven`）。
+            j.state, j.score, j.reason, j.missing = degrade_to_unproven(
+                j.state, j.score, j.reason, j.missing)
 
 
 def _merge_search_trace(

@@ -27,7 +27,11 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.db.database import Base  # noqa: E402
 from app.models.analysis import Judgement, ReportSnapshot  # noqa: E402
 from app.services.analysis import AnalysisResult  # noqa: E402
-from app.services.judging import JudgementOutcome  # noqa: E402
+from app.services.judging import (  # noqa: E402
+    UNPROVEN_MISSING,
+    UNPROVEN_REASON,
+    JudgementOutcome,
+)
 from app.services.persistence import persist_analysis  # noqa: E402
 from app.services.scoring import AggregateResult  # noqa: E402
 from app.services.structuring import StructuredRequirement  # noqa: E402
@@ -149,3 +153,38 @@ class TestStateScoreIsCheckedOnPersist:
         report = db.query(ReportSnapshot).filter(
             ReportSnapshot.id == report_id).first()
         assert report is not None
+
+
+class TestTheDegradationRewritesTheCopy:
+    """降级时**文案也要一起降**（终审复审 N-1）。
+
+    只降状态不降文案，落库行就是
+    「简历未证明」配「有明确证据支持：主导，命中 4 项信号」——
+    报告页上状态、正文、缺失三处自相矛盾。
+    """
+
+    def test_the_persisted_row_keeps_no_satisfied_tier_copy(self, db):
+        result = _result("满足", 2)
+        result.judgements[0].reason = "有明确证据支持：主导，命中 4 项信号"
+        result.judgements[0].missing = "缺少可量化的成果或达标的规模证明"
+
+        persist_analysis(db, user_id=1, result=result,
+                         jd_text="JD", resume_text="简历")
+
+        row = db.query(Judgement).all()[0]
+        assert row.state == "简历未证明"
+        assert row.score is None
+        assert "有明确证据支持" not in (row.reason or "")
+        assert "缺少可量化的成果" not in (row.missing or "")
+        assert row.reason == UNPROVEN_REASON
+        assert row.missing == UNPROVEN_MISSING
+
+    def test_the_degradation_trace_is_still_written(self, db):
+        """降级留痕不许被这次修复弄丢。"""
+        result = _result("满足", 2)
+
+        persist_analysis(db, user_id=1, result=result,
+                         jd_text="JD", resume_text="简历")
+
+        row = db.query(Judgement).all()[0]
+        assert "state_score_degraded" in (row.search_trace or {})

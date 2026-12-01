@@ -494,12 +494,17 @@ cd backend && PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/l
    I-1(b) 修的是**计数规则**，不是**命中来源**。需要一条口径决策。
 5. **模型路径的分数随模型输出波动**（两次真跑 22.49 / 33.10）——
    派单只给 2 次额度，**无法用多次采样坐实**。
-6. **台账 #3 只算「部分失效」**：终审说 `MatchedEvidence` 的
-   `signal_count` / `is_recent` / `is_stale` 三个字段都是死字段；
-   复核发现 **`signal_count` 有读者**（`anchors.py:313` 的同分决胜
-   `-item.signal_count`）→ **不能删**。
-   `is_recent` / `is_stale` 确实没有读者（是死字段，可删，但删不删都行）。
-   → 按派单「**确认真的删干净了再标失效**」，这一条**没标成完全失效**。
+6. ~~台账 #3 只算「部分失效」~~ ⚠️ **本条已被复审推翻（2026-12-01 更正）** ——
+   终审说 `MatchedEvidence` 的 `signal_count` / `is_recent` / `is_stale`
+   三个字段都是死字段；**我当时的复核说 `signal_count` 有读者**
+   （`anchors.py:313` 的同分决胜 `-item.signal_count`）→ **不能删**。
+   **那个读者是 `AcceptedEvidence.signal_count` —— 另一个类的 property**
+   （`anchors.py:150`，`len(self.hit_signals)`），
+   **不是 `MatchedEvidence.signal_count`（judging.py:98 的普通字段）**。
+   → **终审是对的，复审的 grep 也对**：这三个字段在生产里**确实是死字段**，
+   `MatchedEvidence.signal_count` **没有任何读者**。
+   → 台账 #3 应标**完全失效**（不是「部分失效」）。
+   （行号也变了：`anchors.py:313` → 现在的 `anchors.py:356`。）
 7. 词表/检索那一波的两笔债（`covered_ratio` 方向反了、细项串味）**没动**。
 8. 串味普查（词表内容活）**留给下一波**（派单明确不动词表数据本身）。
 

@@ -24,6 +24,8 @@ export const TRACE_SCALAR_FIELDS = [
   'total_in_family',
   'total_in_table',
   'fallback_used',
+  'counting_basis',
+  'state_score_degraded',
   'notes'
 ] as const
 
@@ -50,6 +52,8 @@ export interface TraceView {
   total_in_family?: number
   total_in_table?: number
   fallback_used?: boolean
+  counting_basis?: string
+  state_score_degraded?: string
   notes?: string[]
   candidates: TraceCandidateView[]
 }
@@ -61,7 +65,29 @@ export const TRACE_FIELD_LABELS: Record<string, string> = {
   total_in_family: '同族标签数',
   total_in_table: '全表标签数',
   fallback_used: '是否回退全表',
+  counting_basis: '计数口径',
+  state_score_degraded: '一致性降级',
   notes: '检索说明'
+}
+
+/**
+ * **值的**显示名 —— 有些键的值是内部代号，要翻成人话。
+ *
+ * `counting_basis` 的三个值对应「细项这批命中是从哪来的」：
+ *
+ * | 值 | 含义 |
+ * |---|---|
+ * | `vocab_groups` | 细项 = 词表条目的 `required_signals` |
+ * | `derived_groups` | 细项 = 要求原文派生的短语（**偏松**：同一条要求挂上词表与挂不上会差一档） |
+ * | `legacy_flat_count` | 读不到计数分组 → 旧口径（命中数 = 命中条数） |
+ *
+ * ⚠️ 这三个值**不是同一件事的三个档位** ——
+ * 「计数规则只有一份」，但**命中的细项批次各有来源**。
+ */
+export const TRACE_VALUE_LABELS: Record<string, string> = {
+  vocab_groups: '词表细项',
+  derived_groups: '派生细项（要求原文）',
+  legacy_flat_count: '旧口径（读不到分组）'
 }
 
 export const TRACE_CANDIDATE_FIELD_LABELS: Record<string, string> = {

@@ -39,6 +39,7 @@ import { computed } from 'vue'
 import {
   TRACE_SCALAR_FIELDS,
   TRACE_FIELD_LABELS,
+  TRACE_VALUE_LABELS,
   buildTraceView
 } from './searchTrace'
 
@@ -62,7 +63,9 @@ function scalarText(key: string): string {
   if (!view.value) return ''
   const v = (view.value as any)[key]
   if (typeof v === 'boolean') return v ? '是' : '否'
-  return String(v)
+  // 有些键的值是内部代号（`counting_basis`）—— 翻成人话再显示。
+  const labelled = TRACE_VALUE_LABELS[String(v)]
+  return labelled || String(v)
 }
 </script>
 

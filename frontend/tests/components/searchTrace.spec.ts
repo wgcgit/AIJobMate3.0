@@ -77,7 +77,6 @@ describe('检索范围面板的白名单', () => {
     expect(view!.candidates[0].synonyms_checked).toBe(2)
     expect(view!.candidates[0].synonym_hits).toBe(1)
   })
-
   it('**白名单外的字段一个都不许留下**', () => {
     const view = buildTraceView(fullTrace())
     const keys = Object.keys(view!)
@@ -151,5 +150,70 @@ describe('检索范围面板的渲染', () => {
     })
     expect(wrapper.text()).not.toContain('检索范围')
     expect(wrapper.find('.n-collapse').exists()).toBe(false)
+  })
+})
+
+/**
+ * 「计数口径」与「一致性降级」必须**在页面上看得见**。
+ *
+ * 两条都是终审复审的 Important：
+ *
+ * - **计数口径**（I-1a 的一半修）：以前 `counting_basis` 不在白名单里 ——
+ *   老数据那条只剩这一个键，白名单一个都不匹配 →
+ *   **折叠面板整个不出现** → 排障的人在页面上完全看不出这条是按旧口径数的。
+ * - **一致性降级**（N-1）：state↔score 不匹配时降级成「简历未证明」，
+ *   降级这件事以前**页面上一个字都没有**（不落 notes、不进 API、不在白名单）。
+ */
+describe('计数口径与降级痕迹要看得见', () => {
+  const stubs = {
+    NCollapse: { template: '<div class="n-collapse"><slot /></div>' },
+    NCollapseItem: {
+      props: ['title'],
+      template:
+        '<div class="n-collapse-item"><div class="collapse-title">{{ title }}</div><slot /></div>'
+    }
+  }
+
+  it('旧口径那条 —— 面板要出现，口径要写出来', () => {
+    const trace = { counting_basis: 'legacy_flat_count' }
+    const view = buildTraceView(trace)
+    expect(view).not.toBeNull()
+    expect(hasTraceContent(view)).toBe(true)
+
+    const wrapper = mount(SearchTracePanel, {
+      props: { trace },
+      global: { stubs }
+    })
+    const text = wrapper.text()
+    expect(text).toContain('计数口径')
+    expect(text).toContain('旧口径')
+    expect(text).not.toContain('legacy_flat_count')
+  })
+
+  it('派生细项与词表细项要分得出来', () => {
+    for (const [raw, shown] of [
+      ['derived_groups', '派生细项'],
+      ['vocab_groups', '词表细项']
+    ]) {
+      const wrapper = mount(SearchTracePanel, {
+        props: { trace: { counting_basis: raw } },
+        global: { stubs }
+      })
+      expect(wrapper.text()).toContain(shown)
+    }
+  })
+
+  it('一致性降级要显示出来', () => {
+    const trace = {
+      counting_basis: 'vocab_groups',
+      state_score_degraded: '状态与分数不匹配（满足/2），已降级为「简历未证明」'
+    }
+    const wrapper = mount(SearchTracePanel, {
+      props: { trace },
+      global: { stubs }
+    })
+    const text = wrapper.text()
+    expect(text).toContain('一致性降级')
+    expect(text).toContain('已降级为「简历未证明」')
   })
 })
