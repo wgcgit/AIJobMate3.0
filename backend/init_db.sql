@@ -29,11 +29,11 @@ CREATE TABLE requirements (
 	FOREIGN KEY(capability_tag_id) REFERENCES standard_ability_tags (id)
 )
 
-CREATE INDEX ix_requirements_job_snapshot_id ON requirements (job_snapshot_id)
-
 CREATE INDEX ix_req_snapshot_code ON requirements (job_snapshot_id, req_code)
 
 CREATE INDEX ix_requirements_family_id ON requirements (family_id)
+
+CREATE INDEX ix_requirements_job_snapshot_id ON requirements (job_snapshot_id)
 
 -- ---- evidence
 CREATE TABLE evidence (
@@ -81,9 +81,9 @@ CREATE TABLE judgements (
 	FOREIGN KEY(requirement_id) REFERENCES requirements (id)
 )
 
-CREATE INDEX ix_jdg_req_round ON judgements (requirement_id, sample_round)
-
 CREATE INDEX ix_judgements_requirement_id ON judgements (requirement_id)
+
+CREATE INDEX ix_jdg_req_round ON judgements (requirement_id, sample_round)
 
 -- ---- report_snapshots
 CREATE TABLE report_snapshots (
@@ -104,6 +104,8 @@ CREATE TABLE report_snapshots (
 	degraded INTEGER, 
 	version VARCHAR(20), 
 	llm_calls INTEGER, 
+	notes JSON, 
+	stage_timings JSON, 
 	created_at DATETIME DEFAULT now(), 
 	PRIMARY KEY (id), 
 	FOREIGN KEY(user_id) REFERENCES users (id), 
@@ -132,9 +134,9 @@ CREATE TABLE weight_profiles (
 	PRIMARY KEY (id)
 )
 
-CREATE UNIQUE INDEX ux_weight_jd_hash ON weight_profiles (jd_hash)
-
 CREATE INDEX ix_weight_profiles_jd_hash ON weight_profiles (jd_hash)
+
+CREATE UNIQUE INDEX ux_weight_jd_hash ON weight_profiles (jd_hash)
 
 -- ---- user_weight_adjusts
 CREATE TABLE user_weight_adjusts (
@@ -172,6 +174,21 @@ CREATE TABLE feedbacks (
 CREATE INDEX ix_feedbacks_judgement_id ON feedbacks (judgement_id)
 
 CREATE INDEX ix_feedbacks_user_id ON feedbacks (user_id)
+
+-- ---- llm_extraction_cache
+CREATE TABLE llm_extraction_cache (
+	id BIGINT NOT NULL AUTO_INCREMENT, 
+	user_id BIGINT NOT NULL, 
+	content_hash VARCHAR(64) NOT NULL, 
+	content_type ENUM('jd','resume') NOT NULL, 
+	stage VARCHAR(50) NOT NULL, 
+	extracted_tags TEXT NOT NULL, 
+	created_at DATETIME DEFAULT now(), 
+	PRIMARY KEY (id), 
+	CONSTRAINT uk_user_content_stage UNIQUE (user_id, content_hash, content_type, stage)
+)
+
+CREATE INDEX ix_llm_extraction_cache_user_id ON llm_extraction_cache (user_id)
 
 -- ---- jobs
 CREATE TABLE jobs (
@@ -239,39 +256,11 @@ CREATE TABLE resume_snapshots (
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
 
-CREATE INDEX ix_resume_snapshots_report_id ON resume_snapshots (report_id)
+CREATE INDEX ix_resume_snapshots_resume_hash ON resume_snapshots (resume_hash)
 
 CREATE INDEX ix_resume_snapshots_user_id ON resume_snapshots (user_id)
 
-CREATE INDEX ix_resume_snapshots_resume_hash ON resume_snapshots (resume_hash)
-
--- ---- users
-CREATE TABLE users (
-	id BIGINT NOT NULL AUTO_INCREMENT, 
-	username VARCHAR(50) NOT NULL, 
-	password_hash VARCHAR(255) NOT NULL, 
-	`role` ENUM('admin','user'), 
-	created_at DATETIME DEFAULT now(), 
-	updated_at DATETIME DEFAULT now(), 
-	PRIMARY KEY (id)
-)
-
-CREATE UNIQUE INDEX ix_users_username ON users (username)
-
--- ---- llm_extraction_cache
-CREATE TABLE llm_extraction_cache (
-	id BIGINT NOT NULL AUTO_INCREMENT, 
-	user_id BIGINT NOT NULL, 
-	content_hash VARCHAR(64) NOT NULL, 
-	content_type ENUM('jd','resume') NOT NULL, 
-	stage VARCHAR(50) NOT NULL, 
-	extracted_tags TEXT NOT NULL, 
-	created_at DATETIME DEFAULT now(), 
-	PRIMARY KEY (id), 
-	CONSTRAINT uk_user_content_stage UNIQUE (user_id, content_hash, content_type, stage)
-)
-
-CREATE INDEX ix_llm_extraction_cache_user_id ON llm_extraction_cache (user_id)
+CREATE INDEX ix_resume_snapshots_report_id ON resume_snapshots (report_id)
 
 -- ---- standard_ability_tags
 CREATE TABLE standard_ability_tags (
@@ -290,13 +279,13 @@ CREATE TABLE standard_ability_tags (
 	PRIMARY KEY (id)
 )
 
-CREATE INDEX ix_standard_ability_tags_canonical_id ON standard_ability_tags (canonical_id)
-
 CREATE INDEX ix_standard_ability_tags_family_id ON standard_ability_tags (family_id)
 
-CREATE INDEX ix_tag_family_name ON standard_ability_tags (family_id, standard_name)
+CREATE INDEX ix_standard_ability_tags_canonical_id ON standard_ability_tags (canonical_id)
 
 CREATE INDEX ix_standard_ability_tags_standard_name ON standard_ability_tags (standard_name)
+
+CREATE INDEX ix_tag_family_name ON standard_ability_tags (family_id, standard_name)
 
 -- ---- tag_synonyms
 CREATE TABLE tag_synonyms (
@@ -308,11 +297,11 @@ CREATE TABLE tag_synonyms (
 	FOREIGN KEY(tag_id) REFERENCES standard_ability_tags (id)
 )
 
+CREATE INDEX ix_tag_synonyms_synonym ON tag_synonyms (synonym)
+
 CREATE INDEX ix_tag_synonyms_tag_id ON tag_synonyms (tag_id)
 
 CREATE INDEX ix_synonym_lower ON tag_synonyms (synonym, tag_id)
-
-CREATE INDEX ix_tag_synonyms_synonym ON tag_synonyms (synonym)
 
 -- ---- tag_candidate_pool
 CREATE TABLE tag_candidate_pool (
@@ -354,5 +343,18 @@ CREATE TABLE system_config (
 	PRIMARY KEY (id), 
 	UNIQUE (key_name)
 )
+
+-- ---- users
+CREATE TABLE users (
+	id BIGINT NOT NULL AUTO_INCREMENT, 
+	username VARCHAR(50) NOT NULL, 
+	password_hash VARCHAR(255) NOT NULL, 
+	`role` ENUM('admin','user'), 
+	created_at DATETIME DEFAULT now(), 
+	updated_at DATETIME DEFAULT now(), 
+	PRIMARY KEY (id)
+)
+
+CREATE UNIQUE INDEX ix_users_username ON users (username)
 
 SET FOREIGN_KEY_CHECKS = 1;

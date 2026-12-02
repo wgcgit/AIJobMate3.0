@@ -729,6 +729,11 @@ def build_report_response(
         high_cost=bool(report.high_cost),
         degraded=bool(report.degraded),
         coverage_insufficient=coverage < settings.COVERAGE_FLOOR,
+        # ⚠️ **拦截日志要查得到** ✓ ✓ —— PRD §上线门槛第 3 条。
+        # 以前这批 notes 既不落库也不进响应 ⇒ 「拦截了却查不到」✓ ✗。
+        notes=list(report.notes or []),
+        # 阶段级耗时 ✓ ✓ —— 端到端 90 秒那条目标要靠它分解 ✓ ✓
+        stage_timings=dict(report.stage_timings or {}),
     )
 
 

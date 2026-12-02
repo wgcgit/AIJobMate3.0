@@ -218,6 +218,13 @@ def persist_analysis(
         degraded=1 if result.degraded else 0,
         version="3.1",
         llm_calls=result.llm_calls,
+        # ⚠️ **拦截/降级日志落库** ✓ ✓ —— PRD §上线门槛第 3 条：「拦截日志可查」。
+        # 以前这批 notes 只活在内存里 ⇒ 拦截了却查不到 ✓ ✗。
+        # ⚠️ **有上限** ✓ ✓ —— notes 是无界的（每条证据都可能产生一条）✓ ✗
+        # → 全存会把快照撑大 ✓ ✗。前 50 条 ✓ ✓（够看出「哪条被拦了」✓ ✓）。
+        notes=(result.notes or [])[:50],
+        # 阶段级耗时 ✓ ✓ —— 没有分解就优化不了 90 秒那条目标 ✓ ✗
+        stage_timings=result.stage_timings or None,
     )
     db.add(report)
     db.flush()

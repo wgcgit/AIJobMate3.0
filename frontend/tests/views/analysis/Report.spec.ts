@@ -507,3 +507,56 @@ describe('报告页检索范围', () => {
     expect(wrapper.findAll('.n-collapse').length).toBe(0)
   })
 })
+
+/**
+ * 过程记录（拦截与降级）要看得见 ✓ ✓
+ *
+ * PRD §上线门槛第 3 条：「编造证据进入报告的数量为零，**拦截日志可查**」。
+ * → 以前这批记录只活在服务端内存里 ⇒ **页面查不到** ✓ ✗。
+ */
+describe('过程记录（拦截与降级）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('有拦截记录时，页面上要出现「过程记录」与那几条记录', async () => {
+    const report = makeReport({
+      notes: [
+        '第 3 条证据的引用未能在简历中回查，已剔除',
+        'R07：模型判定失败，本条按规则匹配得出'
+      ]
+    })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    expect(text).toContain('过程记录')
+    expect(text).toContain('第 3 条证据的引用未能在简历中回查，已剔除')
+    expect(text).toContain('R07：模型判定失败，本条按规则匹配得出')
+    expect(wrapper.findAll('.notes-collapse').length).toBe(1)
+  })
+
+  it('标题上要写清楚有几条', async () => {
+    const report = makeReport({ notes: ['一', '二', '三'] })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('本次共 3 条')
+  })
+
+  it('没有记录时，不该出现这一块', async () => {
+    const report = makeReport({ notes: [] })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).not.toContain('过程记录')
+    expect(wrapper.findAll('.notes-collapse').length).toBe(0)
+  })
+
+  it('阶段耗时只给排查用，页面上不许渲染', async () => {
+    // ⚠️ 阶段耗时是内部性能数据 ✓ ✓ → 给用户看没有意义 ✓ ✓
+    const report = makeReport({ stage_timings: { judging: 42.5 } })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    expect(text).not.toContain('42.5')
+    expect(text).not.toContain('阶段耗时')
+  })
+})

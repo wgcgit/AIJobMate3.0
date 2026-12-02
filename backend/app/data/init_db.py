@@ -75,6 +75,11 @@ def create_tables() -> None:
     from app.db.database import Base, engine
     import app.main  # noqa: F401  触发模型注册
     Base.metadata.create_all(bind=engine)
+    # ⚠️ **create_all 不会给已存在的表加列** ✓ ✗ → 显式补丁在这跑 ✓ ✓
+    from app.data.schema_patch import apply_patches
+    applied = apply_patches(engine)
+    if applied:
+        print(f"[2/4] 已补列：{', '.join(applied)}")
     print(f"[2/4] 建表完成，共 {len(Base.metadata.tables)} 张")
 
 

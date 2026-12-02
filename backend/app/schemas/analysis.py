@@ -149,6 +149,11 @@ class ReportResponse(BaseModel):
     degraded: bool = False
     coverage_insufficient: bool = False
     unparsed_note: Optional[str] = None
+    # ⚠️ **拦截与降级日志** ✓ ✓ —— PRD §上线门槛第 3 条：「拦截日志可查」。
+    # → 「引用回查失败被剔除」这类事以前**只活在内存里** ✓ ✗ ⇒ 查不到 ✓ ✗。
+    notes: List[str] = []
+    # 阶段级耗时 —— 端到端 90 秒那条目标要靠它分解 ✓ ✓
+    stage_timings: Dict[str, float] = {}
     created_at: Optional[datetime] = None
 
 

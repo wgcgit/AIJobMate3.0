@@ -163,6 +163,18 @@ export interface ReportResponse {
   degraded: boolean
   coverage_insufficient: boolean
   unparsed_note?: string | null
+  /**
+   * 拦截与降级记录 ✓ ✓
+   *
+   * PRD §上线门槛第 3 条：「编造证据进入报告的数量为零，**拦截日志可查**」。
+   * → 以前这批记录只活在服务端内存里 ⇒ **查不到** ✓ ✗。
+   */
+  notes?: string[]
+  /**
+   * 阶段级耗时（秒）✓ ✓ —— 端到端 90 秒那条目标要靠它分解 ✓ ✓
+   * ⚠️ **只给排查用，不给用户看** ✓ ✓ → 前端不渲染 ✓ ✓。
+   */
+  stage_timings?: Record<string, number>
   created_at?: string | null
 }
 

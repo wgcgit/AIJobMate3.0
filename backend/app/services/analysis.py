@@ -12,8 +12,10 @@ V2.0 的偏差 #10：JD 评分与简历评分各写了一套「提取 → 对齐
 
 import hashlib
 import json
+import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, Iterator, List, Optional, Sequence
 
 from app.core.config import settings
 from app.services.alignment import align_requirements
@@ -197,6 +199,27 @@ class AnalysisResult:
     degraded: bool = False
     notes: List[str] = field(default_factory=list)
     unparsed_note: Optional[str] = None
+    # ⚠️ **阶段级耗时** ✓ ✓ —— PRD §性能与成本要求「逐阶段上报真实完成进度」，
+    # 而端到端 95 分位 ≤90 秒这条目标**没有分解就优化不了** ✓ ✗
+    # （以前只有总耗时 ⇒ 不知道时间花在哪 ⇒ 只能猜）✓ ✓
+    stage_timings: Dict[str, float] = field(default_factory=dict)
+
+
+@contextmanager
+def _stage_timer(timings: Dict[str, float], name: str) -> Iterator[None]:
+    """**记一段耗时** ✓ ✓ —— 阶段名 → 秒 ✓ ✓
+
+    ⚠️ **用 `finally`** ✓ ✓ —— 抛异常也要记 ✓ ✓
+    → 否则「某阶段崩了」这件事**恰好没有耗时** ✓ ✗ → 正好是最该看的时候看不见 ✓ ✗。
+
+    ⚠️ **记的是墙钟时间** ✓ ✓ —— 判定那一段是并行的 ✓ ✓，
+    记 CPU 时间会把并行白算成串行 ✓ ✗ ⇒ 优化会被引到错的地方 ✓ ✗。
+    """
+    t0 = time.perf_counter()
+    try:
+        yield
+    finally:
+        timings[name] = round(time.perf_counter() - t0, 3)
 
 
 def resume_hash(text: str) -> str:
@@ -242,27 +265,30 @@ def run_analysis(
 
     # ---- 1. 结构化 JD
     report("structuring", 0, 1, "正在拆解 JD 要求")
-    try:
-        requirements, notes = structure_jd(jd_text, llm)
-    except Exception as e:  # noqa: BLE001
-        # PRD §错误码 E_SCHEMA_INVALID：「无需操作，系统降级」
-        # 模型输出不合契约不是用户的错，不该把错误甩回给用户。
-        requirements, notes = structure_jd_by_rules(jd_text)
-        notes.append(f"结构化失败（{e}），已降级为规则匹配")
-        result.degraded = True
+    with _stage_timer(result.stage_timings, "structuring"):
+        try:
+            requirements, notes = structure_jd(jd_text, llm)
+        except Exception as e:  # noqa: BLE001
+            # PRD §错误码 E_SCHEMA_INVALID：「无需操作，系统降级」
+            # 模型输出不合契约不是用户的错，不该把错误甩回给用户。
+            requirements, notes = structure_jd_by_rules(jd_text)
+            notes.append(f"结构化失败（{e}），已降级为规则匹配")
+            result.degraded = True
     result.requirements = requirements
     result.notes.extend(notes)
     report("structuring", 1, 1, f"已拆出 {len(requirements)} 条要求")
 
     # ---- 2. 计算权重（纯计算，可复现）
-    weights, details, wnotes = compute_weights(requirements)
+    with _stage_timer(result.stage_timings, "weights"):
+        weights, details, wnotes = compute_weights(requirements)
     result.notes.extend(wnotes)
     for r, d in zip(requirements, details):
         r.weight_detail = d
         r.weight = d.get("normalized_weight", 0.0)
 
     # ---- 2.5 能力对齐：挂靠标准标签，回填证据信号
-    alignment = align_requirements(requirements, index)
+    with _stage_timer(result.stage_timings, "alignment"):
+        alignment = align_requirements(requirements, index)
     result.notes.append(
         f"能力对齐：{alignment.aligned} / {len(requirements)} 条挂靠到标准标签"
     )
@@ -275,7 +301,8 @@ def run_analysis(
     # ---- 2.6 JD 内部矛盾检测
     # 必须在能力对齐之后 —— 冲突要按「同一条能力」分组，
     # 而「是哪条能力」正是对齐这一步定下来的。
-    conflict_notes = detect_conflicts(requirements)
+    with _stage_timer(result.stage_timings, "conflicts"):
+        conflict_notes = detect_conflicts(requirements)
     result.notes.extend(conflict_notes)
 
     # ---- 3. 用户系数 → 重新归一化 → 重新施加 must 地板
@@ -337,15 +364,16 @@ def run_analysis(
 
     # ---- 4. 抽取证据
     report("evidence", 0, 1, "正在抽取简历证据")
-    try:
-        evidences, enotes = extract_evidence(resume_text, llm)
-    except Exception as e:  # noqa: BLE001
-        # 简历里抽不出可验证的证据（如只写了姓名与联系方式），
-        # **不是失败**，是「证据不足」——
-        # PRD 验收用例 3 明确要求这种情况只出矩阵、不出分数。
-        # 抛出去会让整次评分失败，用户看到一句看不懂的报错。
-        evidences, enotes = [], [f"证据抽取失败或无有效证据（{e}）"]
-        result.degraded = True
+    with _stage_timer(result.stage_timings, "evidence"):
+        try:
+            evidences, enotes = extract_evidence(resume_text, llm)
+        except Exception as e:  # noqa: BLE001
+            # 简历里抽不出可验证的证据（如只写了姓名与联系方式），
+            # **不是失败**，是「证据不足」——
+            # PRD 验收用例 3 明确要求这种情况只出矩阵、不出分数。
+            # 抛出去会让整次评分失败，用户看到一句看不懂的报错。
+            evidences, enotes = [], [f"证据抽取失败或无有效证据（{e}）"]
+            result.degraded = True
     result.notes.extend(enotes)
     result.evidences = evidences
     report("evidence", 1, 1, f"已抽取 {len(evidences)} 条证据")
@@ -363,19 +391,21 @@ def run_analysis(
     model_failures: List[Dict[str, str]] = []
 
     if settings.PER_ITEM_MODEL_JUDGING:
-        judgements, model_failures = judge_many_with_model(
-            requirements, evidences, llm,
-            required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
-            on_progress=lambda done, tot: report(
-                "judging", done, tot, f"正在核对第 {done} 项，共 {tot} 项"),
-        )
-    else:
-        for i, r in enumerate(requirements):
-            judgements.append(judge_requirement(
-                r, evidences,
+        with _stage_timer(result.stage_timings, "judging"):
+            judgements, model_failures = judge_many_with_model(
+                requirements, evidences, llm,
                 required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
-            ))
-            report("judging", i + 1, total, f"正在核对第 {i + 1} 项，共 {total} 项")
+                on_progress=lambda done, tot: report(
+                    "judging", done, tot, f"正在核对第 {done} 项，共 {tot} 项"),
+            )
+    else:
+        with _stage_timer(result.stage_timings, "judging"):
+            for i, r in enumerate(requirements):
+                judgements.append(judge_requirement(
+                    r, evidences,
+                    required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+                ))
+                report("judging", i + 1, total, f"正在核对第 {i + 1} 项，共 {total} 项")
     result.judgements = judgements
 
     if model_failures:
@@ -516,19 +546,19 @@ def run_analysis(
         # 采样层把「采用哪一轮」的结果交回来，落档时整套替换。
         median_outcomes: Dict[str, JudgementOutcome] = {}
 
-        stab_report, median_scores = run_stability(
-            requirements,
-            evidences,
-            aggregate_fn=aggregate_fn,
-            sampled_codes=sampled_codes,
-            band_thresholds=band_thresholds,
-            band_enabled=sampling_band_enabled,
-            required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
-            base_scores=base_scores,
-            round_judge_fn=round_judge_fn,
-            outcome_sink=median_outcomes,
-        )
-        # 采样轮的兜底说明（最多 5 条）也要进 notes
+        with _stage_timer(result.stage_timings, "stability"):
+            stab_report, median_scores = run_stability(
+                requirements,
+                evidences,
+                aggregate_fn=aggregate_fn,
+                sampled_codes=sampled_codes,
+                band_thresholds=band_thresholds,
+                band_enabled=sampling_band_enabled,
+                required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
+                base_scores=base_scores,
+                round_judge_fn=round_judge_fn,
+                outcome_sink=median_outcomes,
+            )        # 采样轮的兜底说明（最多 5 条）也要进 notes
         result.notes.extend(sampling_notes)
         result.stability = stab_report
         result.notes.append(stab_report.note)
@@ -579,10 +609,11 @@ def run_analysis(
         )
         for r, w, j in zip(requirements, weights, judgements)
     ]
-    agg = aggregate(jresults, weights, levels, coverage_floor=settings.COVERAGE_FLOOR)
-    result.aggregate = agg
-    result.band = assign_band(agg.score, band_thresholds or {}, band_enabled)
-    result.band_enabled = band_enabled and agg.score is not None
+    with _stage_timer(result.stage_timings, "aggregating"):
+        agg = aggregate(jresults, weights, levels, coverage_floor=settings.COVERAGE_FLOOR)
+        result.aggregate = agg
+        result.band = assign_band(agg.score, band_thresholds or {}, band_enabled)
+        result.band_enabled = band_enabled and agg.score is not None
     report("aggregating", 1, 1, "结论已生成")
 
     # ---- 8. 哈希

@@ -121,6 +121,15 @@ class ReportSnapshot(Base):
     degraded = Column(Integer, default=0)
     version = Column(String(20), default="3.1")
     llm_calls = Column(Integer, default=0)
+    # ⚠️ **拦截与降级日志** —— PRD §上线门槛第 3 条：「编造证据进入报告的数量为零，
+    # **拦截日志可查**」。
+    # → 引用逐字回查失败的那条证据**确实被剔除了**（`evidence.py` 的 notes），
+    #   但这批 notes 以前**既不落库、也不进 API、也没打日志** ⇒ **拦截了却查不到**。
+    # → 这一列就是让它**查得到**的地方。
+    notes = Column(JSON)                                  # 拦截/降级说明，列表
+    # 阶段级耗时 —— PRD §性能与成本要求「逐阶段上报真实完成进度」，
+    # 而端到端 95 分位 ≤90 秒这条目标**没有分解就优化不了**。
+    stage_timings = Column(JSON)                          # {stage: seconds}
     created_at = Column(DateTime, server_default=func.now())
 
     __table_args__ = (

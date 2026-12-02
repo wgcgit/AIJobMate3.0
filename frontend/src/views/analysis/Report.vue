@@ -224,6 +224,29 @@
       <n-card v-if="report.unparsed_note" title="未解析的段落" :bordered="false" class="block">
         <n-alert type="warning" :bordered="false">{{ report.unparsed_note }}</n-alert>
       </n-card>
+
+      <!-- ============ 过程记录（拦截与降级） ============ -->
+      <!--
+        ⚠️ **这一段以前根本不存在** ✓ ✓ ——
+        「引用回查失败被剔除」这类事只发生在服务端内存里 ✓ ✗
+        → 用户与排查者都**查不到** ✓ ✗ → PRD §上线门槛第 3 条
+        「**拦截日志可查**」不成立 ✓ ✗。
+        ⚠️ **默认折叠** ✓ ✓ —— 这些是排查信息，不是主结论 ✓ ✓
+        → 但**必须在** ✓ ✓ —— 藏起来就等于没有 ✓ ✓。
+      -->
+      <n-card v-if="report.notes && report.notes.length" title="过程记录" :bordered="false" class="block">
+        <p class="block-hint">
+          评分过程中系统自己发现并处理过的问题。引用对不上原文的证据会被剔除，
+          模型某一步失败时会退回规则匹配 —— 这里逐条列出来。
+        </p>
+        <n-collapse class="notes-collapse" :default-expanded-names="[]" accordion>
+          <n-collapse-item :title="`本次共 ${report.notes.length} 条`" name="notes">
+            <ul class="note-list">
+              <li v-for="(n, i) in report.notes" :key="i" class="note-item">{{ n }}</li>
+            </ul>
+          </n-collapse-item>
+        </n-collapse>
+      </n-card>
     </template>
 
     <!-- 反馈弹窗 -->
@@ -635,6 +658,19 @@ async function sendFeedback() {
   font-size: 13px;
   color: #64748B;
   margin-bottom: 12px;
+}
+
+/* 过程记录（拦截与降级） */
+.note-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: #475569;
+  line-height: 1.7;
+}
+
+.note-item {
+  margin: 0;
 }
 
 /* 门槛 */

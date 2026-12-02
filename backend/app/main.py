@@ -61,6 +61,12 @@ def on_startup() -> None:
     # 建表。V2.0 没有 Alembic，靠 create_all —— V3.1 沿用同样的做法，
     # 但 schema 变更是显式的（init_db.sql 与模型保持一致）。
     Base.metadata.create_all(bind=engine)
+    # ⚠️ **create_all 只建缺失的表，不会给已存在的表加列** ✓ ✗
+    # → 加列走**显式补丁表**（`app/data/schema_patch.py`）✓ ✓ → 幂等 ✓ ✓。
+    from app.data.schema_patch import apply_patches
+    applied = apply_patches(engine)
+    if applied:
+        logger.info("已补列：%s", ", ".join(applied))
     logger.info("V3.1 后端已启动，数据库就绪")
 
 

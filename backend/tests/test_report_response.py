@@ -28,6 +28,11 @@ def _report(**kw):
         stability=None,
         high_cost=0,
         degraded=0,
+        # ⚠️ **这两列是新加的** ✓ ✓ —— 拦截日志与阶段耗时 ✓ ✓
+        # → 替身对象**必须跟真行一样** ✓ ✗ —— 少一个字段就 AttributeError ✓ ✗
+        #   （上一轮加字段时就是这么炸的 ✓ ✓ ⇒ 替身要跟着长 ✓ ✓）
+        notes=[],
+        stage_timings={},
     )
     base.update(kw)
     return SimpleNamespace(**base)
