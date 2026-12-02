@@ -28,6 +28,7 @@ from app.services.judging import (  # noqa: E402
     effective_signals,
     evidence_haystack,
     match_evidence,
+    matcher_hit_signals,
 )
 from app.services.llm import CallMeter, LLMClient, LLMTimeout  # noqa: E402
 from app.services.model_judging import (  # noqa: E402
@@ -579,8 +580,14 @@ def _cand(code="E01", quote="使用 Java 与 Spring Cloud 开发订单系统", r
         role=role, action=action, tech=tech, scale=None, result_quant=quant,
         span={"start": 0, "end": 10}, confidence="high", verified=1,
     )
+    # ⚠️ **命中信号要跟生产一致** ✓ ✓ ——
+    # 生产里候选集的命中信号是 `match_evidence` 算出来的
+    # （`judging.matcher_hit_signals`）✓ ✓；
+    # 夹具以前写死空列表 ⇒ 口径 ③ 之后（命中数按候选集算）
+    # 数出来的命中数永远是 0 ⇒ 测的就不是生产口径了 ✓ ✗。
+    hits = matcher_hit_signals(_req(), ev)
     return MatchedEvidence(
-        evidence=ev, hit_signals=[], signal_count=0,
+        evidence=ev, hit_signals=hits, signal_count=len(hits),
         is_recent=True, is_stale=False,
     )
 
@@ -1185,12 +1192,14 @@ class TestJudgeRequirementWithModel:
         }
         out = judge_requirement_with_model(
             _req(), self._cands(), self._evs(), _StubLLM(payload))
-        assert out.state == "部分满足"
-        assert out.score in (1, 2)
+        # ⚠️ **口径 ③ 之后：档位按候选集算** ✓ ✓ ——
+        # 模型全否**不再**把命中数压成 0 ⇒ 命中 2 项 ⇒ 满足/4 ✓ ✓
+        # （模型的意见只留痕，不改分数 ✓ ✓）。
+        assert out.state == "满足"
+        assert out.score in (3, 4, 5)
         # **文案不许说「只命中 0 项信号」** —— 那是「系统没找到」的说法，
         # 而事实是「找到了，都没算数」。
         assert "只命中 0 项信号" not in out.reason
-        assert "1 条相关经历" in out.reason
 
     def test_llm_error_propagates(self):
         """模型调用失败 → 抛出去，由调用方兜底。
@@ -1207,7 +1216,12 @@ class TestJudgeRequirementWithModel:
         with pytest.raises(ValueError):
             judge_requirement_with_model(_req(), self._cands(), self._evs(), llm)
 
-    def test_cited_ev_is_accepted_only(self):
+    def test_cited_ev_is_the_candidate_set(self):
+        """⚠️ **口径 ③ 之后：引用跟分数走** ✓ ✓ ——
+        分数吃的是**候选集**，引用也得是**候选集**
+        —— 否则报告里「命中了 E02」与分数的依据对不上 ✓ ✗。
+        （模型采纳了哪几条 ⇒ 记在轨迹里 ✓ ✓，不进引用 ✓ ✓。）
+        """
         payload = {
             "evidence": [
                 {"ev_code": "E01", "counts": True, "hit_signals": ["Java"], "why": ""},
@@ -1218,7 +1232,10 @@ class TestJudgeRequirementWithModel:
         cands = CandidateSet(strict=[_cand("E01"), _cand("E02")], similar=[])
         evs = [c.evidence for c in cands.strict]
         out = judge_requirement_with_model(_req(), cands, evs, _StubLLM(payload))
-        assert out.cited_ev == ["E01"]
+        assert out.cited_ev == ["E01", "E02"]
+        # **模型采纳的与被否的，轨迹里分得清** ✓ ✓
+        trace = out.search_trace or {}
+        assert trace["accepted"] == ["E01"]
 
     def test_search_trace_records_model_decision(self):
         """模型否决了什么、差异是什么，都要能在轨迹里看到。
@@ -2189,26 +2206,32 @@ class TestRejectedAllIsNotUnproven:
     def test_state_is_not_unproven(self):
         out, _ = self._run()
         assert out.state != "简历未证明"
-        assert out.state == "部分满足"
+        # ⚠️ **口径 ③ 之后：档位按候选集算** ✓ ✓ ——
+        # 模型全否**不再**把命中数压成 0 ⇒ 候选集命中 2 项 ⇒ 满足 ✓ ✓
+        assert out.state == "满足"
 
     def test_score_is_not_none(self):
-        """状态与分数一一对应（全局约束 #7）：部分满足 ↔ {1, 2}。"""
+        """状态与分数一一对应（全局约束 #7）：满足 ↔ {3, 4, 5}。"""
         out, _ = self._run()
-        assert out.score in (1, 2)
+        assert out.score in (3, 4, 5)
 
-    def test_hit_count_stays_zero(self):
-        """**命中数仍然是 0** —— 模型确实一个信号都没报。
+    def test_hit_count_comes_from_the_candidate_set(self):
+        """⚠️ **命中数来自候选集，不是模型报的数量** ✓ ✓ ——
+        口径 ③（2026-12-02 拍板）：模型只写证据与推理，
+        **不决定分数** ⇒ 模型一个信号都没报，命中数仍是 2 ✓ ✓。
 
-        不许为了好看改成 1：那是伪造证据。
+        变异复现 ✓ ✓ —— 把命中数改回「模型报上来的」，
+        这条立刻红（会变成 0）✓ ✗。
         """
         out, _ = self._run()
-        assert out.hit_signal_count == 0
-        assert (out.search_trace or {})["hit_signal_count"] == 0
+        assert out.hit_signal_count == 2
+        assert (out.search_trace or {})["hit_signal_count"] == 2
+        # **模型报的那个数另放一个键** ✓ ✓ —— 排障时看得见差在哪
+        assert (out.search_trace or {})["model_hit_signal_count"] == 0
 
     def test_reason_does_not_say_zero_signals(self):
         out, _ = self._run()
         assert "只命中 0 项信号" not in out.reason
-        assert "检索范围内找到 2 条相关经历" in out.reason
 
     def test_missing_does_not_say_second_signal(self):
         out, _ = self._run()
@@ -2223,6 +2246,10 @@ class TestHitsBasisIsRecorded:
     """
 
     def test_basis_says_the_model_rejected_everything(self):
+        """⚠️ **口径 ③ 之后：命中数不再按「模型采纳」算** ✓ ✓ ——
+        轨迹里要写清楚「命中数是按候选集算的」，
+        以及**模型的意见只留痕、不改分数** ✓ ✓。
+        """
         cands = CandidateSet(strict=[_cand("E01")], similar=[])
         out = judge_requirement_with_model(
             _req(), cands, [c.evidence for c in cands.strict],
@@ -2233,8 +2260,9 @@ class TestHitsBasisIsRecorded:
             }))
         basis = (out.search_trace or {})["hits_basis"]
         assert basis
+        assert "候选集" in basis
         assert "没采纳" in basis
-        assert "0" in basis
+        assert "不改分数" in basis
 
     def test_basis_says_the_retrieval_was_empty(self):
         out = judge_requirement_with_model(
@@ -2329,14 +2357,20 @@ class TestVerdictConsistencyIsChecked:
     def test_all_false_with_satisfied_is_not_blocked(self):
         """**不抛异常** —— 这一条照常出结果。"""
         out = self._run(dict(self.PAYLOAD))
-        assert out.state == "部分满足"
+        # ⚠️ **口径 ③ 之后：状态按候选集算** ✓ ✓ ——
+        # 候选集命中 2 项 ⇒ 满足 ✓ ✓（模型全否不改分数 ✓ ✓）。
+        assert out.state == "满足"
 
     def test_the_state_comes_from_the_anchor_table(self):
-        """状态与分数按锚定表算：命中 0 项 → 部分满足 / 1 分（§3.1）。"""
+        """状态与分数按锚定表算：命中 2 项 → 满足（§3.1）。
+
+        ⚠️ **口径 ③ 之后，锚定表吃的是「候选集」** ✓ ✓ ——
+        模型报「全否」也不改它 ✓ ✓（变异复现：把命中数改回模型口径 ⇒ 红 ✓ ✗）。
+        """
         out = self._run(dict(self.PAYLOAD))
-        assert out.state == "部分满足"
-        assert out.score == 1
-        assert out.hit_signal_count == 0
+        assert out.state == "满足"
+        assert out.score in (3, 4, 5)
+        assert out.hit_signal_count == 2
 
     def test_the_discrepancy_is_kept_in_the_trace(self):
         """差异要**查得到** —— 对账里能查到这条记录。"""
@@ -2367,7 +2401,8 @@ class TestVerdictConsistencyIsChecked:
         payload["verdict"] = "部分满足"
         payload["score"] = 2
         out = self._run(payload)
-        assert out.state == "部分满足"
+        # ⚠️ **口径 ③ 之后：状态按候选集算** ✓ ✓ ⇒ 仍是满足 ✓ ✓
+        assert out.state == "满足"
 
     def test_check_function_is_public(self):
         """**校验层还在** —— 它的作用从「抛」改成「产出一条差异记录」。"""
@@ -2443,7 +2478,12 @@ class TestBothPathsCountTheSame:
     def test_model_and_pure_paths_report_the_same_hit_count(self):
         req = self._req()
         ev = self._ev()
-        cand = MatchedEvidence(evidence=ev, hit_signals=[], signal_count=0,
+        # ⚠️ **候选的命中信号要跟生产一致** ✓ ✓ ——
+        # 生产里它是 `match_evidence` 算出来的 ✓ ✓；
+        # 夹具写死空列表 ⇒ 口径 ③ 之后数出来永远是 0 ✓ ✗。
+        hits = matcher_hit_signals(req, ev)
+        cand = MatchedEvidence(evidence=ev, hit_signals=hits,
+                               signal_count=len(hits),
                                is_recent=True, is_stale=False)
         payload = {
             "evidence": [
@@ -2747,11 +2787,23 @@ class TestHitCountDoesNotDependOnTheModel:
         assert detail["hit_signals"] == ["Java"]
         assert detail["counted_signals"] == ["Java", "Spring"]
 
-    def test_the_models_evidence_decision_still_matters(self):
-        """模型否决证据 ⇒ 那条证据的命中**不算数** ✓ ✓
+    def test_the_models_evidence_decision_does_not_change_the_tier(self):
+        """⚠️ **口径 ③（2026-12-02 拍板）：模型不再有否决权** ✓ ✓
 
-        **模型的权力在「证据算不算数」上** ✓ ✓ ——
-        这条不许被修法 ① 顺手削掉 ✓ ✗。
+        模型否决 E02 ⇒ **落档不变** ✓ ✓ ——
+        命中数与档位**一律按候选集算** ✓ ✓（`judging.compute_tier_from_matched`）。
+
+        **为什么这样才算把方差治住** ✓ ✓ ——
+        三连跑实测（`docs/V3.1-稳定性实测报告.md` §6.4）：
+        模型对同一条证据（E14）的采纳与否在三次跑里相反，
+        而同一条证据在 R05/R06 上还被判出**互相矛盾**的结论
+        ⇒ 只要档位还吃这个判断，方差就消不掉 ✓ ✗。
+
+        ⇒ 模型的权力落在**证据与推理**上（轨迹与报告里看得见 ✓ ✓），
+        **不落在分数上** ✓ ✓。
+
+        ⚠️ **变异复现** ✓ ✓ —— 把命中数改回「模型采纳集」，
+        这条用例立刻红（只 E01 时命中数会变成 1、落档变成部分满足）✓ ✗。
         """
         e01 = _cand("E01", quote="使用 Java 开发订单系统")
         e02 = _cand("E02", quote="用 MySQL 做过数据建模")
@@ -2773,10 +2825,16 @@ class TestHitCountDoesNotDependOnTheModel:
         only_e01 = run(False)
         both = run(True)
 
-        assert only_e01.hit_signal_count == 1
-        assert only_e01.state == "部分满足"
+        # **落档逐位相同** ✓ ✓
+        assert only_e01.hit_signal_count == both.hit_signal_count
+        assert only_e01.state == both.state
+        assert only_e01.score == both.score
+        # 前提：候选集确实命中 2 项（Java、MySQL）
         assert both.hit_signal_count == 2
         assert both.state == "满足"
+        # **模型的取舍仍然留痕** ✓ ✓ —— 排障与门槛 3 都要看它
+        assert (only_e01.search_trace or {})["accepted"] == ["E01"]
+        assert (both.search_trace or {})["accepted"] == ["E01", "E02"]
 
     def test_a_rejected_signal_is_still_logged(self):
         """模型编的信号**照样留痕** ✓ ✓ —— 门槛 3 的拦截日志靠它 ✓ ✓。
@@ -2788,3 +2846,113 @@ class TestHitCountDoesNotDependOnTheModel:
         assert any(d.get("signal") == "Redis" for d in trace["dropped_signals"])
         # 命中的那几项**不是**模型报的那一项 —— 它被丢了 ✓ ✓
         assert "Redis" not in trace["counted_hit_signals"]
+
+
+class TestTheScoreDoesNotDependOnTheModel:
+    """⚠️ **口径 ③（2026-12-02 拍板）：分数不吃模型的判断** ✓ ✓
+
+    模型只写**证据与推理** ✓ ✓；命中数与档位一律按**候选集**算 ✓ ✓
+    ⇒ 给定同一份证据集，**状态与分数逐位可复现** ✓ ✓
+    （`docs/V3.1-稳定性实测报告.md` §6.5）。
+
+    **为什么必须这样** ✓ ✓ —— 三连跑实测（§6.4）：
+    模型对同一条证据（E14）的采纳与否在三次跑里**相反**，
+    同一份证据在 R05/R06 上还被判出**互相矛盾**的结论
+    ⇒ 只要档位还吃这个判断，**极差就消不掉** ✓ ✗
+    （实测：关采样 9.77 / 生产口径 8.14 —— 门槛是 8 ✓ ✗）。
+
+    **这也是「降级」不变成「换口径」的前提** ✓ ✓ ——
+    模型路径与纯计算路径现在落**同一个档** ✓ ✓。
+    """
+
+    @staticmethod
+    def _evs():
+        return [
+            _cand("E01", quote="使用 Java 与 Spring Cloud 开发订单系统").evidence,
+            _cand("E02", quote="用 MySQL 做过数据建模").evidence,
+        ]
+
+    @staticmethod
+    def _payload(**kw):
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": ["Java", "Spring"], "why": "主导过"},
+            ],
+            "reasoning": "简历里主导过 Java 与 Spring Cloud 开发订单系统",
+            "verdict": "满足", "score": 5,
+        }
+        payload.update(kw)
+        return payload
+
+    def _run(self, payload):
+        from app.services.judging import build_candidates
+
+        req = _req()
+        evs = self._evs()
+        cands = build_candidates(req, evs)
+        return judge_requirement_with_model(
+            req, cands, evs, _StubLLM(payload))
+
+    def test_the_model_path_lands_the_same_tier_as_the_pure_path(self):
+        """⚠️ **两条路径落同一个档** ✓ ✓ —— 同口径不变量 ✓ ✓
+
+        变异复现 ✓ ✓ —— 把模型路径的命中数改回「模型采纳集」，
+        这条会红 ✓ ✗。
+        """
+        from app.services.judging import judge_requirement
+
+        req = _req()
+        evs = self._evs()
+        pure = judge_requirement(req, evs)
+        model_path = self._run(self._payload())
+
+        assert model_path.state == pure.state
+        assert model_path.score == pure.score
+        assert model_path.hit_signal_count == pure.hit_signal_count
+
+    def test_the_models_verdict_and_score_cannot_change_the_tier(self):
+        """模型说「简历未证明 / 0 分」也**改不动档位** ✓ ✓"""
+        base = self._run(self._payload())
+        other = self._run(self._payload(
+            evidence=[{"ev_code": "E01", "counts": False,
+                       "hit_signals": [], "why": "技能栏列过"}],
+            reasoning="没有能证明本条的经历",
+            verdict="简历未证明", score=None,
+        ))
+
+        assert base.state == other.state
+        assert base.score == other.score
+        assert base.hit_signal_count == other.hit_signal_count
+
+    def test_the_models_signal_list_cannot_change_the_tier(self):
+        """模型报 1 项与报 3 项 ⇒ 落档**必须一样** ✓ ✓"""
+        few = self._run(self._payload(evidence=[
+            {"ev_code": "E01", "counts": True,
+             "hit_signals": ["Java"], "why": "用过"}]))
+        many = self._run(self._payload(evidence=[
+            {"ev_code": "E01", "counts": True,
+             "hit_signals": ["Java", "Spring", "MySQL"], "why": "用过"}]))
+
+        assert few.state == many.state
+        assert few.score == many.score
+        assert few.hit_signal_count == many.hit_signal_count
+
+    def test_the_models_disagreement_is_still_visible(self):
+        """⚠️ **模型的意见不许消失** ✓ ✓ ——
+        它进轨迹、进文案（「模型推理：…」）✓ ✓
+        —— 用户看得见模型在想什么，只是它**不再决定分数** ✓ ✓。
+        """
+        out = self._run(self._payload(
+            evidence=[{"ev_code": "E01", "counts": False,
+                       "hit_signals": [], "why": "技能栏列过"}],
+            reasoning="没有能证明本条的经历",
+            verdict="简历未证明", score=None,
+        ))
+        trace = out.search_trace or {}
+        assert trace["accepted"] == []
+        assert trace["model_verdict"] == "简历未证明"
+        assert trace["agreed"] is False
+        assert "模型推理" in out.reason
+        # **档位仍是候选集算的那个** ✓ ✓
+        assert out.state != "简历未证明"

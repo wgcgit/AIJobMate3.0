@@ -75,13 +75,46 @@ def _one_run(
     snapshot_path: str,
     snapshot_write: bool,
     stability_enabled: bool,
+    write_cache: bool = False,
 ) -> Dict[str, Any]:
     """跑一次，采一份数据 ✓ ✓ —— **每次都是全新的 client** ✓ ✓
-    ⇒ 不共享调用缓存 ⇒ 真的是「重新跑一遍」✓ ✓。"""
+    ⇒ 不共享调用缓存 ⇒ 真的是「重新跑一遍」✓ ✓。
+
+    ⚠️ **`write_cache` 是「生产口径」的开关** ✓ ✓ ——
+    生产里用户把同一份 JD 简历**提交三次** ⇒
+    第 2、3 次走**上游缓存**（要求集 / 证据集按内容哈希复用）✓ ✓
+    ⇒ 上游方差为 0 ✓ ✓。
+    ⇒ 台子默认**不写缓存** ✓ —— 不写才是「每次都是全新的上游」那个对照组 ✓ ✓。
+
+    ⚠️ **缓存的读写都在 API 层** ✓ ✓（`app/api/v1/analysis.py` 的
+    `_load_cached_inputs` / `persist_analysis`）⇒
+    台子不走那条路 ⇒ **必须自己做同一件事**，否则量到的不是生产口径 ✓ ✗。
+    ⇒ 调的是**同一份实现** ✓ ✓（`app/services/input_cache.py` ✓ ✓）。
+    """
     from app.services.analysis import run_analysis
 
     llm = LLMClient()
     snapshot = None
+    stored_requirements = None
+    stored_evidences = None
+    if write_cache:
+        # ⚠️ **先读缓存** ✓ ✓ —— 生产里第 2、3 次提交命中缓存 ⇒
+        # 上游（结构化 + 抽证）**不重跑** ⇒ 上游方差为 0 ✓ ✓。
+        # 调的是 API 层用的**同一份实现** ✓ ✓。
+        from app.services.analysis import resume_hash
+        from app.services.input_cache import (
+            load_jd_requirements,
+            load_resume_evidences,
+        )
+        from app.services.structuring import jd_hash
+
+        s = SessionLocal()
+        try:
+            stored_requirements = load_jd_requirements(s, jd_hash(jd_text))
+            stored_evidences = load_resume_evidences(
+                s, resume_hash(resume_text))
+        finally:
+            s.close()
     try:
         if snapshot_path:
             snapshot = InputSnapshot(snapshot_path, write=snapshot_write)
@@ -96,12 +129,41 @@ def _one_run(
             band_thresholds={"优秀": 80, "良好": 60, "一般": 40},
             band_enabled=True,
             stability_enabled=stability_enabled,
+            stored_requirements=stored_requirements,
+            stored_evidences=stored_evidences,
         )
         elapsed = time.monotonic() - started
     finally:
         if snapshot is not None:
             snapshot.save()
             snapshot.restore()
+
+    # ⚠️ **上游缓存也要写** ✓ ✓ ——
+    # 生产路径（`persist_analysis` 的「1.5」段）写它 ⇒
+    # 用户第二次提交同一份 JD 简历时**命中缓存** ⇒ 上游方差为 0 ✓ ✓。
+    # 台子不走落库路径 ⇒ 不写就量不到生产口径 ✓ ✗。
+    # ⇒ **调的是同一份实现** ✓ ✓（`app/services/input_cache.py` ✓ ✓）。
+    if write_cache:
+        from app.services.input_cache import (
+            store_jd_requirements,
+            store_resume_evidences,
+        )
+        from app.services.structuring import StructuredRequirement
+
+        db = SessionLocal()
+        try:
+            if result.structure_cacheable and result.structured_requirements:
+                store_jd_requirements(
+                    db,
+                    result.jd_hash,
+                    [StructuredRequirement(**row)
+                     for row in result.structured_requirements],
+                )
+            if result.evidence_cacheable and result.evidences:
+                store_resume_evidences(db, result.resume_hash, result.evidences)
+            db.commit()
+        finally:
+            db.close()
 
     meter = getattr(llm, "meter", None)
     judgements = {
@@ -253,6 +315,13 @@ def main() -> int:
              "纯计算是确定性的 ⇒ 极差应当**恒为 0** ✓ ✓；"
              "若不为 0 ⇒ **台子本身有问题** ✓ ✓（不是模型不稳 ✓ ✗）",
     )
+    parser.add_argument(
+        "--cache", action="store_true",
+        help="⚠️ **写上游缓存**（要求集 / 证据集按内容哈希复用）✓ ✓ —— "
+             "**这才是生产口径** ✓ ✓：生产里用户把同一份 JD 简历提交三次 ⇒ "
+             "第 2、3 次命中缓存 ⇒ 上游方差为 0 ✓ ✓。"
+             "默认**不写** ⇒ 每次都是全新的上游（对照组）✓ ✓。",
+    )
     args = parser.parse_args()
 
     if args.pure:
@@ -287,6 +356,7 @@ def main() -> int:
                 jd_text, resume_text, index,
                 args.snapshot, not args.no_snapshot_write,
                 not args.no_stability,
+                args.cache,
             )
             runs.append(r)
             print(

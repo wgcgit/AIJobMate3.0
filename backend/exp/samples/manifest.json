@@ -1,0 +1,85 @@
+{
+  "说明": "门槛 2 的输入清单：5 个岗位族 × 多份同族简历 = 16 组；另加 3 组跨族错配（多半覆盖度不足不出分 ⇒ 门槛 2 对它们不适用）✓ ✓。路径相对本文件所在目录 ✓ ✓。",
+  "inputs": [
+    {
+      "name": "01_trade_x_java_basic",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_01_java_basic.txt"
+    },
+    {
+      "name": "02_trade_x_java_backend2",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_10_java_backend2.txt"
+    },
+    {
+      "name": "03_trade_x_java_infra",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_11_java_infra.txt"
+    },
+    {
+      "name": "04_trade_x_java_strong",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_02_java_strong.txt"
+    },
+    {
+      "name": "05_trade_x_java_brief",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_03_java_brief.txt"
+    },
+    {
+      "name": "06_ecom_x_java_ecom",
+      "jd": "jd_02_ecom.txt",
+      "resume": "resume_06_java_ecom.txt"
+    },
+    {
+      "name": "07_ecom_x_java_backend2",
+      "jd": "jd_02_ecom.txt",
+      "resume": "resume_10_java_backend2.txt"
+    },
+    {
+      "name": "08_ecom_x_java_infra",
+      "jd": "jd_02_ecom.txt",
+      "resume": "resume_11_java_infra.txt"
+    },
+    {
+      "name": "09_data_x_data_analyst",
+      "jd": "jd_03_data.txt",
+      "resume": "resume_04_data.txt"
+    },
+    {
+      "name": "10_data_x_data2",
+      "jd": "jd_03_data.txt",
+      "resume": "resume_07_data2.txt"
+    },
+    {
+      "name": "11_frontend_x_frontend",
+      "jd": "jd_04_frontend.txt",
+      "resume": "resume_05_frontend.txt"
+    },
+    {
+      "name": "12_frontend_x_frontend2",
+      "jd": "jd_04_frontend.txt",
+      "resume": "resume_08_frontend2.txt"
+    },
+    {
+      "name": "13_qa_x_qa",
+      "jd": "jd_05_qa.txt",
+      "resume": "resume_09_qa.txt"
+    },
+    {
+      "name": "14_data_x_java_basic",
+      "jd": "jd_03_data.txt",
+      "resume": "resume_01_java_basic.txt"
+    },
+    {
+      "name": "15_frontend_x_java_basic",
+      "jd": "jd_04_frontend.txt",
+      "resume": "resume_01_java_basic.txt"
+    },
+    {
+      "name": "16_qa_x_java_basic",
+      "jd": "jd_05_qa.txt",
+      "resume": "resume_01_java_basic.txt"
+    }
+  ]
+}

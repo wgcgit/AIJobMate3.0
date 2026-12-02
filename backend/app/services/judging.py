@@ -29,6 +29,7 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from app.services.anchors import (
     DEFAULT_ANCHOR_ORDER,  # noqa: F401  —— 供 stability.py 从这里导入
     AcceptedEvidence,
+    AnchorFacts,
     apply_anchor_table,
     compute_anchors,
     select_best,
@@ -291,6 +292,36 @@ def build_candidates(
     return CandidateSet(strict=strict, similar=similar)
 
 
+def compute_tier_from_matched(
+    requirement: StructuredRequirement,
+    matched: Sequence[MatchedEvidence],
+    required_signals_hit: int = 2,
+    anchor_order: Optional[Sequence[str]] = None,
+) -> Tuple[str, Optional[int], int, str, AnchorFacts]:
+    """候选集 → 状态与分数 —— **两条路径共用这一份** ✓ ✓
+
+    ⚠️ **口径 ③（主理人 2026-12-02 拍板）** ✓ ✓ ——
+    **命中数与档位一律按「候选集」算** ✓ ✓：
+    模型只写证据与推理，**不决定分数** ✓ ✓。
+    ⇒ 给定同一份证据集，状态与分数**逐位可复现** ✓ ✓
+    （`docs/V3.1-稳定性实测报告.md` §6.5 · `docs/V3.1-上线门槛推进方案.md` §6 决策 ③）。
+
+    **纯计算路径与模型路径都从这里取档位** ✓ ✓ ——
+    各算一份 ⇒ 两条路径会漂 ⇒ 「降级」就变成「换了一套口径」✓ ✗。
+
+    `anchor_order` 是锚点属性的查阅顺序 —— 命中多条证据时按它挑最优证据 ✓ ✓。
+    """
+    accepted = [
+        AcceptedEvidence(evidence=m.evidence, hit_signals=list(m.hit_signals))
+        for m in matched
+    ]
+    best = select_best(accepted, anchor_order)
+    role = (best.evidence.role or "参与") if best else "参与"
+    facts = compute_anchors(requirement, accepted, role)
+    state, score = apply_anchor_table(facts, required_signals_hit)
+    return state, score, facts.hit_signal_count, role, facts
+
+
 def judge_requirement(
     requirement: StructuredRequirement,
     evidences: Sequence[EvidenceBlock],
@@ -312,15 +343,9 @@ def judge_requirement(
     if not matched:
         return _unproven_outcome(requirement, evidences)
 
-    accepted = [
-        AcceptedEvidence(evidence=m.evidence, hit_signals=list(m.hit_signals))
-        for m in matched
-    ]
-    best = select_best(accepted, anchor_order)
-    role = (best.evidence.role or "参与") if best else "参与"
-    facts = compute_anchors(requirement, accepted, role)
-    state, score = apply_anchor_table(facts, required_signals_hit)
-    hit_count = facts.hit_signal_count
+    # ⚠️ **档位从共用那份算** ✓ ✓ —— 口径 ③（2026-12-02 拍板）
+    state, score, hit_count, role, _facts = compute_tier_from_matched(
+        requirement, matched, required_signals_hit, anchor_order)
 
     # **候选证据条数** —— 「命中 0 项」时要说的那句「检索范围内找到 N 条，
     # 但都不足以证明本条要求」里的 N 就是它。

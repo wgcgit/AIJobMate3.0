@@ -3,16 +3,22 @@
 PRD §三态判定：
 > 判定按项独立执行，不合并成一次调用。先写证据与推理，再落状态与分数。
 
-**分工**
+**分工**（⚠️ **口径 ③ · 主理人 2026-12-02 拍板** ✓ ✓）
 
-- **模型说了算**：哪些证据算数
-- **规则说了算**：命中了哪些细项 ⇒ 状态与分数（`anchors.py`）
+- **模型说了算**：哪些证据算数、为什么（**证据与推理**）✓ ✓
+- **规则说了算**：命中了哪些细项 ⇒ 状态与分数（`anchors.py`）✓ ✓
 
 ⚠️ **模型不判「够不够」** ✓ ✓ ——
-命中数由**匹配器**在模型采纳的证据上算（`judging.matcher_hit_signals`），
-不是模型报上来的信号清单 ✓ ✓。
-理由见 `docs/V3.1-稳定性实测报告.md` §2.2：模型每次报上来的信号清单不一样，
-拿它当命中数 ⇒ 同一条要求在三连跑里能落三个档 ✓ ✗。
+命中数由**匹配器在候选集上**算（`judging.compute_tier_from_matched`），
+不是模型报上来的信号清单、**也不是模型采纳的那几条** ✓ ✓。
+理由见 `docs/V3.1-稳定性实测报告.md` §2.2 与 §6.4：
+模型每次报上来的信号清单不一样，
+拿它当命中数 ⇒ 同一条要求在三连跑里能落三个档 ✓ ✗；
+模型**采纳哪几条**也一样会飘 ⇒ 档位不吃它 ✓ ✓。
+
+⇒ **给定同一份证据集，状态与分数逐位可复现** ✓ ✓
+（「简历未证明」= **等价检索没有找到候选证据**（`candidates.strict` 为空）✓ ✓，
+**不是**「模型一条都没采纳」✓ ✗ —— 那是模型的意见，不该改状态 ✓ ✓）。
 
 模型能回答「这段经历算不算证明了这条要求」——
 这是字符串匹配回答不了的（「技能栏列了 Java」算不算证据？
@@ -45,11 +51,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from app.services.anchors import (
     AcceptedEvidence,
-    apply_anchor_table,
-    compute_anchors,
     count_hit_signals,
     extract_counting_groups,
-    select_best,
 )
 from app.services.evidence import EvidenceBlock
 from app.services.judging import (
@@ -59,6 +62,7 @@ from app.services.judging import (
     build_candidates,
     build_missing,
     compose_reason,
+    compute_tier_from_matched,
     effective_signals,
     evidence_haystack,
     judge_gate,
@@ -839,51 +843,6 @@ def reconcile(
     }
 
 
-def _counted_accepted(
-    requirement: StructuredRequirement,
-    accepted: Sequence[AcceptedEvidence],
-) -> List[AcceptedEvidence]:
-    """落档用的证据集 —— **命中信号由匹配器算，不是模型报上来的**。
-
-    ⚠️ **这就是「边界项不看模型」的落点** ✓ ✓
-    （`docs/V3.1-稳定性实测报告.md` §3.2 的修法 ①）。
-
-    **模型只判「证据算不算数」，不判「够不够」** ✓ ✓：
-
-    - **模型说了算**：哪几条证据算数（采纳 / 否决）✓ ✓
-    - **规则说了算**：这几条证据命中了几项细项 ⇒ 状态与分数 ✓ ✓
-
-    **为什么命中数不能吃模型报上来的信号** ✓ ✓
-    —— 三连跑实测（同一份要求集、同一份简历）：
-
-    | | 第 1 次 | 第 2 次 | 第 3 次 |
-    |---|---|---|---|
-    | 模型报的命中数 | 1 | 2 | 1 |
-    | 落档 | 部分满足/2 | **满足/4** | 部分满足/2 |
-
-    模型每次报上来的信号清单**不一样**（少报、报花、报到对不上的证据上），
-    拿它当命中数 ⇒ 同一条要求在三连跑里能落三个档 ✓ ✗
-    ⇒ 这 5.22 分的判定层方差**就是这么来的** ✓ ✓。
-
-    **证据集不变 ⇒ 命中数不变** ✓ ✓ —— 匹配器是纯函数，
-    同一份要求 + 同一份证据，命中集逐位相同 ✓ ✓。
-    波动只剩下「模型这次采纳了哪几条证据」这一处 ✓ ✓。
-
-    ⚠️ **命中数只会变多，不会变少** ✓ ✓ ——
-    模型报上来且校验通过的信号，按定义就落在匹配器算出的命中集里
-    （两者用的是**同一个** `signal_matches`）✓ ✓
-    ⇒ 计数函数单调 ⇒ 档位只可能从「部分满足」升到「满足」，
-    不会反向掉 —— **修法①不会把分数压低** ✓ ✓。
-    """
-    return [
-        AcceptedEvidence(
-            evidence=a.evidence,
-            hit_signals=matcher_hit_signals(requirement, a.evidence),
-        )
-        for a in accepted
-    ]
-
-
 # ---------------------------------------------------------------- 判定
 
 
@@ -919,21 +878,31 @@ def judge_requirement_with_model(
     命中数用**同一个计数函数**（`anchors.count_hit_signals`），
     `required_signals_hit` 与 `anchor_order` 也是同一套。
 
-    ⚠️ **命中数不从模型报上来的信号算** ✓ ✓ ——
-    **模型只判「证据算不算数」，不判「够不够」** ✓ ✓
-    （`docs/V3.1-稳定性实测报告.md` §3.2 修法 ① · 主理人 2026-12-02 拍板）：
-    命中信号由**匹配器**在模型采纳的证据上算（`_counted_accepted`），
-    与纯计算路径**同一个** `judging.matcher_hit_signals` ✓ ✓。
-    → 同一份要求 + 同一份证据 ⇒ 命中数**逐位相同** ✓ ✓
-    ⇒ 判定层的波动只剩「模型这次采纳了哪几条证据」一处 ✓ ✓。
+    ⚠️ **命中数与档位一律按「候选集」算** ✓ ✓ ——
+    **模型只写证据与推理，不决定分数** ✓ ✓
+    （口径 ③ · 主理人 2026-12-02 拍板：
+    `docs/V3.1-上线门槛推进方案.md` §6 决策 ③）：
+    命中信号与档位由**匹配器在候选集上**算
+    （`judging.compute_tier_from_matched`），
+    与纯计算路径**同一份实现** ✓ ✓。
+    → 同一份证据集 ⇒ 状态与分数**逐位可复现** ✓ ✓
+    → 判定层的方差**归零** ✓ ✓
+    （实测见 `docs/V3.1-稳定性实测报告.md` §6.5 ✓ ✓）。
 
-    ⚠️ **命中集合仍可能与纯计算路径不同** ✓ ✓ ——
-    纯计算路径数的是「**全部**证据里能匹配上的信号」，
-    模型路径数的是「**模型采纳的**证据里能匹配上的信号」
-    ⇒ **模型否决掉的那部分不会被计进去** ✓ ✓。
-    这正是模型的价值（区分「技能栏列了」与「真做过」）✓ ✓。
-    轨迹里 `pure_hit_count` 与 `hit_signal_count` 并排放，
-    就是为了让人一眼看出差在哪。
+    ⚠️ **模型不再保留否决权** ✓ ✓ ——
+    「候选集非空、模型一条都没采纳 ⇒ 简历未证明」**不是** PRD 的口径 ✓ ✗：
+    PRD §三态判定写的是「简历未证明 = 完成等价检索后**仍无任何对应证据**」
+    ⇒ 检索找到了候选证据就**不是**「未证明」✓ ✓
+    ⇒ 真正的「简历未证明」= **严格命中为空** ✓ ✓。
+    ⇒ **判定层最后一个吃模型判断的地方也去掉了** ✓ ✓
+    ⇒ 状态与分数**只由候选集决定** ✓ ✓。
+
+    ⚠️ **命中集合与纯计算路径现在逐位相同** ✓ ✓ ——
+    候选集里能贡献命中的只有**严格命中**那批
+    （相似召回的候选 `hit_signals` 恒为空 ✓ ✓）
+    ⇒ 命中数 = 纯计算路径的命中数 ✓ ✓
+    ⇒ 轨迹里 `pure_hit_count` 与 `hit_signal_count` 现在**必然相等** ✓ ✓
+    （相等就是「口径统一了」的证据 ✓ ✓；不等就是有人改坏了 ✓ ✗）。
 
     ⚠️ **还有一层：两条对齐分支的细项批次也不是同一批** ——
     挂靠到词表时细项是词表条目的 `required_signals`，
@@ -947,9 +916,9 @@ def judge_requirement_with_model(
 
     | 情形 | 状态 | 依据 |
     |---|---|---|
-    | 模型采纳了证据 | 锚定表算 | 有证据，看角色与时效 |
-    | 候选集非空、模型一条都没采纳 | 锚定表算（命中 0 项） | 检索**找到了**证据 —— PRD 的「简历未证明」是「检索后仍无任何证据」 |
-    | 候选集为空 | 简历未证明 / None | 检索为空 |
+    | 候选集非空、模型采纳了证据 | **锚定表按候选集算** | 命中数与档位**不吃模型的采纳结果** ✓ ✓ |
+    | 候选集非空、模型一条都没采纳 | **锚定表按候选集算**（与上一行**逐位相同**）✓ ✓ | 模型的意见**只留痕**（轨迹 + 理由）✓ ✓，不改状态 ✓ ✓ |
+    | 候选集为空 | 简历未证明 / None | **等价检索没有找到候选证据** ✓ ✓（PRD 的字面口径 ✓ ✓） |
     """
     raw = llm.chat_json(
         system=JUDGING_SYSTEM,
@@ -965,56 +934,50 @@ def judge_requirement_with_model(
     accepted, rejected, dropped = validate_citations(
         model, candidates.all, requirement)
 
-    # ⚠️ **命中数不从模型报上来的信号算** ✓ ✓ ——
-    # 模型只判「证据算不算数」，不判「够不够」✓ ✓
-    # （`docs/V3.1-稳定性实测报告.md` §3.2 修法 ① · 主理人 2026-12-02 拍板）
-    counted = _counted_accepted(requirement, accepted)
-
-    if accepted:
-        best = select_best(counted, anchor_order)
-        role = (best.evidence.role or "参与") if best else "参与"
-        facts = compute_anchors(requirement, counted, role)
-        state, score = apply_anchor_table(facts, required_signals_hit)
-        hit_count = facts.hit_signal_count
-        hits_basis = (
-            f"模型采纳 {len(accepted)} 条证据，"
-            f"按词表细项口径命中 {hit_count} 项信号"
-        )
-    elif candidates.all:
-        # **候选集非空、但模型一条都没采纳** —— 不写死「简历未证明」。
-        #
-        # PRD §三态判定：「简历未证明 = 完成等价检索后**仍无任何对应证据**」。
-        # 检索**找到了**候选证据，模型否掉它们 ≠ 检索为空。
-        # 写死「简历未证明」的后果：这一条不进 J（覆盖度分母里没有它），
-        # 覆盖度被压到地板以下 → 报告里既没有分数也没有档位。
-        #
-        # **把「命中 0 项」这个事实交给锚定表**（`apply_anchor_table`
-        # 有专门给 0 项的那一支）—— 状态与分数仍然由同一张表说了算，
-        # 两条路径不各算各的。
-        role = ""
-        facts = compute_anchors(requirement, [], role)
-        state, score = apply_anchor_table(facts, required_signals_hit)
-        hit_count = facts.hit_signal_count
-        hits_basis = (
-            f"检索范围内找到 {len(candidates.all)} 条候选证据，模型一条都没采纳，"
-            "命中数按 0 项计"
-        )
+    # ⚠️ **口径 ③（主理人 2026-12-02 拍板）** ✓ ✓ ——
+    # **命中数与档位一律按「候选集」算** ✓ ✓：
+    # 模型只写证据与推理，**不决定分数** ✓ ✓。
+    # ⇒ 给定同一份证据集，状态与分数**逐位可复现** ✓ ✓
+    # （`docs/V3.1-稳定性实测报告.md` §6.5 · `docs/V3.1-上线门槛推进方案.md` §6 决策 ③）。
+    #
+    # ⚠️ **候选集 = 严格命中的那批**（`candidates.strict`）✓ ✓ ——
+    # 相似召回的候选 `hit_signals` 恒为空 ⇒ 不贡献命中数 ✓ ✓
+    # ⇒ 命中数与**纯计算路径逐位相同** ✓ ✓
+    # （纯计算路径数的就是 `match_evidence` 的结果 ✓ ✓）。
+    #
+    # ⚠️ **模型连「否决权」也不留** ✓ ✓ ——
+    # 「模型全否 ⇒ 简历未证明」**不是** PRD 的口径 ✓ ✗：
+    # PRD §三态判定写的是「简历未证明 = 完成等价检索后**仍无任何对应证据**」
+    # ⇒ 检索找到了候选证据就不是「未证明」✓ ✓
+    # （Task 12 复审 12-A 已经定过这条，本波只是让它继续成立 ✓ ✓）。
+    # ⇒ 真正的「简历未证明」= **严格命中为空** ✓ ✓
+    # ⇒ **模型路径与纯计算路径的状态与分数现在逐位相同** ✓ ✓。
+    if candidates.strict:
+        state, score, hit_count, role, _facts = compute_tier_from_matched(
+            requirement, candidates.strict, required_signals_hit, anchor_order)
+        if accepted:
+            hits_basis = (
+                f"档位按候选集算（严格命中 {len(candidates.strict)} 条），"
+                f"命中 {hit_count} 项信号；模型采纳 {len(accepted)} 条证据"
+            )
+        else:
+            hits_basis = (
+                f"档位按候选集算（严格命中 {len(candidates.strict)} 条），"
+                f"命中 {hit_count} 项信号；"
+                "模型一条都没采纳（模型的意见只留痕，不改分数）"
+            )
     else:
-        # **检索为空** —— 真正的「简历未证明」（PRD 的字面口径）。
-        role = ""
-        facts = None
-        state, score = "简历未证明", None
-        hit_count = 0
+        # **严格命中为空** —— 真正的「简历未证明」（PRD 的字面口径）✓ ✓
+        state, score, hit_count, role = "简历未证明", None, 0, ""
         hits_basis = "等价检索没有找到候选证据，命中数按 0 项计"
 
     diff = reconcile(model, state, score, discrepancy)
 
-    accepted_codes = {a.evidence.ev_code for a in accepted}
-    cited = [
-        m.evidence.ev_code
-        for m in candidates.all
-        if m.evidence.ev_code in accepted_codes
-    ][:5]
+    # ⚠️ **引用跟分数走** ✓ ✓ ——
+    # 口径 ③ 之后分数吃的是**候选集**，引用也得是**候选集**
+    # —— 否则报告里「命中了 E14」与分数的依据对不上 ✓ ✗。
+    # 纯计算路径取的是同一批（`match_evidence` 的前 5 条）✓ ✓。
+    cited = [m.evidence.ev_code for m in candidates.strict[:5]]
 
     # **模型自由文本要过禁词守卫才能进报告。**
     # 模型路径把外部模型的文字直接放进用户可见的 `reason`，
@@ -1047,17 +1010,18 @@ def judge_requirement_with_model(
             "ev_code": a.evidence.ev_code,
             # **模型报上来且校验通过的信号** —— 模型的说法，原样留着。
             "hit_signals": list(a.hit_signals),
-            # **实际计入命中数的信号** —— 匹配器算的（修法 ① 之后档位吃的是它）。
-            "counted_signals": list(c.hit_signals),
+            # **匹配器在这条证据里算出的命中** —— 规则的说法，原样留着。
+            "counted_signals": matcher_hit_signals(requirement, a.evidence),
             "why": why_by_code.get(a.evidence.ev_code, ""),
         }
-        for a, c in zip(accepted, counted)
+        for a in accepted
     ]
 
-    # **两个命中数并排放** ✓ ✓ —— 排障时要能一眼看出「模型少报了几项」。
+    # ⚠️ **计入命中数的信号 = 候选集（严格命中那批）的** ✓ ✓ ——
+    # 口径 ③ 之后档位吃的是它 ✓ ✓；模型报的那份另放一个键 ✓ ✓。
     counted_signals: List[str] = []
-    for a in counted:
-        for s in a.hit_signals:
+    for m in candidates.strict:
+        for s in m.hit_signals:
             if s and s not in counted_signals:
                 counted_signals.append(s)
     model_reported_signals: List[str] = []
