@@ -1,0 +1,15 @@
+{
+  "说明": "**前端族**的两组输入 ✓ ✓ —— 专盯「前端族能不能出分」这一件事 ✓ ✓。⚠️ 2026-12-03 之前这两组**一条分都出不来** ✓ ✗（覆盖度 0.568 < 0.60）✓ ✓ ⇒ 根因是**技能栏与教育背景没被抽成证据** ✓ ✓ ⇒ 修完抽证提示词（`EVIDENCE_PROMPT_VERSION` v1→v2）✓ ✓ ⇒ 复跑这个清单，看覆盖度过没过 `COVERAGE_FLOOR` ✓ ✓。路径相对本文件所在目录 ✓ ✓。",
+  "inputs": [
+    {
+      "name": "11_frontend_x_frontend",
+      "jd": "jd_04_frontend.txt",
+      "resume": "resume_05_frontend.txt"
+    },
+    {
+      "name": "12_frontend_x_frontend2",
+      "jd": "jd_04_frontend.txt",
+      "resume": "resume_08_frontend2.txt"
+    }
+  ]
+}

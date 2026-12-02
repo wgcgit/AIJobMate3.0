@@ -348,12 +348,93 @@ def derive_aliases(row: Dict) -> List[str]:
     return clean
 
 
+# ---------------------------------------------------------------- 泛用信号
+
+# ⚠️ **阈值** ✓ ✓
+#
+# 一个信号被几个标签共享 ⇒ 它就不再能区分能力 ✓ ✗
+# ⇒ 简历里出现一次「数据」就把 21 个能力同时点亮 ✓ ✗
+# ⇒ 判定层按「命中信号数 ≥2 判满足」⇒ **泛用信号直接顶穿那条线** ✓ ✗
+# ⇒ 这是**词表内容**的问题，**计数口径救不了它** ✓ ✓
+# （口径只管「同一能力只算一项」⇒ 管不了「一个词点亮不同能力」✓ ✗）。
+#
+# 确凿一例：**tag 104「正则表达式」**的细项里混进了 `性能优化` ✓ ✓
+# ⇒ 它是 R03「优化核心链路性能」错挂到「正则表达式」的推手 ✓ ✓。
+OVER_GENERAL_SIGNAL_MIN_TAGS = 6
+
+# ⚠️ **同名跨域的标签不算「不同能力」** ✓ ✓
+#
+# 「抗压能力」在 6 个族里各有一条 ⇒ 那是**同一个能力**的 6 份拷贝 ✓ ✓
+# ⇒ 它们共享的信号（如「不推诿」）是**这个能力的专属信号** ✓ ✓
+# ⇒ 照样保留 ✓ ✓ —— 否则会把 6 个族的能力一起掏空 ✓ ✗。
+#
+# ⚠️ **阈值取 3 而不是 2** ✓ ✓ ——
+# 只按「名字完全一样」判同能力会漏掉**同一个能力的两种写法** ✓ ✗
+# （「责任心」与「责任心与ownership」、「抗压能力」与「设计抗压能力」
+#   ⇒ 名字 2 个、能力 1 个 ✓ ✓）
+# ⇒ 按 2 判会把它们的专属信号（不推诿 / 多项目并行 / 情绪稳定）一起剔掉 ✓ ✗
+# ⇒ 实测：阈值 2 剔 54 个、阈值 3 剔 49 个 ✓ ✓
+# ⇒ 差的那 5 个正是上面这批「同一能力两种写法」的专属信号 ✓ ✓。
+OVER_GENERAL_SIGNAL_MIN_NAMES = 3
+
+
+def derive_all_signals(
+    rows: List[Dict],
+    signals_by_id: Optional[Dict[int, List[str]]] = None,
+) -> Tuple[Dict[int, List[str]], Dict[str, List[int]]]:
+    """两遍派生 ✓ ✓ —— 第二遍把「泛用信号」剔掉 ✓ ✓
+
+    返回 (每条目的信号, 被剔掉的信号 → 持有它的条目 id) ✓ ✓。
+
+    ⚠️ **`signals_by_id` 是给测试用的入参** ✓ ✓ ——
+    传了就用它当第一遍的结果 ⇒ 用例可以把信号**控死** ✓ ✓
+    ⇒ 测的是**规则本身**，不测信号怎么派生的 ✓ ✓
+    （派生是另一件事，另一处测 ✓ ✓）。
+
+    ⚠️ **剔掉 ≠ 词表里没有这个词** ✓ ✓ ——
+    泛用词仍留在**同义词**里（`derive_aliases` 从同一句 desc 派生）✓ ✓
+    ⇒ 检索照样能按名字找到这个能力 ✓ ✓
+    ⇒ 但它**不再计入命中信号数** ✓ ✓ ⇒ 不再顶穿「≥2 判满足」那条线 ✓ ✓。
+    """
+    if signals_by_id is None:
+        signals_by_id = {r["id"]: derive_signals(r["desc"]) for r in rows}
+
+    sharers: Dict[str, List[int]] = collections.defaultdict(list)
+    for r in rows:
+        for sig in signals_by_id[r["id"]]:
+            sharers[sig].append(r["id"])
+
+    name_by_id = {r["id"]: r["name"] for r in rows}
+
+    over_general: Dict[str, List[int]] = {}
+    for sig, ids in sharers.items():
+        if len(ids) < OVER_GENERAL_SIGNAL_MIN_TAGS:
+            continue
+        names = {name_by_id[i] for i in ids}
+        if len(names) < OVER_GENERAL_SIGNAL_MIN_NAMES:
+            # 同一个能力的跨域拷贝 ⇒ 这个信号是**它的专属信号** ⇒ 保留 ✓ ✓
+            continue
+        over_general[sig] = ids
+
+    kept: Dict[int, List[str]] = {
+        rid: [s for s in sigs if s not in over_general]
+        for rid, sigs in signals_by_id.items()
+    }
+    return kept, over_general
+
+
 # ---------------------------------------------------------------- 输出
 
 
-def build_vocabulary_sql(rows: List[Dict]) -> str:
+def build_vocabulary_sql(
+    rows: List[Dict],
+    signals_by_id: Optional[Dict[int, List[str]]] = None,
+) -> str:
     """生成标准词表 SQL（含新增字段），id 显式写出"""
     families = collections.Counter(r["dom"] for r in rows)
+
+    if signals_by_id is None:
+        signals_by_id, _ = derive_all_signals(rows)
 
     out = [
         "-- V3.1 受控能力词表（由 V2.0 种子清洗生成）",
@@ -375,7 +456,7 @@ def build_vocabulary_sql(rows: List[Dict]) -> str:
         chunk = flat[i:i + batch_size]
         values = []
         for r in chunk:
-            signals = json.dumps(derive_signals(r["desc"]), ensure_ascii=False)
+            signals = json.dumps(signals_by_id.get(r["id"], []), ensure_ascii=False)
             values.append(
                 "({id}, '{cat}', '{dom}', '{fam}', '{name}', '{desc}', {canon}, '{sig}', '[]', '{prio}', {en})".format(
                     id=r["id"],
@@ -489,11 +570,18 @@ def main() -> None:
     rows = clean_rows(parse_seed_sql(args.source))
     report(rows)
 
+    signals_by_id, over_general = derive_all_signals(rows)
+    print(f"\n=== 泛用信号清理 ===")
+    print(f"  被剔掉的信号       : {len(over_general)} 个")
+    print(f"  剔掉的信号持有数   : {sum(len(v) for v in over_general.values())} 处")
+    for sig, ids in sorted(over_general.items(), key=lambda kv: -len(kv[1]))[:15]:
+        print(f"    {sig:<14} ×{len(ids)}")
+
     os.makedirs(args.out_dir, exist_ok=True)
 
     vocab_path = os.path.join(args.out_dir, "seed_vocabulary.sql")
     with open(vocab_path, "w", encoding="utf-8") as f:
-        f.write(build_vocabulary_sql(rows))
+        f.write(build_vocabulary_sql(rows, signals_by_id))
     print(f"\n已写出: {vocab_path}")
 
     syn_sql, n_pairs, per_tag = build_synonyms_sql(rows)

@@ -45,6 +45,19 @@ PRD §性能与成本说的「单任务模型调用超过 40 次时，该次评�
 （顺带的好处：词表改了以后，缓存里的要求集会**跟着新词表**重新对齐 ✓ ✓ ——
 缓存对齐后的结果就会把旧词表的错永久冻住 ✓ ✗。）
 
+## 缓存键**含提示词版本** ✓ ✓
+
+⚠️ **改了提示词不改键 ⇒ 旧缓存继续被复用** ✓ ✗ ——
+提示词改了等于没改 ✓ ✗（而且很难发现：分数悄悄变成旧口径的 ✓ ✗）。
+
+⇒ 键 = `sha256(kind + 提示词版本 + 内容哈希)` ✓ ✓
+⇒ **版本常量住在提示词旁边** ✓ ✓
+（`structuring.STRUCTURING_PROMPT_VERSION` / `evidence.EVIDENCE_PROMPT_VERSION`）✓ ✓
+⇒ **改提示词就要 bump 版本** ✓ ✓ —— 改一处、失效一次 ✓ ✓。
+
+⚠️ **老行会留在库里** ✓ ✓ —— 键变了 ⇒ 老行再也命中不了 ✓ ✓
+（占点地方，不影响正确性 ✓ ✓；要清就按 kind 清 ✓ ✓）。
+
 ## 本模块只做存取，不做业务判断 ✓ ✓
 
 「什么时候该复用、什么时候该重算」是编排层（`analysis.run_analysis`）的事 ✓ ✓。
@@ -53,18 +66,42 @@ PRD §性能与成本说的「单任务模型调用超过 40 次时，该次评�
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import asdict
 from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
 from app.models.cache import ModelInputCache
-from app.services.evidence import EvidenceBlock
-from app.services.structuring import StructuredRequirement
+from app.services.evidence import EVIDENCE_PROMPT_VERSION, EvidenceBlock
+from app.services.structuring import (
+    STRUCTURING_PROMPT_VERSION,
+    StructuredRequirement,
+)
 
 # 两种缓存 —— 与 `ModelInputCache.kind` 的取值一一对应 ✓ ✓
 KIND_JD_REQUIREMENTS = "jd_requirements"
 KIND_RESUME_EVIDENCES = "resume_evidences"
+
+# **每种缓存对应的提示词版本** ✓ ✓ —— 键里要带上它 ✓ ✓
+_PROMPT_VERSION_BY_KIND = {
+    KIND_JD_REQUIREMENTS: STRUCTURING_PROMPT_VERSION,
+    KIND_RESUME_EVIDENCES: EVIDENCE_PROMPT_VERSION,
+}
+
+
+def _cache_key(kind: str, content_hash: str) -> str:
+    """缓存键 = `sha256(kind + 提示词版本 + 内容哈希)` ✓ ✓
+
+    ⚠️ **版本必须在键里** ✓ ✓ ——
+    提示词改了、版本没 bump ⇒ 旧缓存继续被命中 ⇒ 提示词改了等于没改 ✓ ✗。
+    （2026-12-03 补上这一层：抽证提示词从 v1 到 v2 就是靠它自动失效的 ✓ ✓）
+    """
+    if not content_hash:
+        return ""
+    version = _PROMPT_VERSION_BY_KIND.get(kind, "v0")
+    raw = f"{kind}:{version}:{content_hash}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _load(db: Session, kind: str, content_hash: str) -> Optional[Any]:
@@ -75,14 +112,14 @@ def _load(db: Session, kind: str, content_hash: str) -> Optional[Any]:
         db.query(ModelInputCache)
         .filter(
             ModelInputCache.kind == kind,
-            ModelInputCache.content_hash == content_hash,
+            ModelInputCache.content_hash == _cache_key(kind, content_hash),
         )
         .first()
     )
 
 
 def _store(db: Session, kind: str, content_hash: str, payload: Any) -> None:
-    """写一行缓存 —— **同一 (kind, hash) 只有一条** ✓ ✓
+    """写一行缓存 —— **同一 (kind, 版本, hash) 只有一条** ✓ ✓
 
     PRD §权重第 4 条的同一个精神：「同一 jd_hash 只允许一条记录」✓ ✓。
     已有就更新（要求集结构变了要跟上），没有就新建 ✓ ✓。
@@ -93,7 +130,7 @@ def _store(db: Session, kind: str, content_hash: str, payload: Any) -> None:
     if row is None:
         db.add(ModelInputCache(
             kind=kind,
-            content_hash=content_hash,
+            content_hash=_cache_key(kind, content_hash),
             payload=payload,
         ))
     else:

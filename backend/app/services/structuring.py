@@ -29,6 +29,11 @@ from app.services.scoring import (
 )
 from app.services.vocabulary import TagEntry, VocabularyIndex
 
+# 结构化提示词的版本 ✓ ✓ —— **改了提示词就要 bump** ✓ ✓
+# （要求集是**按内容哈希缓存**的 ⇒ 不 bump ⇒ 旧要求集继续被复用 ✓ ✗
+#   ⇒ 提示词改了等于没改 ✓ ✗。缓存键含这个版本 ⇒ 旧缓存自动失效 ✓ ✓）
+STRUCTURING_PROMPT_VERSION = "v1"
+
 # 段落分类关键词
 _PARAGRAPH_RULES = [
     ("职责段", ["岗位职责", "工作内容", "职位描述", "主要职责", "工作职责", "你将要做", "职责描述"]),
