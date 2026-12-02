@@ -405,7 +405,7 @@ async def _run_analysis_task(key: str) -> None:
                 alpha=0.0,
                 band_thresholds=None,
                 band_enabled=False,
-                stability_enabled=True,
+                stability_enabled=settings.STABILITY_SAMPLING_ENABLED,
                 progress=sync_progress,
                 stored_weights=stored_weights,
                 stored_requirement_set_hash=stored_hash,

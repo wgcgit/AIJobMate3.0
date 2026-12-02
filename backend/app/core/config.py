@@ -35,6 +35,18 @@ class Settings(BaseSettings):
     # 关掉就退回纯计算 —— 那是降级路径，不是默认路径。
     PER_ITEM_MODEL_JUDGING: bool = True
 
+    # 稳定性采样（PRD §稳定性第 1 条）
+    #
+    # ⚠️ **2026-12-02 起生产路径默认关掉** ✓ ✓ ——
+    # 口径 ③ 之后判定层按**候选集**落档 ⇒ 同一份证据集 ⇒ 状态与分数**逐位可复现** ✓ ✓
+    # ⇒ 每次跑都采样必然采到同一个值 ⇒ **那 18 次额外调用买不到任何东西** ✓ ✗
+    # （实测：40 → 58 次/次，占 PRD 预算 60 的 97%）✓ ✓
+    # ⇒ 主理人拍板：**生产不采样；三次采样挪到回归台子**当**回归哨兵** ✓ ✓
+    # （`backend/exp/stability_rig.py --with-stability` /
+    #   `backend/exp/gate2_proportion.py --with-stability`）✓ ✓
+    # ⇒ ⚠️ **采样能力没删** ✓ ✓ —— 判定层一旦被改回吃模型，哨兵会立刻报出来 ✓ ✓。
+    STABILITY_SAMPLING_ENABLED: bool = False
+
     # 重跑窗口（PRD §稳定性第 4 条）
     RERUN_WINDOW_HOURS: int = 24
 

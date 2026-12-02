@@ -251,7 +251,7 @@ def run_analysis(
     alpha: float = 0.0,
     band_thresholds: Optional[Dict[str, float]] = None,
     band_enabled: bool = False,
-    stability_enabled: bool = True,
+    stability_enabled: bool = False,
     progress: Optional[ProgressFn] = None,
     stored_weights: Optional[Dict[str, float]] = None,
     stored_requirement_set_hash: Optional[str] = None,
@@ -264,7 +264,11 @@ def run_analysis(
     - user_coefficients: {req_code: 系数}，用户对权重的调整（只作用于非门槛非 must）
     - alpha: 岗位族先验的混入系数。锚定集未达标时恒为 0（PRD §权重第 1 条）
     - band_enabled: 分档开关。锚定集达标前必须为 False
-    - stability_enabled: 是否跑稳定性采样（PRD §稳定性）
+    - stability_enabled: 是否跑稳定性采样（PRD §稳定性）。
+      ⚠️ **默认关掉** ✓ ✓ —— 口径 ③ 之后判定层按候选集落档 ⇒ 分数**逐位可复现** ✓ ✓
+      ⇒ 生产路径每次都采样**买不到任何东西**（那 18 次调用占预算 97%）✓ ✗
+      ⇒ 主理人 2026-12-02 拍板「生产不采样，采样挪到回归台子当哨兵」✓ ✓
+      ⇒ **能力没删** ✓ ✓（台子用 `--with-stability` 打开 ✓ ✓）。
     - stored_weights / stored_requirement_set_hash: 已落库的权重档案。
       PRD §权重第 4 条：「同一 jd_hash 只允许一条记录，重复提交命中即返回既有权重，
       **不重算**」。命中且要求集没变，就直接用档案里的权重 ——

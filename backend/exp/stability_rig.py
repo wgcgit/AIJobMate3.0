@@ -38,7 +38,8 @@ PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/stability_rig.p
 |---|---|---|
 | **完全独立**（默认） | 不带 `--snapshot` | 门槛 2 的真答案：用户把同一份 JD 简历**提交三次**会看到什么 ✓ ✓ |
 | **固定要求集** | `--snapshot PATH`（已存在） | **只**量判定波动 ✓ ✓ —— 要求集与证据被钉死 ⇒ 分数差只可能来自判定 ✓ ✓ |
-| **关掉内建采样** | `--no-stability` | 没有内建采样时有多稳 ✓ ✓（省一半调用 ✓ ✓，但**不是**门槛 2 的口径 ✓ ✗） |
+| **生产口径**（默认）✓ ✓ | 不带 `--with-stability` | 与生产一致的稳定性 ✓ ✓（2026-12-02 起生产不采样 ✓ ✓）⇒ 22 次调用/次 ✓ ✓ |
+| **回归哨兵** | `--with-stability` | 判定层是否还确定 ✓ ✓（开着采样 ⇒ 极差一旦变大就是回归了 ✓ ✓）⇒ 40—58 次调用/次 ⚠️ |
 """
 
 from __future__ import annotations
@@ -307,7 +308,15 @@ def main() -> int:
     parser.add_argument("--resume-file", default="", help="简历文本文件（默认用内置样本）")
     parser.add_argument("--snapshot", default="", help="结构化与证据的快照（给了就固定要求集）")
     parser.add_argument("--no-snapshot-write", action="store_true", help="只读快照，不回写")
-    parser.add_argument("--no-stability", action="store_true", help="关掉内建稳定性采样")
+    parser.add_argument(
+        "--with-stability", action="store_true",
+        help="**开着内建采样**（回归哨兵模式）✓ ✓ —— "
+             "⚠️ **默认是关掉的** ✓ ✓：生产路径 2026-12-02 起不采样 ✓ ✓ ⇒ "
+             "**默认这一档才是生产口径** ✓ ✓；"
+             "开着采样是**哨兵**（判定层一旦被改回吃模型，极差会立刻变大）✓ ✓",
+    )
+    parser.add_argument("--no-stability", action="store_true",
+                        help="= 默认（显式写出来用）✓ ✓")
     parser.add_argument("--out", default="", help="把报告写成 JSON")
     parser.add_argument(
         "--pure", action="store_true",
@@ -355,7 +364,7 @@ def main() -> int:
             r = _one_run(
                 jd_text, resume_text, index,
                 args.snapshot, not args.no_snapshot_write,
-                not args.no_stability,
+                args.with_stability and not args.no_stability,
                 args.cache,
             )
             runs.append(r)

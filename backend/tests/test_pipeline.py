@@ -452,12 +452,47 @@ class TestReproducibility:
 
 
 class TestStabilityIntegration:
-    def test_stability_report_is_present_by_default(self, llm):
-        """默认跑稳定性采样，并把报告挂到结果上。"""
+    def test_stability_report_is_absent_by_default(self, llm):
+        """⚠️ **默认不采样** ✓ ✓ —— 2026-12-02 主理人拍板 ✓ ✓。
+
+        口径 ③ 之后判定层按**候选集**落档 ⇒ 同一份证据集 ⇒ 分数**逐位可复现** ✓ ✓
+        ⇒ 每次跑都采样必然采到同一个值 ⇒ **那 18 次调用买不到任何东西** ✓ ✗
+        ⇒ 生产路径关掉采样（`settings.STABILITY_SAMPLING_ENABLED` 默认 False ✓ ✓）。
+
+        ⚠️ **不许拿「没测」冒充「很稳」** ✓ ✓ ——
+        关掉采样 ⇒ **没有**稳定性报告 ⇒ 前端不显示任何稳定提示 ✓ ✓。
+        """
         result = run_analysis(JD, RESUME, llm)
+        # ⚠️ **不许拿「没测」冒充「很稳」** ✓ ✓ ——
+        # 关掉采样 ⇒ 报告是「未启用」占位（samples=0）⇒ 前端不显示任何稳定提示 ✓ ✓
+        assert result.stability is not None
+        assert result.stability.samples == 0
+        assert result.stability.note == "未启用稳定性采样"
+
+    def test_stability_report_is_present_when_enabled(self, llm):
+        """显式打开采样 ⇒ 报告挂到结果上（**采样能力没删** ✓ ✓ —— 回归哨兵要用 ✓ ✓）。"""
+        result = run_analysis(JD, RESUME, llm, stability_enabled=True)
         assert result.stability is not None
         assert result.stability.samples >= 3
         assert result.stability.note
+
+    def test_production_path_reads_the_setting(self):
+        """⚠️ **生产路径不许把采样写死打开** ✓ ✓ —— 那会让每次分析多花 36 次调用 ⚠️。
+
+        ⚠️ **为什么在源码层钉** ✓ ✓ —— 这个项目**没有 API 层的测试夹具** ✓ ✗
+        （没有 TestClient / 也没有建表）⇒ 端到端钉不住 ⇒
+        只能用源码断言把「不许写死 True」这条钉住 ✓ ✓
+        （改动这行 ⇒ 这条用例会红 ✓ ✓ ⇒ 一次安静的成本回归跑不掉 ✓ ✓）。
+        """
+        from pathlib import Path as _P
+        import app.api.v1.analysis as api_mod
+
+        src = _P(api_mod.__file__).read_text(encoding="utf-8")
+        assert "stability_enabled=settings.STABILITY_SAMPLING_ENABLED" in src,             "生产路径必须读配置开关，不许写死 True"
+        assert "stability_enabled=True" not in src,             "生产路径不许写死开着采样"
+
+        from app.core.config import settings
+        assert settings.STABILITY_SAMPLING_ENABLED is False,             "生产默认不采样（主理人 2026-12-02 拍板）"
 
     def test_stability_can_be_disabled(self, llm):
         result = run_analysis(JD, RESUME, llm, stability_enabled=False)
@@ -467,12 +502,13 @@ class TestStabilityIntegration:
     def test_stability_progress_stage_is_reported(self, llm):
         """进度里必须出现 stability 阶段 —— 否则前端看不出在采样。"""
         events = []
-        run_analysis(JD, RESUME, llm, progress=lambda s, d, t, m: events.append((s, d, t)))
+        run_analysis(JD, RESUME, llm, stability_enabled=True,
+                     progress=lambda s, d, t, m: events.append((s, d, t)))
         assert "stability" in [e[0] for e in events]
 
     def test_sampled_items_use_median_score(self, llm):
         """采样项的最终分数必须落在各轮采样值的中位数上。"""
-        result = run_analysis(JD, RESUME, llm)
+        result = run_analysis(JD, RESUME, llm, stability_enabled=True)
         stab = result.stability
         assert stab.item_scores
         for j in result.judgements:
@@ -489,7 +525,7 @@ class TestStabilityIntegration:
         """采样改写分数后，状态必须跟着改 —— 否则落库校验器会拦下。"""
         from app.services.analysis import _state_from_score
 
-        result = run_analysis(JD, RESUME, llm)
+        result = run_analysis(JD, RESUME, llm, stability_enabled=True)
         for j in result.judgements:
             assert j.state == _state_from_score(j.score)
 
@@ -541,7 +577,7 @@ class TestSampledMedianAdoption:
         monkeypatch.setattr(
             analysis_mod, "run_stability", self._fake_run_stability(captured))
 
-        result = run_analysis(JD, RESUME, llm, index)
+        result = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         assert captured["codes"], "采样项不该是空的"
         by_code = {j.req_code: j for j in result.judgements}
@@ -566,7 +602,7 @@ class TestSampledMedianAdoption:
         monkeypatch.setattr(
             analysis_mod, "run_stability", self._fake_run_stability(captured))
 
-        result = run_analysis(JD, RESUME, llm, index)
+        result = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         by_code = {j.req_code: j for j in result.judgements}
         for code in captured["codes"]:
@@ -759,7 +795,7 @@ class TestPerItemModelJudging:
         """采样轮模型失败 → 退回纯计算，且**要留痕**（不能静默降级）。"""
         llm = SamplingFailingLLM(
             fail_after=5, structuring=STRUCTURED, evidence=EVIDENCE)
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         assert r.stability is not None, "采样轮失败不能毁掉整次稳定性分析"
         assert any("退回规则匹配" in n for n in r.notes), r.notes
@@ -780,7 +816,7 @@ class TestPerItemModelJudging:
         """
         llm = SamplingFailingLLM(
             fail_after=5, structuring=STRUCTURED, evidence=EVIDENCE)
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         marked = [
             j for j in r.judgements
@@ -800,7 +836,7 @@ class TestPerItemModelJudging:
         """notes 要有上限 —— 前 5 条（跟主判定路径同一个口径）。"""
         llm = SamplingFailingLLM(
             fail_after=5, structuring=STRUCTURED, evidence=EVIDENCE)
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         fallback_notes = [n for n in r.notes if "退回规则匹配" in n]
         assert len(fallback_notes) <= 5
@@ -842,7 +878,7 @@ class TestDegradationLadder:
     def test_budget_enough_keeps_full_sampling(self, index):
         """预算充足 → 阶梯不被误触发，采样项仍是 must+前三项。"""
         llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         must, full = self._expected_sampled(r)
         assert len(full) > len(must), \
@@ -857,7 +893,7 @@ class TestDegradationLadder:
         # 判定段已用 2（结构化+证据抽取）+ 5（逐项判定）= 7 次；
         # 预算 11 → 剩 4 次。must+前三项要 6 次（不够）→ 缩到 must 项 4 次（够）。
         llm.meter.budget = 11
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         must, _full = self._expected_sampled(r)
         assert llm.judging_calls == len(r.requirements) + 2 * len(must)
@@ -867,7 +903,7 @@ class TestDegradationLadder:
         """缩到 must 项仍不够 → degraded=true，并写明「降级判定」。"""
         llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
         llm.meter.budget = 9
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         assert r.degraded is True
         assert any("降级判定" in n for n in r.notes), r.notes
@@ -876,7 +912,7 @@ class TestDegradationLadder:
         """不许合并逐项判定调用来降级 —— 判定段每条仍然一次调用。"""
         llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
         llm.meter.budget = 9   # 预算紧到触发降级
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         # 判定段的调用数与要求数一一对应（降级只缩采样，不缩判定）
         assert llm.judging_calls >= len(r.requirements)
@@ -904,7 +940,7 @@ class TestDegradationLadder:
         # 判定段已用 7 次；预算 15 → 剩 8 次。
         # 按 4 次/项算要 12 次（不够）→ 触发 ①；按 2 次/项算只要 6 次（够）→ 不触发。
         llm.meter.budget = 15
-        r = run_analysis(JD, RESUME, llm, index,
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True,
                          band_enabled=True,
                          band_thresholds={"A": 80, "B": 60})
 
@@ -939,7 +975,7 @@ class TestDegradationLadder:
         # 判定段已用 7 次；预算 15 → 剩 8 次。
         # 按 4 次/项（开着边界加采）要 16 次（不够）→ 触发 ①。
         llm.meter.budget = 15
-        r = run_analysis(JD, RESUME, llm, index,
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True,
                          band_enabled=True,
                          band_thresholds={"A": 80, "B": 60})
 
@@ -976,7 +1012,7 @@ class TestDegradationLadder:
         llm = FakeLLM(structuring=STRUCTURED, evidence=EVIDENCE)
         # 判定段已用 7 次 → 剩 2 次；缩到 must 项（2 条）要 4 次（不够）→ 第 ③ 步。
         llm.meter.budget = 9
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         assert llm.meter.over_budget is False, \
             "这条用例的前提就是 over_budget 不为真，否则测的不是第 ③ 步"
@@ -1016,7 +1052,7 @@ class TestDegradationLadder:
         # 按 2×K 投影要 8 次（4 个采样项）→ 预算确实不够，
         # 阶梯**本来会**触发 —— 这正是要修的那种「假投影」。
         llm.meter.budget = 4
-        r = run_analysis(JD, RESUME, llm, index)
+        r = run_analysis(JD, RESUME, llm, index, stability_enabled=True)
 
         must, full = self._expected_sampled(r)
         assert set(seen["sampled_codes"]) == full, \

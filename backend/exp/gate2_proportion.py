@@ -15,7 +15,7 @@ PRD §上线门槛第 2 条要的是**比例**：
 | 项 | 取值 | 为什么 |
 |---|---|---|
 | 连跑次数 | **3** | PRD 写死「连跑三次」✓ ✓ |
-| 内建采样 | **开着**（生产口径）✓ | 用户看到的就是开着采样的那次 ✓ ✓ ⇒ 40 次调用/次 |
+| 内建采样 | **关着**（= 生产口径 ✓ ✓） | 2026-12-02 起生产路径不采样 ✓ ✓（口径 ③ 之后判定层确定 ⇒ 采样白花钱 ✓ ✗）⇒ 22 次调用/次 ✓ ✓；`--with-stability` 打开 = **回归哨兵**模式 ✓ ✓ |
 | 阈值 | 极差 ≤ **8** ✓ | PRD 写死 ✓ ✓ |
 | 达标比例 | ≥ **90%** ✓ | PRD 写死 ✓ ✓ |
 
@@ -159,8 +159,18 @@ def main() -> int:
     parser.add_argument("--manifest", required=True, help="输入清单 JSON")
     parser.add_argument("--out-dir", required=True, help="结果目录（每组一个 JSON）")
     parser.add_argument("--runs", type=int, default=RUNS_PER_INPUT, help="每组连跑几次")
-    parser.add_argument("--no-stability", action="store_true",
-                        help="⚠️ 关掉内建采样 ⇒ **不是**门槛 2 的口径 ✓ ✗（只做排障用 ✓）")
+    parser.add_argument(
+        "--with-stability", action="store_true",
+        help="⚠️ **开着内建采样**（回归哨兵模式）✓ ✓ —— "
+             "⚠️ **默认是关掉的** ✓ ✓：生产路径 2026-12-02 起不采样 ✓ ✓ "
+             "（口径 ③ 之后判定层确定 ⇒ 采样必然采到同一个值 ⇒ 白花钱 ✓ ✗）✓ ✓ "
+             "⇒ **默认这一档才是生产口径** ✓ ✓；"
+             "开着采样是**回归哨兵**（判定层一旦被改回吃模型，哨兵会立刻报出来）✓ ✓",
+    )
+    parser.add_argument(
+        "--no-stability", action="store_true",
+        help="= 默认（显式写出来用，语义同「不采样」）✓ ✓",
+    )
     parser.add_argument(
         "--pure", action="store_true",
         help="走**纯计算**路径（不调模型）✓ ✓ —— **零调用、几分钟出完** ✓ ✓；"
@@ -213,7 +223,7 @@ def main() -> int:
                 res = run_one_input(
                     name, jd_text, resume_text, index,
                     runs=args.runs,
-                    stability_enabled=not args.no_stability,
+                    stability_enabled=args.with_stability and not args.no_stability,
                     write_cache=not args.no_cache,
                 )
             except Exception as exc:  # noqa: BLE001 —— 一组失败不许带塌整轮 ✓ ✓
@@ -257,7 +267,7 @@ def main() -> int:
             "门槛比例": TARGET_RATIO,
             "极差阈值": THRESHOLD,
             "连跑次数": args.runs,
-            "内建采样": not args.no_stability,
+            "内建采样": args.with_stability and not args.no_stability,
             "上游缓存": not args.no_cache,
             "纯计算路径": args.pure,
             "不适用组数": len(na),
