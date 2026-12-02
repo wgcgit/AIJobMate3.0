@@ -1509,15 +1509,15 @@ class TestModelReasoningHasALabel:
 class TestPureHitCountIsRecorded:
     """I3 —— **轨迹里要能比「模型命中数」与「纯计算命中数」。**
 
-    模型路径的命中数吃的是「模型报上来且验证通过的信号」——
-    模型少报一项就掉一档（这是 Task 4/5 定的口径）。
-    轨迹里若没有纯计算的命中数，**「掉了一档」在轨迹里解释不了**。
+    模型路径的命中数吃的是**匹配器**在模型采纳的证据上算出来的信号
+    （修法 ① 之后：模型只判「证据算不算数」，不判「够不够」）。
+    轨迹里若没有纯计算的命中数，**「为什么两条路径差一档」在轨迹里解释不了**。
 
     口径用**并集** —— 与 `compute_anchors` 的 `hit_signal_count` 一致。
     """
 
     def test_model_and_pure_hit_counts_are_both_in_the_trace(self):
-        """模型报 1 项、纯计算能命中 2 项 → 轨迹里两个数都在。"""
+        """模型报 1 项、匹配器能命中 2 项 → 轨迹里两个数都在。"""
         payload = {
             "evidence": [
                 {"ev_code": "E01", "counts": True,
@@ -1532,10 +1532,15 @@ class TestPureHitCountIsRecorded:
             [cand.evidence], _StubLLM(payload))
 
         trace = out.search_trace or {}
-        # 前提：模型确实只报了一项，纯计算确实能命中两项
-        assert trace["hit_signal_count"] == 1
+        # 前提：模型确实只报了一项，匹配器确实能命中两项
+        assert trace["model_hit_signal_count"] == 1
         assert trace["pure_hit_count"] == 2
-        assert out.hit_signal_count == 1
+        # ⚠️ **落档吃的是匹配器算的那个数** ✓ ✓（修法 ①）
+        assert trace["hit_signal_count"] == 2
+        assert out.hit_signal_count == 2
+        # **模型少报的那一项要在轨迹里看得见** ✓ ✓ ——
+        # 「模型说 1 项、规则说 2 项」是排查的第一手材料。
+        assert trace["counted_hit_signals"] == ["Java", "Spring"]
 
 
 class TestAcceptedDetailIsRecorded:
@@ -2543,7 +2548,15 @@ class TestRejectedNoteMatchesTheNumbers:
     """
 
     def _run(self, payload, codes=("E01", "E02", "E03")):
-        cands = CandidateSet(strict=[_cand(c) for c in codes], similar=[])
+        # ⚠️ **证据一条细项都没命中** ✓ ✓ ——
+        # 修法 ① 之后命中数由**匹配器**算（模型只判「证据算不算数」），
+        # 这套用例要验的是「命中 0 项」那一支的**措辞**
+        # （「检索范围内找到 N 条，但都不足以证明」是共用的那一句），
+        # 所以被采纳的证据必须真的**命中 0 项** ✓ ✓
+        # （命中 1 项时它落「有相关经历，但只命中 1 项信号」那一支 ✓ ✗）。
+        cands = CandidateSet(
+            strict=[_cand(c, quote="参与需求评审与文档编写") for c in codes],
+            similar=[])
         return judge_requirement_with_model(
             _req(), cands, [c.evidence for c in cands.strict],
             _StubLLM(payload))
@@ -2668,3 +2681,110 @@ class TestFallbackMappingIsOrderIndependent:
         backward, _ = map_signals(
             ["redis"], list(reversed(universe)), "使用 redis 做缓存")
         assert forward == backward, (forward, backward)
+
+
+# ---------------------------------------------------------------- 修法 ①
+
+
+class TestHitCountDoesNotDependOnTheModel:
+    """**命中数不吃模型报上来的信号清单** ✓ ✓
+
+    PRD §三态判定要的是「命中了几项证据信号」。
+    而模型每次报上来的信号清单**不一样** —— 少报、报花、报到对不上的证据上，
+    拿它当命中数 ⇒ 同一条要求在三连跑里能落三个档：
+
+    | 要求 | 第 1 次 | 第 2 次 | 第 3 次 |
+    |---|---|---|---|
+    | R07 精通 Java 编程 | 部分满足/2 | **满足/4** | 满足/4 |
+
+    （`docs/V3.1-稳定性实测报告.md` §2.2：判定翻转 6/22 = 27.3%，
+    波动全集中在 s=1/2 ↔ s=4 的边界上。）
+
+    ⇒ **模型只判「证据算不算数」，不判「够不够」**：
+    命中数由**匹配器**在模型采纳的证据上算 ✓ ✓。
+    证据集不变 ⇒ 命中数不变 ⇒ 落档不变 ✓ ✓。
+    """
+
+    @staticmethod
+    def _run(hit_signals, quote="使用 Java 与 Spring Cloud 开发订单系统"):
+        payload = {
+            "evidence": [
+                {"ev_code": "E01", "counts": True,
+                 "hit_signals": list(hit_signals), "why": "用过"},
+            ],
+            "reasoning": "r", "verdict": "满足", "score": 5,
+        }
+        cand = _cand(quote=quote)
+        return judge_requirement_with_model(
+            _req(), CandidateSet(strict=[cand], similar=[]),
+            [cand.evidence], _StubLLM(payload))
+
+    def test_the_models_signal_list_cannot_change_the_tier(self):
+        """模型报 1 项与报 3 项 → 落档**必须一样** ✓ ✓
+
+        ⚠️ **变异复现** ✓ ✓ —— 把命中数改回「模型报上来的信号」，
+        这条用例立刻红：报 1 项 → 部分满足/2，报 3 项 → 满足/4 ✓ ✗。
+        """
+        few = self._run(["Java"])
+        many = self._run(["Java", "Spring", "MySQL"])
+
+        assert few.state == many.state
+        assert few.score == many.score
+        assert few.hit_signal_count == many.hit_signal_count
+        # 前提：证据确实命中 2 项细项（Java、Spring）
+        assert few.hit_signal_count == 2
+        assert few.state == "满足"
+
+    def test_the_models_signal_list_is_still_in_the_trace(self):
+        """模型报了什么**不许丢** ✓ ✓ —— 排查与门槛 3 都要看它。"""
+        out = self._run(["Java"])
+        trace = out.search_trace or {}
+        # 模型说的那个数
+        assert trace["model_hit_signal_count"] == 1
+        # 实际计入命中数的那些
+        assert trace["counted_hit_signals"] == ["Java", "Spring"]
+        detail = trace["accepted_detail"][0]
+        assert detail["hit_signals"] == ["Java"]
+        assert detail["counted_signals"] == ["Java", "Spring"]
+
+    def test_the_models_evidence_decision_still_matters(self):
+        """模型否决证据 ⇒ 那条证据的命中**不算数** ✓ ✓
+
+        **模型的权力在「证据算不算数」上** ✓ ✓ ——
+        这条不许被修法 ① 顺手削掉 ✓ ✗。
+        """
+        e01 = _cand("E01", quote="使用 Java 开发订单系统")
+        e02 = _cand("E02", quote="用 MySQL 做过数据建模")
+        cands = CandidateSet(strict=[e01, e02], similar=[])
+
+        def run(counts_e02: bool):
+            payload = {
+                "evidence": [
+                    {"ev_code": "E01", "counts": True,
+                     "hit_signals": ["Java"], "why": "用过"},
+                    {"ev_code": "E02", "counts": counts_e02,
+                     "hit_signals": ["MySQL"], "why": "用过"},
+                ],
+                "reasoning": "r", "verdict": "满足", "score": 5,
+            }
+            return judge_requirement_with_model(
+                _req(), cands, [e01.evidence, e02.evidence], _StubLLM(payload))
+
+        only_e01 = run(False)
+        both = run(True)
+
+        assert only_e01.hit_signal_count == 1
+        assert only_e01.state == "部分满足"
+        assert both.hit_signal_count == 2
+        assert both.state == "满足"
+
+    def test_a_rejected_signal_is_still_logged(self):
+        """模型编的信号**照样留痕** ✓ ✓ —— 门槛 3 的拦截日志靠它 ✓ ✓。
+
+        命中数不 eat 它了，但「模型报了一个对不上的信号」这件事必须看得见 ✓ ✗。
+        """
+        out = self._run(["Redis"])
+        trace = out.search_trace or {}
+        assert any(d.get("signal") == "Redis" for d in trace["dropped_signals"])
+        # 命中的那几项**不是**模型报的那一项 —— 它被丢了 ✓ ✓
+        assert "Redis" not in trace["counted_hit_signals"]

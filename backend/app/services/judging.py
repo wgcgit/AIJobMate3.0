@@ -145,6 +145,30 @@ def evidence_haystack(evidence: EvidenceBlock) -> str:
     ]))
 
 
+def matcher_hit_signals(
+    requirement: StructuredRequirement,
+    evidence: EvidenceBlock,
+) -> List[str]:
+    """这条证据命中了哪些规范信号 —— **匹配器算的**。
+
+    **两条路径必须用这一个函数** ✓ ✓：
+    纯计算路径（`match_evidence`）与模型路径（落档时的命中数）
+    各拼一份 ⇒ 拼装口径一漂，两条路径的命中数就不可比 ✓ ✗。
+
+    ⚠️ **这里算的是「证据里能匹配上的信号」，不是「模型报上来的信号」** ✓ ✓
+    —— 两者的差别就是 `docs/V3.1-稳定性实测报告.md` §2.2 那 27% 翻转的来源：
+    模型报的信号清单每次跑都不一样（少报、报花、报到对不上的证据上），
+    拿它当命中数 ⇒ 同一条要求在三连跑里能落三个档 ✓ ✗。
+
+    信号全集用 `effective_signals`，匹配对象用 `evidence_haystack`
+    —— **与模型路径校验信号时用的是同一份** ✓ ✓。
+    """
+    signals = effective_signals(requirement)
+    if not signals:
+        return []
+    return hit_signals(evidence_haystack(evidence), signals)
+
+
 def match_evidence(
     requirement: StructuredRequirement,
     evidences: Sequence[EvidenceBlock],
@@ -162,15 +186,12 @@ def match_evidence(
 
     信号全集统一由 `effective_signals` 给 —— 与模型路径共用一份。
     拼串统一由 `evidence_haystack` 给 —— 与模型路径共用同一份匹配对象。
+    命中怎么算统一由 `matcher_hit_signals` 给 ✓ ✓
+    —— 两条路径**不许各算一份** ✓ ✗。
     """
-    signals = effective_signals(requirement)
-
     matched: List[MatchedEvidence] = []
     for ev in evidences:
-        haystack = normalize_for_match(evidence_haystack(ev))
-
-        hits = hit_signals(haystack, signals) if signals else []
-
+        hits = matcher_hit_signals(requirement, ev)
         if not hits:
             continue
 

@@ -1,0 +1,184 @@
+"""模型输入缓存 —— **要求集**与**证据集**的存取
+
+## 为什么有它 ✓ ✓
+
+PRD §上线门槛第 2 条：「同一输入连跑三次，极差不大于 8 的比例不低于 90%」。
+实测（`docs/V3.1-稳定性实测报告.md` §2）把方差拆成两半：
+
+| 来源 | 方差 | 修法 |
+|---|---|---|
+| 上游（结构化 + 抽证，**2 次模型调用**） | **5.28 分** | **本模块** ✓ ✓ |
+| 判定（21 次模型调用） | 5.22 分 | 修法 ①（`model_judging._counted_accepted`）✓ ✓ |
+
+上游那 5.28 分的根因是：**同一份 JD 每次结构化出来的要求集都不一样**
+⇒ 要求集哈希每次都变 ⇒ 权重档案**永远对不上** ⇒
+PRD §权重第 4 条「同一 jd_hash 不重算」在生产上**根本不成立** ✓ ✗。
+
+⇒ 把要求集与证据集**按内容哈希缓存起来**，命中即复用 ✓ ✓：
+- 上游方差**归零** ✓ ✓；
+- 同一份 JD 的权重**真的**全局共享 ✓ ✓（PRD 合规 ✓ ✓）；
+- **省 2 次模型调用/次** ✓ ✓（≈ 9% 的预算 ✓ ✓）。
+
+## 缓存的是什么 ✓ ✓ —— **不是评分结果** ✓ ✗
+
+| | 本模块 | 评分结果缓存 |
+|---|---|---|
+| 装什么 | **纯函数**的记忆化（要求集 / 证据集） | 一次评分的完整结果 |
+| 键 | `(kind, content_hash)` | 报告快照 |
+| 命中后 | **跳过那两次模型调用**，其余照跑 | **直接返回那份报告** |
+
+PRD §性能与成本说的「单任务模型调用超过 40 次时，该次评分不写缓存」
+指的是**评分结果缓存** ✓ ✓ —— 本模块不是它 ✓ ✓。
+
+## 要求集**必须在「对齐之前」缓存** ✓ ✓
+
+⚠️ **这是本模块最容易踩的坑** ✓ ✓。
+
+对齐（`alignment.align_requirements`）会**改写**要求项的 `capability`
+（换成词表标签名）与 `signals`（回填证据信号）。
+而对齐的检索查询串是 **`r.capability or r.text`** ⇒
+缓存了对齐**之后**的要求集 ⇒ 再对齐时查的是**标签名**而不是原始能力名
+⇒ 挂靠到**另一个标签** ⇒ 信号全集变了 ⇒ 命中数变了 ⇒ **分数变了** ✓ ✗。
+
+⇒ 缓存**对齐前**的要求集 ⇒ 每次重跑都重新对齐 ✓ ✓
+⇒ 对齐是**纯检索、零模型调用** ✓ ✓ ⇒ 重对齐不花模型调用、不引入方差 ✓ ✓。
+（顺带的好处：词表改了以后，缓存里的要求集会**跟着新词表**重新对齐 ✓ ✓ ——
+缓存对齐后的结果就会把旧词表的错永久冻住 ✓ ✗。）
+
+## 本模块只做存取，不做业务判断 ✓ ✓
+
+「什么时候该复用、什么时候该重算」是编排层（`analysis.run_analysis`）的事 ✓ ✓。
+本模块只回答「缓存里有 / 没有」✓ ✓。
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from typing import Any, Dict, List, Optional, Sequence
+
+from sqlalchemy.orm import Session
+
+from app.models.cache import ModelInputCache
+from app.services.evidence import EvidenceBlock
+from app.services.structuring import StructuredRequirement
+
+# 两种缓存 —— 与 `ModelInputCache.kind` 的取值一一对应 ✓ ✓
+KIND_JD_REQUIREMENTS = "jd_requirements"
+KIND_RESUME_EVIDENCES = "resume_evidences"
+
+
+def _load(db: Session, kind: str, content_hash: str) -> Optional[Any]:
+    """取一行缓存 —— 没有就返回 None ✓ ✓"""
+    if not content_hash:
+        return None
+    return (
+        db.query(ModelInputCache)
+        .filter(
+            ModelInputCache.kind == kind,
+            ModelInputCache.content_hash == content_hash,
+        )
+        .first()
+    )
+
+
+def _store(db: Session, kind: str, content_hash: str, payload: Any) -> None:
+    """写一行缓存 —— **同一 (kind, hash) 只有一条** ✓ ✓
+
+    PRD §权重第 4 条的同一个精神：「同一 jd_hash 只允许一条记录」✓ ✓。
+    已有就更新（要求集结构变了要跟上），没有就新建 ✓ ✓。
+    """
+    if not content_hash or payload is None:
+        return
+    row = _load(db, kind, content_hash)
+    if row is None:
+        db.add(ModelInputCache(
+            kind=kind,
+            content_hash=content_hash,
+            payload=payload,
+        ))
+    else:
+        row.payload = payload
+    db.flush()
+
+
+# ---------------------------------------------------------------- 要求集
+
+
+def load_jd_requirements(
+    db: Session,
+    jd_hash: str,
+) -> Optional[List[StructuredRequirement]]:
+    """取缓存里的要求集 —— **对齐前**的 ✓ ✓
+
+    没有缓存、或缓存里的结构对不上现在的字段（老数据 / 结构改过），
+    一律当作**没命中** ✓ ✓ ——
+    宁可重跑一次模型，也不要拿一份对不上的要求集去算分数 ✓ ✗。
+    """
+    row = _load(db, KIND_JD_REQUIREMENTS, jd_hash)
+    if row is None:
+        return None
+    payload = row.payload
+    if not isinstance(payload, list) or not payload:
+        return None
+    requirements: List[StructuredRequirement] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            return None
+        try:
+            requirements.append(StructuredRequirement(**item))
+        except TypeError:
+            # 字段对不上（结构改过）—— 当作没命中 ✓ ✓
+            return None
+    return requirements or None
+
+
+def store_jd_requirements(
+    db: Session,
+    jd_hash: str,
+    requirements: Sequence[StructuredRequirement],
+) -> None:
+    """写要求集 —— **传进来的必须是「对齐前」的** ✓ ✓
+
+    ⚠️ **对齐会改写 `capability` 与 `signals`** ✓ ✓ ——
+    已经对齐过的要求项写进来 ⇒ 再对齐时挂靠到别的标签 ⇒ 分数变了 ✓ ✗。
+    调用方（编排层）负责在**对齐之前**取快照 ✓ ✓。
+    """
+    if not requirements:
+        return
+    _store(db, KIND_JD_REQUIREMENTS, jd_hash, [asdict(r) for r in requirements])
+
+
+# ---------------------------------------------------------------- 证据集
+
+
+def load_resume_evidences(
+    db: Session,
+    resume_hash: str,
+) -> Optional[List[EvidenceBlock]]:
+    """取缓存里的证据集 ✓ ✓"""
+    row = _load(db, KIND_RESUME_EVIDENCES, resume_hash)
+    if row is None:
+        return None
+    payload = row.payload
+    if not isinstance(payload, list) or not payload:
+        return None
+    evidences: List[EvidenceBlock] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            return None
+        try:
+            evidences.append(EvidenceBlock(**item))
+        except TypeError:
+            return None
+    return evidences or None
+
+
+def store_resume_evidences(
+    db: Session,
+    resume_hash: str,
+    evidences: Sequence[EvidenceBlock],
+) -> None:
+    """写证据集 ✓ ✓"""
+    if not evidences:
+        return
+    _store(db, KIND_RESUME_EVIDENCES, resume_hash, [asdict(e) for e in evidences])

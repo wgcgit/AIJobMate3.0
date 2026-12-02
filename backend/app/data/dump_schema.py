@@ -36,7 +36,7 @@ def dump() -> str:
         lines.append(str(CreateTable(table).compile(dialect=dialect)).strip())
         lines.append("")
 
-        for index in table.indexes:
+        for index in sorted(table.indexes, key=lambda ix: ix.name or ""):
             lines.append(str(CreateIndex(index).compile(dialect=dialect)).strip())
             lines.append("")
 

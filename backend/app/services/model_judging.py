@@ -5,8 +5,14 @@ PRD §三态判定：
 
 **分工**
 
-- **模型说了算**：哪些证据算数、命中了哪些信号
-- **锚定表说了算**：状态与分数（`anchors.py`）
+- **模型说了算**：哪些证据算数
+- **规则说了算**：命中了哪些细项 ⇒ 状态与分数（`anchors.py`）
+
+⚠️ **模型不判「够不够」** ✓ ✓ ——
+命中数由**匹配器**在模型采纳的证据上算（`judging.matcher_hit_signals`），
+不是模型报上来的信号清单 ✓ ✓。
+理由见 `docs/V3.1-稳定性实测报告.md` §2.2：模型每次报上来的信号清单不一样，
+拿它当命中数 ⇒ 同一条要求在三连跑里能落三个档 ✓ ✗。
 
 模型能回答「这段经历算不算证明了这条要求」——
 这是字符串匹配回答不了的（「技能栏列了 Java」算不算证据？
@@ -57,6 +63,7 @@ from app.services.judging import (
     evidence_haystack,
     judge_gate,
     judge_requirement,
+    matcher_hit_signals,
     match_evidence,
     sanitize_model_reasoning,
 )
@@ -832,6 +839,51 @@ def reconcile(
     }
 
 
+def _counted_accepted(
+    requirement: StructuredRequirement,
+    accepted: Sequence[AcceptedEvidence],
+) -> List[AcceptedEvidence]:
+    """落档用的证据集 —— **命中信号由匹配器算，不是模型报上来的**。
+
+    ⚠️ **这就是「边界项不看模型」的落点** ✓ ✓
+    （`docs/V3.1-稳定性实测报告.md` §3.2 的修法 ①）。
+
+    **模型只判「证据算不算数」，不判「够不够」** ✓ ✓：
+
+    - **模型说了算**：哪几条证据算数（采纳 / 否决）✓ ✓
+    - **规则说了算**：这几条证据命中了几项细项 ⇒ 状态与分数 ✓ ✓
+
+    **为什么命中数不能吃模型报上来的信号** ✓ ✓
+    —— 三连跑实测（同一份要求集、同一份简历）：
+
+    | | 第 1 次 | 第 2 次 | 第 3 次 |
+    |---|---|---|---|
+    | 模型报的命中数 | 1 | 2 | 1 |
+    | 落档 | 部分满足/2 | **满足/4** | 部分满足/2 |
+
+    模型每次报上来的信号清单**不一样**（少报、报花、报到对不上的证据上），
+    拿它当命中数 ⇒ 同一条要求在三连跑里能落三个档 ✓ ✗
+    ⇒ 这 5.22 分的判定层方差**就是这么来的** ✓ ✓。
+
+    **证据集不变 ⇒ 命中数不变** ✓ ✓ —— 匹配器是纯函数，
+    同一份要求 + 同一份证据，命中集逐位相同 ✓ ✓。
+    波动只剩下「模型这次采纳了哪几条证据」这一处 ✓ ✓。
+
+    ⚠️ **命中数只会变多，不会变少** ✓ ✓ ——
+    模型报上来且校验通过的信号，按定义就落在匹配器算出的命中集里
+    （两者用的是**同一个** `signal_matches`）✓ ✓
+    ⇒ 计数函数单调 ⇒ 档位只可能从「部分满足」升到「满足」，
+    不会反向掉 —— **修法①不会把分数压低** ✓ ✓。
+    """
+    return [
+        AcceptedEvidence(
+            evidence=a.evidence,
+            hit_signals=matcher_hit_signals(requirement, a.evidence),
+        )
+        for a in accepted
+    ]
+
+
 # ---------------------------------------------------------------- 判定
 
 
@@ -867,12 +919,20 @@ def judge_requirement_with_model(
     命中数用**同一个计数函数**（`anchors.count_hit_signals`），
     `required_signals_hit` 与 `anchor_order` 也是同一套。
 
-    ⚠️ **但命中的细项批次各有来源** ——
-    模型路径数的是「模型报上来且校验通过的信号」，
-    纯计算路径数的是「按词表算出来的命中信号」。
-    → 所以两条路径**分数可能不同**（模型少报一项就掉一档）——
-    这不是口径分裂，是**证据来源不同**。
-    → 轨迹里 `pure_hit_count` 与 `hit_signal_count` 并排放，
+    ⚠️ **命中数不从模型报上来的信号算** ✓ ✓ ——
+    **模型只判「证据算不算数」，不判「够不够」** ✓ ✓
+    （`docs/V3.1-稳定性实测报告.md` §3.2 修法 ① · 主理人 2026-12-02 拍板）：
+    命中信号由**匹配器**在模型采纳的证据上算（`_counted_accepted`），
+    与纯计算路径**同一个** `judging.matcher_hit_signals` ✓ ✓。
+    → 同一份要求 + 同一份证据 ⇒ 命中数**逐位相同** ✓ ✓
+    ⇒ 判定层的波动只剩「模型这次采纳了哪几条证据」一处 ✓ ✓。
+
+    ⚠️ **命中集合仍可能与纯计算路径不同** ✓ ✓ ——
+    纯计算路径数的是「**全部**证据里能匹配上的信号」，
+    模型路径数的是「**模型采纳的**证据里能匹配上的信号」
+    ⇒ **模型否决掉的那部分不会被计进去** ✓ ✓。
+    这正是模型的价值（区分「技能栏列了」与「真做过」）✓ ✓。
+    轨迹里 `pure_hit_count` 与 `hit_signal_count` 并排放，
     就是为了让人一眼看出差在哪。
 
     ⚠️ **还有一层：两条对齐分支的细项批次也不是同一批** ——
@@ -905,14 +965,20 @@ def judge_requirement_with_model(
     accepted, rejected, dropped = validate_citations(
         model, candidates.all, requirement)
 
+    # ⚠️ **命中数不从模型报上来的信号算** ✓ ✓ ——
+    # 模型只判「证据算不算数」，不判「够不够」✓ ✓
+    # （`docs/V3.1-稳定性实测报告.md` §3.2 修法 ① · 主理人 2026-12-02 拍板）
+    counted = _counted_accepted(requirement, accepted)
+
     if accepted:
-        best = select_best(accepted, anchor_order)
+        best = select_best(counted, anchor_order)
         role = (best.evidence.role or "参与") if best else "参与"
-        facts = compute_anchors(requirement, accepted, role)
+        facts = compute_anchors(requirement, counted, role)
         state, score = apply_anchor_table(facts, required_signals_hit)
         hit_count = facts.hit_signal_count
         hits_basis = (
-            f"模型采纳 {len(accepted)} 条证据，按词表细项口径命中 {hit_count} 项信号"
+            f"模型采纳 {len(accepted)} 条证据，"
+            f"按词表细项口径命中 {hit_count} 项信号"
         )
     elif candidates.all:
         # **候选集非空、但模型一条都没采纳** —— 不写死「简历未证明」。
@@ -979,11 +1045,28 @@ def judge_requirement_with_model(
     accepted_detail = [
         {
             "ev_code": a.evidence.ev_code,
+            # **模型报上来且校验通过的信号** —— 模型的说法，原样留着。
             "hit_signals": list(a.hit_signals),
+            # **实际计入命中数的信号** —— 匹配器算的（修法 ① 之后档位吃的是它）。
+            "counted_signals": list(c.hit_signals),
             "why": why_by_code.get(a.evidence.ev_code, ""),
         }
-        for a in accepted
+        for a, c in zip(accepted, counted)
     ]
+
+    # **两个命中数并排放** ✓ ✓ —— 排障时要能一眼看出「模型少报了几项」。
+    counted_signals: List[str] = []
+    for a in counted:
+        for s in a.hit_signals:
+            if s and s not in counted_signals:
+                counted_signals.append(s)
+    model_reported_signals: List[str] = []
+    for a in accepted:
+        for s in a.hit_signals:
+            if s and s not in model_reported_signals:
+                model_reported_signals.append(s)
+    model_hit_count = count_hit_signals(
+        model_reported_signals, extract_counting_groups(requirement))
 
     trace = dict(requirement.search_trace or {})
     trace.update({
@@ -1016,6 +1099,12 @@ def judge_requirement_with_model(
         "verdict_discrepancy": diff["discrepancy"],
         "judging_prompt_version": JUDGING_PROMPT_VERSION,
         "pure_hit_count": pure_hit_count,
+        # ⚠️ **命中数的两个来源并排放** ✓ ✓ ——
+        # `model_hit_signal_count` = 模型报上来且校验通过的信号数（旧口径）
+        # `counted_hit_signals` = **实际计入命中数的信号**（匹配器算的）
+        # 差值就是「模型少报了几项」—— 修法 ① 之后档位吃的是后者 ✓ ✓。
+        "model_hit_signal_count": model_hit_count,
+        "counted_hit_signals": counted_signals,
     })
     if blocked_terms:
         # **被拦下的原文要留痕。** 不留痕就查不到了 ——

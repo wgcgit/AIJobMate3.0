@@ -1,6 +1,6 @@
 -- AIJobMate V3.1 数据库结构
 -- 由 `python -m app.data.dump_schema` 从 SQLAlchemy 模型生成，请勿手改。
--- 表数：18
+-- 表数：19
 
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
@@ -57,9 +57,9 @@ CREATE TABLE evidence (
 	FOREIGN KEY(resume_snapshot_id) REFERENCES resume_snapshots (id)
 )
 
-CREATE INDEX ix_evidence_resume_snapshot_id ON evidence (resume_snapshot_id)
-
 CREATE INDEX ix_ev_snapshot_code ON evidence (resume_snapshot_id, ev_code)
+
+CREATE INDEX ix_evidence_resume_snapshot_id ON evidence (resume_snapshot_id)
 
 -- ---- judgements
 CREATE TABLE judgements (
@@ -81,9 +81,9 @@ CREATE TABLE judgements (
 	FOREIGN KEY(requirement_id) REFERENCES requirements (id)
 )
 
-CREATE INDEX ix_judgements_requirement_id ON judgements (requirement_id)
-
 CREATE INDEX ix_jdg_req_round ON judgements (requirement_id, sample_round)
+
+CREATE INDEX ix_judgements_requirement_id ON judgements (requirement_id)
 
 -- ---- report_snapshots
 CREATE TABLE report_snapshots (
@@ -113,13 +113,13 @@ CREATE TABLE report_snapshots (
 	FOREIGN KEY(resume_snapshot_id) REFERENCES resume_snapshots (id)
 )
 
-CREATE INDEX ix_rpt_user_jd ON report_snapshots (user_id, jd_hash)
-
 CREATE INDEX ix_report_snapshots_jd_hash ON report_snapshots (jd_hash)
 
 CREATE INDEX ix_report_snapshots_resume_hash ON report_snapshots (resume_hash)
 
 CREATE INDEX ix_report_snapshots_user_id ON report_snapshots (user_id)
+
+CREATE INDEX ix_rpt_user_jd ON report_snapshots (user_id, jd_hash)
 
 -- ---- weight_profiles
 CREATE TABLE weight_profiles (
@@ -150,11 +150,11 @@ CREATE TABLE user_weight_adjusts (
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
 
-CREATE UNIQUE INDEX ux_adjust_user_jd_req ON user_weight_adjusts (user_id, jd_hash, req_code)
+CREATE INDEX ix_user_weight_adjusts_jd_hash ON user_weight_adjusts (jd_hash)
 
 CREATE INDEX ix_user_weight_adjusts_user_id ON user_weight_adjusts (user_id)
 
-CREATE INDEX ix_user_weight_adjusts_jd_hash ON user_weight_adjusts (jd_hash)
+CREATE UNIQUE INDEX ux_adjust_user_jd_req ON user_weight_adjusts (user_id, jd_hash, req_code)
 
 -- ---- feedbacks
 CREATE TABLE feedbacks (
@@ -189,6 +189,17 @@ CREATE TABLE llm_extraction_cache (
 )
 
 CREATE INDEX ix_llm_extraction_cache_user_id ON llm_extraction_cache (user_id)
+
+-- ---- model_input_cache
+CREATE TABLE model_input_cache (
+	id BIGINT NOT NULL AUTO_INCREMENT, 
+	kind VARCHAR(24) NOT NULL, 
+	content_hash VARCHAR(64) NOT NULL, 
+	payload JSON NOT NULL, 
+	created_at DATETIME DEFAULT now(), 
+	PRIMARY KEY (id), 
+	CONSTRAINT uk_model_input_cache UNIQUE (kind, content_hash)
+)
 
 -- ---- jobs
 CREATE TABLE jobs (
@@ -237,11 +248,11 @@ CREATE TABLE job_snapshots (
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
 
-CREATE INDEX ix_job_snapshots_user_id ON job_snapshots (user_id)
+CREATE INDEX ix_job_snapshots_jd_hash ON job_snapshots (jd_hash)
 
 CREATE INDEX ix_job_snapshots_report_id ON job_snapshots (report_id)
 
-CREATE INDEX ix_job_snapshots_jd_hash ON job_snapshots (jd_hash)
+CREATE INDEX ix_job_snapshots_user_id ON job_snapshots (user_id)
 
 -- ---- resume_snapshots
 CREATE TABLE resume_snapshots (
@@ -256,11 +267,11 @@ CREATE TABLE resume_snapshots (
 	FOREIGN KEY(user_id) REFERENCES users (id)
 )
 
+CREATE INDEX ix_resume_snapshots_report_id ON resume_snapshots (report_id)
+
 CREATE INDEX ix_resume_snapshots_resume_hash ON resume_snapshots (resume_hash)
 
 CREATE INDEX ix_resume_snapshots_user_id ON resume_snapshots (user_id)
-
-CREATE INDEX ix_resume_snapshots_report_id ON resume_snapshots (report_id)
 
 -- ---- standard_ability_tags
 CREATE TABLE standard_ability_tags (
@@ -279,9 +290,9 @@ CREATE TABLE standard_ability_tags (
 	PRIMARY KEY (id)
 )
 
-CREATE INDEX ix_standard_ability_tags_family_id ON standard_ability_tags (family_id)
-
 CREATE INDEX ix_standard_ability_tags_canonical_id ON standard_ability_tags (canonical_id)
+
+CREATE INDEX ix_standard_ability_tags_family_id ON standard_ability_tags (family_id)
 
 CREATE INDEX ix_standard_ability_tags_standard_name ON standard_ability_tags (standard_name)
 
@@ -297,11 +308,11 @@ CREATE TABLE tag_synonyms (
 	FOREIGN KEY(tag_id) REFERENCES standard_ability_tags (id)
 )
 
+CREATE INDEX ix_synonym_lower ON tag_synonyms (synonym, tag_id)
+
 CREATE INDEX ix_tag_synonyms_synonym ON tag_synonyms (synonym)
 
 CREATE INDEX ix_tag_synonyms_tag_id ON tag_synonyms (tag_id)
-
-CREATE INDEX ix_synonym_lower ON tag_synonyms (synonym, tag_id)
 
 -- ---- tag_candidate_pool
 CREATE TABLE tag_candidate_pool (
@@ -330,9 +341,9 @@ CREATE TABLE standard_tag_embeddings (
 	FOREIGN KEY(tag_id) REFERENCES standard_ability_tags (id)
 )
 
-CREATE UNIQUE INDEX ux_tag_emb_model ON standard_tag_embeddings (tag_id, model)
-
 CREATE INDEX ix_standard_tag_embeddings_tag_id ON standard_tag_embeddings (tag_id)
+
+CREATE UNIQUE INDEX ux_tag_emb_model ON standard_tag_embeddings (tag_id, model)
 
 -- ---- system_config
 CREATE TABLE system_config (

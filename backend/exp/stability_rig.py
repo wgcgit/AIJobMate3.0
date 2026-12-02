@@ -25,7 +25,7 @@ PRD §上线门槛第 2 条：「**同一输入连跑三次**，极差不大于 
 ```bash
 cd backend
 PYTHONIOENCODING=utf-8 PYTHONPATH=. .venv/Scripts/python.exe exp/stability_rig.py \\
-  --runs 3 --out D:/tmp/aijm_stab/run1.json
+  --runs 3 --out <输出目录>/run1.json
 ```
 
 ⚠️ **每次跑都是全流程真模型** ✓ ✓ —— 一次约 43 次调用 ✓ ✓。
@@ -108,6 +108,26 @@ def _one_run(
         j.req_code: {"state": j.state, "score": j.score}
         for j in result.judgements
     }
+    # ⚠️ **逐条轨迹也要记** ✓ ✓ ——
+    # 判定在跳时，「跳的是哪一条、为什么跳」只有轨迹里查得到 ✓ ✗
+    # （分数只看得出结果，看不出是哪条、也不知道是**模型少报**还是
+    # **模型这次没采纳那条证据** ✓ ✗）。
+    traces = {}
+    for j in result.judgements:
+        tr = j.search_trace if isinstance(j.search_trace, dict) else {}
+        traces[j.req_code] = {
+            "accepted": list(tr.get("accepted") or []),
+            "rejected_codes": [
+                r.get("ev_code") for r in (tr.get("rejected") or [])
+                if isinstance(r, dict)
+            ],
+            "hit_signal_count": tr.get("hit_signal_count"),
+            "model_hit_signal_count": tr.get("model_hit_signal_count"),
+            "counted_hit_signals": list(tr.get("counted_hit_signals") or []),
+            "pure_hit_count": tr.get("pure_hit_count"),
+            "hits_basis": tr.get("hits_basis"),
+            "judge_path": tr.get("judge_path"),
+        }
     texts = {r.req_code: r.text for r in result.requirements}
     stab = result.stability.to_dict() if result.stability else None
 
@@ -127,6 +147,7 @@ def _one_run(
         "evidence_count": len(result.evidences),
         "requirement_texts": texts,
         "judgements": judgements,
+        "traces": traces,
         "stability": stab,
         "in_run_range": self_estimate,
         "in_run_low": (stab or {}).get("low"),

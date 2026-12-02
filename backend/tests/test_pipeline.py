@@ -61,6 +61,10 @@ class FakeLLM:
         self._judging = judging
         self.calls = 0
         self.judging_calls = 0
+        # **分阶段计数** ✓ ✓ —— 「缓存命中 ⇒ 不调模型」这条要能断言
+        # 「结构化那次调用没发生」，光看总调用数不够 ✓ ✗。
+        self.structuring_calls = 0
+        self.evidence_calls = 0
         # **计数必须线程安全** —— 逐项判定是并发跑的，
         # `self.judging_calls += 1` 不是原子的，会丢计数，
         # 于是「每条要求恰好一次调用」这条断言变成随机的。
@@ -75,8 +79,12 @@ class FakeLLM:
             self.meter.record()
         # 结构化阶段的提示词里含「拆解成结构化的要求清单」
         if "拆解成结构化的要求清单" in system:
+            with self._lock:
+                self.structuring_calls += 1
             return self._structuring
         if "抽取**可验证的证据**" in system:
+            with self._lock:
+                self.evidence_calls += 1
             return self._evidence
         # 逐项判定阶段
         if is_judging:

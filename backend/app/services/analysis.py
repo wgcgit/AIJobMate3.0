@@ -14,8 +14,8 @@ import hashlib
 import json
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import Callable, Dict, Iterator, List, Optional, Sequence
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from app.core.config import settings
 from app.services.alignment import align_requirements
@@ -199,6 +199,18 @@ class AnalysisResult:
     degraded: bool = False
     notes: List[str] = field(default_factory=list)
     unparsed_note: Optional[str] = None
+    # ⚠️ **要求集快照（「对齐前」）** ✓ ✓ ——
+    # 缓存要求集**必须**用对齐前的那一份 ✓ ✓：
+    # 对齐会改写 `capability` 与 `signals`，
+    # 而对齐的检索查询串是 `r.capability or r.text`
+    # ⇒ 缓存对齐后的结果 ⇒ 再对齐时挂靠到**另一个标签** ⇒ 分数变了 ✓ ✗。
+    # （见 `app/services/input_cache.py` 的模块说明 ✓ ✓）
+    structured_requirements: List[Dict[str, Any]] = field(default_factory=list)
+    # **这两份能不能进缓存** ✓ ✓ ——
+    # 结构化/抽证**降级**兜底出来的结果**不进缓存** ✓ ✓：
+    # 兜底是模型调用失败时的临时结果，缓存它 ⇒ 以后永远不再重试模型 ✓ ✗。
+    structure_cacheable: bool = False
+    evidence_cacheable: bool = False
     # ⚠️ **阶段级耗时** ✓ ✓ —— PRD §性能与成本要求「逐阶段上报真实完成进度」，
     # 而端到端 95 分位 ≤90 秒这条目标**没有分解就优化不了** ✓ ✗
     # （以前只有总耗时 ⇒ 不知道时间花在哪 ⇒ 只能猜）✓ ✓
@@ -243,6 +255,8 @@ def run_analysis(
     progress: Optional[ProgressFn] = None,
     stored_weights: Optional[Dict[str, float]] = None,
     stored_requirement_set_hash: Optional[str] = None,
+    stored_requirements: Optional[List[StructuredRequirement]] = None,
+    stored_evidences: Optional[List[EvidenceBlock]] = None,
 ) -> AnalysisResult:
     """跑完整条评分链路。
 
@@ -255,6 +269,10 @@ def run_analysis(
       PRD §权重第 4 条：「同一 jd_hash 只允许一条记录，重复提交命中即返回既有权重，
       **不重算**」。命中且要求集没变，就直接用档案里的权重 ——
       否则用户甲乙评同一份 JD，权重会随各自那次模型输出的细微差别而不同。
+    - stored_requirements / stored_evidences: 已落库的**要求集**与**证据集**
+      （`app/services/input_cache.py`）。命中即复用 ⇒ **不重跑那两次模型调用** ✓ ✓
+      ⇒ 上游方差归零 ✓ ✓（`docs/V3.1-稳定性实测报告.md` §2.1）。
+      ⚠️ **要求集是「对齐前」的** ✓ ✓ —— 对齐每次都重跑（纯检索、零模型调用）✓ ✓。
     """
     def report(stage: str, done: int, total: int, msg: str = ""):
         if progress:
@@ -266,17 +284,35 @@ def run_analysis(
     # ---- 1. 结构化 JD
     report("structuring", 0, 1, "正在拆解 JD 要求")
     with _stage_timer(result.stage_timings, "structuring"):
-        try:
-            requirements, notes = structure_jd(jd_text, llm)
-        except Exception as e:  # noqa: BLE001
-            # PRD §错误码 E_SCHEMA_INVALID：「无需操作，系统降级」
-            # 模型输出不合契约不是用户的错，不该把错误甩回给用户。
-            requirements, notes = structure_jd_by_rules(jd_text)
-            notes.append(f"结构化失败（{e}），已降级为规则匹配")
-            result.degraded = True
+        if stored_requirements:
+            # **命中缓存 ⇒ 不调模型** ✓ ✓
+            requirements = list(stored_requirements)
+            notes = []
+            result.notes.append(
+                f"已复用该 JD 的结构化要求集（{len(requirements)} 条），"
+                "本次不重跑结构化"
+            )
+        else:
+            try:
+                requirements, notes = structure_jd(jd_text, llm)
+                # **模型跑出来的才进缓存** ✓ ✓ ——
+                # 兜底（规则匹配）出来的结果不进 ✓ ✓
+                result.structure_cacheable = True
+            except Exception as e:  # noqa: BLE001
+                # PRD §错误码 E_SCHEMA_INVALID：「无需操作，系统降级」
+                # 模型输出不合契约不是用户的错，不该把错误甩回给用户。
+                requirements, notes = structure_jd_by_rules(jd_text)
+                notes.append(f"结构化失败（{e}），已降级为规则匹配")
+                result.degraded = True
     result.requirements = requirements
     result.notes.extend(notes)
     report("structuring", 1, 1, f"已拆出 {len(requirements)} 条要求")
+
+    # ⚠️ **要求集快照必须在「对齐之前」取** ✓ ✓ ——
+    # 对齐会改写 `capability` 与 `signals`（`alignment.align_requirements`），
+    # 而对齐的检索查询串是 `r.capability or r.text`
+    # ⇒ 存对齐后的 ⇒ 再对齐时挂靠到另一个标签 ⇒ 分数变了 ✓ ✗。
+    result.structured_requirements = [asdict(r) for r in requirements]
 
     # ---- 2. 计算权重（纯计算，可复现）
     with _stage_timer(result.stage_timings, "weights"):
@@ -365,15 +401,27 @@ def run_analysis(
     # ---- 4. 抽取证据
     report("evidence", 0, 1, "正在抽取简历证据")
     with _stage_timer(result.stage_timings, "evidence"):
-        try:
-            evidences, enotes = extract_evidence(resume_text, llm)
-        except Exception as e:  # noqa: BLE001
-            # 简历里抽不出可验证的证据（如只写了姓名与联系方式），
-            # **不是失败**，是「证据不足」——
-            # PRD 验收用例 3 明确要求这种情况只出矩阵、不出分数。
-            # 抛出去会让整次评分失败，用户看到一句看不懂的报错。
-            evidences, enotes = [], [f"证据抽取失败或无有效证据（{e}）"]
-            result.degraded = True
+        if stored_evidences:
+            # **命中缓存 ⇒ 不调模型** ✓ ✓
+            evidences = list(stored_evidences)
+            enotes = []
+            result.notes.append(
+                f"已复用该简历的证据集（{len(evidences)} 条），本次不重跑抽证"
+            )
+        else:
+            try:
+                evidences, enotes = extract_evidence(resume_text, llm)
+                # **模型跑出来的才进缓存** ✓ ✓ ——
+                # 抽取失败兜底出来的空集不进 ✓ ✓
+                # （空集缓存下去 ⇒ 以后永远不再抽证 ✓ ✗）
+                result.evidence_cacheable = True
+            except Exception as e:  # noqa: BLE001
+                # 简历里抽不出可验证的证据（如只写了姓名与联系方式），
+                # **不是失败**，是「证据不足」——
+                # PRD 验收用例 3 明确要求这种情况只出矩阵、不出分数。
+                # 抛出去会让整次评分失败，用户看到一句看不懂的报错。
+                evidences, enotes = [], [f"证据抽取失败或无有效证据（{e}）"]
+                result.degraded = True
     result.notes.extend(enotes)
     result.evidences = evidences
     report("evidence", 1, 1, f"已抽取 {len(evidences)} 条证据")

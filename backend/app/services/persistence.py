@@ -158,6 +158,32 @@ def persist_analysis(
 
     db.flush()
 
+    # ---- 1.5 模型输入缓存（要求集 / 证据集）
+    #
+    # ⚠️ **只缓存模型跑出来的** ✓ ✓ ——
+    # 结构化/抽证**降级兜底**出来的结果不进缓存 ✓ ✓：
+    # 兜底是模型调用失败时的临时结果，缓存它 ⇒ 以后永远不再重试模型 ✓ ✗。
+    #
+    # ⚠️ **要求集缓存的是「对齐前」的那一份** ✓ ✓ ——
+    # 见 `app/services/input_cache.py` 的模块说明 ✓ ✓。
+    from app.services.input_cache import (
+        store_jd_requirements,
+        store_resume_evidences,
+    )
+    from app.services.structuring import StructuredRequirement
+
+    if result.structure_cacheable and result.structured_requirements:
+        store_jd_requirements(
+            db,
+            result.jd_hash,
+            [
+                StructuredRequirement(**row)
+                for row in result.structured_requirements
+            ],
+        )
+    if result.evidence_cacheable and result.evidences:
+        store_resume_evidences(db, result.resume_hash, result.evidences)
+
     # ---- 2. 输入快照
     #
     # ⚠️ **优先复用提交时建好的那条** ✓ ✓ —— 见函数说明 ✓ ✓

@@ -347,6 +347,32 @@ async def _run_analysis_task(key: str) -> None:
                 return extracted[0] if extracted else None, \
                     extracted[1] if extracted else None
 
+            def _load_cached_inputs():
+                """要求集 / 证据集缓存命中即复用 ✓ ✓
+
+                PRD §上线门槛第 2 条的修法 ① ——
+                上游那 5.28 分的方差**全来自**「结构化每次跑出来的要求集都不一样」✓ ✓
+                （`docs/V3.1-稳定性实测报告.md` §2.1）。
+
+                ⚠️ **要求集是「对齐前」的** ✓ ✓ ——
+                对齐每次都重跑（纯检索、零模型调用）✓ ✓。
+                """
+                from app.services.analysis import resume_hash
+                from app.services.input_cache import (
+                    load_jd_requirements,
+                    load_resume_evidences,
+                )
+                from app.services.structuring import jd_hash
+
+                s = SessionLocal()
+                try:
+                    reqs = load_jd_requirements(s, jd_hash(task["jd_text"]))
+                    evs = load_resume_evidences(
+                        s, resume_hash(task["resume_text"]))
+                finally:
+                    s.close()
+                return reqs, evs
+
             def _persist(result):
                 s = SessionLocal()
                 try:
@@ -366,6 +392,8 @@ async def _run_analysis_task(key: str) -> None:
 
             index = await asyncio.to_thread(_load_index)
             stored_weights, stored_hash = await asyncio.to_thread(_load_weight_profile)
+            stored_requirements, stored_evidences = await asyncio.to_thread(
+                _load_cached_inputs)
 
             result = await asyncio.to_thread(
                 run_analysis,
@@ -381,6 +409,8 @@ async def _run_analysis_task(key: str) -> None:
                 progress=sync_progress,
                 stored_weights=stored_weights,
                 stored_requirement_set_hash=stored_hash,
+                stored_requirements=stored_requirements,
+                stored_evidences=stored_evidences,
             )
 
             report_id = await asyncio.to_thread(_persist, result)
