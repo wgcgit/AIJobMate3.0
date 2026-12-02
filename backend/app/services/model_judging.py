@@ -54,6 +54,7 @@ from app.services.anchors import (
     count_hit_signals,
     extract_counting_groups,
 )
+from app.services.deadline import AnalysisTimeout, Deadline
 from app.services.evidence import EvidenceBlock
 from app.services.judging import (
     CandidateSet,
@@ -1145,6 +1146,7 @@ def judge_many_with_model(
     required_signals_hit: int = 2,
     max_workers: int = 8,
     on_progress: Optional[Callable[[int, int], None]] = None,
+    deadline: Optional["Deadline"] = None,
 ) -> Tuple[List[JudgementOutcome], List[Dict[str, str]]]:
     """并行跑逐项判定。
 
@@ -1177,6 +1179,15 @@ def judge_many_with_model(
     - `llm._embedding_cache` 是普通 dict —— **判定路径不走 embedding**
       （`judge_requirement_with_model` 只调 `chat_json`），
       压根碰不到它。
+
+    **时限（`deadline`）** ✓ ✓ ——
+    每个 worker **调模型之前**先看一眼时限 ✓ ✓：
+    已经超了就**不再发起调用** ✓ ✓（超时的跑批不该再烧模型调用 ✓ ✓）。
+    超时**不兜底成纯计算** ✓ ✓ —— 端到端超时的语义是
+    「这次评分作废、让用户重试」（PRD §性能 ✓ ✓），
+    不是「凑合给一份纯计算的结果」✓ ✗
+    （凑合的那份分数没有模型证据，用户看不出它弱在哪 ✓ ✗）。
+    ⇒ `AnalysisTimeout` 直接冒出去 ✓ ✓（见 `work()` 里的单独一支 ✓ ✓）。
     """
     total = len(requirements)
     if total == 0:
@@ -1189,9 +1200,20 @@ def judge_many_with_model(
 
     def work(index: int, requirement: StructuredRequirement) -> None:
         try:
+            # **调模型之前先看时限** ✓ ✓ ——
+            # 已经超了就**不再发起调用** ✓ ✓（超时的跑批不该再烧调用 ✓ ✓）。
+            if deadline is not None:
+                deadline.check("judging")
             candidates = build_candidates(requirement, evidences)
             outcomes[index] = judge_requirement_with_model(
                 requirement, candidates, evidences, llm, required_signals_hit)
+        except AnalysisTimeout:
+            # ⚠️ **超时不能兜底成纯计算** ✓ ✓ ——
+            # 端到端超时的语义是「这次评分作废、让用户重试」（PRD §性能 ✓ ✓），
+            # 不是「凑合给一份纯计算的结果」✓ ✗。
+            # ⇒ 这里**不接**、让它冒到主线程 ✓ ✓
+            # （主线程 `fut.result()` 会把它抛出去 ✓ ✓）。
+            raise
         except Exception as exc:  # noqa: BLE001
             with failures_lock:
                 failures.append((

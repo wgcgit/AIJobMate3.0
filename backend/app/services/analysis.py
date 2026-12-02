@@ -19,6 +19,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 from app.core.config import settings
 from app.services.alignment import align_requirements
+from app.services.deadline import Deadline
+from app.services.degradation import plan_degradation
 from app.services.evidence import EvidenceBlock, extract_evidence
 from app.services.judging import (
     JudgementOutcome,
@@ -257,6 +259,7 @@ def run_analysis(
     stored_requirement_set_hash: Optional[str] = None,
     stored_requirements: Optional[List[StructuredRequirement]] = None,
     stored_evidences: Optional[List[EvidenceBlock]] = None,
+    deadline: Optional[Deadline] = None,
 ) -> AnalysisResult:
     """跑完整条评分链路。
 
@@ -277,15 +280,30 @@ def run_analysis(
       （`app/services/input_cache.py`）。命中即复用 ⇒ **不重跑那两次模型调用** ✓ ✓
       ⇒ 上游方差归零 ✓ ✓（`docs/V3.1-稳定性实测报告.md` §2.1）。
       ⚠️ **要求集是「对齐前」的** ✓ ✓ —— 对齐每次都重跑（纯检索、零模型调用）✓ ✓。
+    - deadline: 端到端时限 ✓ ✓（PRD §性能：「超时按失败处理并允许重试」✓ ✓）。
+      不给就按 `settings.ANALYSIS_END_TO_END_TIMEOUT` 建一个 ✓ ✓。
+      **超时抛 `AnalysisTimeout` ⇒ 整次评分失败、不落库、不写缓存** ✓ ✓
+      （PRD §失败处理：「解析失败或关键节点超时 | 允许重试，**不写缓存**」✓ ✓）。
+      详见 `app/services/deadline.py` ✓ ✓。
     """
     def report(stage: str, done: int, total: int, msg: str = ""):
         if progress:
             progress(stage, done, total, msg)
 
+    if deadline is None:
+        deadline = Deadline.from_settings()
+
+    def guard(stage: str) -> None:
+        """**超时就在这儿炸** ✓ ✓ —— 炸在阶段边界上，
+        这样「已经超了却还在调模型」不会发生 ✓ ✓
+        （每次模型调用自己还有 90 秒的单次超时 ✓ ✓ —— 那是另一道闸 ✓ ✓）。"""
+        deadline.check(stage)
+
     result = AnalysisResult()
     result.alpha_used = alpha
 
     # ---- 1. 结构化 JD
+    guard("structuring")
     report("structuring", 0, 1, "正在拆解 JD 要求")
     with _stage_timer(result.stage_timings, "structuring"):
         if stored_requirements:
@@ -403,6 +421,7 @@ def run_analysis(
         result.notes.append("权重档案的要求集已变，本次重算权重")
 
     # ---- 4. 抽取证据
+    guard("evidence")
     report("evidence", 0, 1, "正在抽取简历证据")
     with _stage_timer(result.stage_timings, "evidence"):
         if stored_evidences:
@@ -438,6 +457,7 @@ def run_analysis(
     # 模型裁决哪些证据算数，锚定表落状态与分数。
     # 模型挂了的那条退回纯计算 —— 整次评分不能因为一条判定失败就崩。
     total = len(requirements)
+    guard("judging")
     report("judging", 0, total, "正在逐项核对")
     judgements: List[JudgementOutcome] = []
     model_failures: List[Dict[str, str]] = []
@@ -449,16 +469,21 @@ def run_analysis(
                 required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
                 on_progress=lambda done, tot: report(
                     "judging", done, tot, f"正在核对第 {done} 项，共 {tot} 项"),
+                deadline=deadline,
             )
     else:
         with _stage_timer(result.stage_timings, "judging"):
             for i, r in enumerate(requirements):
+                # **逐项也看时限** ✓ ✓ —— 纯计算路径没有模型调用，
+                # 但要求条数多时照样会跑很久 ✓ ✓。
+                guard("judging")
                 judgements.append(judge_requirement(
                     r, evidences,
                     required_signals_hit=settings.REQUIRED_SIGNALS_HIT,
                 ))
                 report("judging", i + 1, total, f"正在核对第 {i + 1} 项，共 {total} 项")
     result.judgements = judgements
+    guard("judging")
 
     if model_failures:
         # **notes 要有上限** —— 报告里看不到 notes，但 notes 是排查的第一手材料，
@@ -496,6 +521,7 @@ def run_analysis(
     # must 项与权重前三项采样三次取中位数；分数近档位线时加采到五次；
     # 极差超 8 分标低稳定、档位改区间。
     if stability_enabled:
+        guard("stability")
         report("stability", 0, 1, "正在做稳定性采样")
 
         def aggregate_fn(sample_scores: Dict[str, int]) -> float:
@@ -565,29 +591,29 @@ def run_analysis(
         #
         # 采样轮的边界加采开关 —— 与「报告要不要给档位」是**两件事**：
         # 预算紧的时候只该关加采（省调用），不该撤档位（那是用户看的东西）。
+        #
+        # ⚠️ **阶梯只有一份实现** ✓ ✓ —— 在 `app/services/degradation.py` ✓ ✓
+        # （原先是内联在这儿的 if ⇒ 看不见、测不到、① 是死代码 ✓ ✗）。
         sampling_band_enabled = band_enabled
         meter = getattr(llm, "meter", None)
         if meter is not None and round_judge_fn is not None:
-            remaining = meter.budget - meter.calls
-            # 每个采样项要花的额外调用：基线轮复用基线（不调模型），
-            # 所以 3 次采样 = 2 次；**边界加采到 5 次 = 4 次**
-            # （两个扰动轮 + 两个加采轮）。
-            per_item = 4 if (sampling_band_enabled and band_thresholds) else 2
-            need = per_item * len(sampled_codes)
-            if remaining < need:
-                sampling_band_enabled = False   # ① 关闭边界加采 → 回到 2 次/项
-                must_codes = [
+            plan = plan_degradation(
+                budget=meter.budget,
+                used=meter.calls,
+                sampled_codes=sampled_codes,
+                must_codes=[
                     r.req_code for r in requirements if r.level == "must"
-                ]
-                sampled_codes = must_codes    # ②
-                need = 2 * len(sampled_codes)
-                if remaining < need:
-                    result.degraded = True    # ③
-                    result.notes.append(
-                        f"LLM 调用预算不足（已用 {meter.calls} 次，"
-                        f"预算 {meter.budget}），"
-                        f"本次部分结论基于降级判定"
-                    )
+                ],
+                band_enabled=sampling_band_enabled,
+                has_band_thresholds=bool(band_thresholds),
+                enabled=settings.DEGRADATION_LADDER_ENABLED,
+            )
+            sampling_band_enabled = plan.band_enabled
+            sampled_codes = plan.sampled_codes
+            # ⚠️ **触发了哪几步要看得见** ✓ ✓ —— 报告里写清楚 ✓ ✓
+            result.notes.extend(plan.notes)
+            if plan.degraded:
+                result.degraded = True
 
         # 基线分数 = 刚跑完的逐项判定结果。
         # 采样第 1 轮直接复用它 —— 于是额外调用正好 2×K
@@ -648,6 +674,7 @@ def run_analysis(
     _enforce_state_score(judgements, result)
 
     # ---- 7. 聚合
+    guard("aggregating")
     report("aggregating", 0, 1, "正在生成结论")
     jresults = [
         JudgementResult(

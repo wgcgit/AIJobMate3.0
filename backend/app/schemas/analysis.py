@@ -33,6 +33,11 @@ class ProgressResponse(BaseModel):
     total: int
     stage: Optional[str] = None
     message: Optional[str] = None
+    # ⚠️ **失败要带错误码** ✓ ✓（PRD §错误码表：`E_TIMEOUT` | 关键节点超时 | 重试）✓ ✓
+    error_code: Optional[str] = None
+    error: Optional[str] = None
+    # **能不能重试** ✓ ✓ —— 失败的这次**什么都没写** ✓ ✓ ⇒ 重试是干净的 ✓ ✓
+    retryable: bool = False
 
 
 class RequirementItem(BaseModel):

@@ -43,10 +43,27 @@ export interface ProgressResponse {
   total: number
   stage?: string | null
   message?: string | null
+  /** PRD §错误码表：`E_TIMEOUT` = 关键节点超时（可重试） */
+  error_code?: string | null
+  error?: string | null
+  /** 失败的这次什么都没写 ⇒ 重试是干净的 */
+  retryable?: boolean
 }
 
 export async function getProgress(idempotentKey: string): Promise<ProgressResponse> {
   return api.get('/v1/analysis/progress', { params: { idempotent_key: idempotentKey } })
+}
+
+// ---------------------------------------------------------------- 重试
+
+/**
+ * 重跑一次失败的任务 ✓ ✓
+ *
+ * PRD §性能：「超时按失败处理并允许重试」✓ ✓
+ * ⇒ 不用重新发一遍 JD 与简历全文 —— 服务端从任务上下文里取原文重跑 ✓ ✓。
+ */
+export async function retryAnalysis(idempotentKey: string): Promise<TaskCreatedResponse> {
+  return api.post('/v1/analysis/retry', null, { params: { idempotent_key: idempotentKey } })
 }
 
 // ---------------------------------------------------------------- 要求清单

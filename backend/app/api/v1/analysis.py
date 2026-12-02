@@ -25,6 +25,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.core.security import get_current_user
 from app.db.database import get_db
+from app.services.deadline import ERROR_CODE_TIMEOUT, AnalysisTimeout
 from app.models.analysis import (
     Evidence,
     Feedback,
@@ -243,6 +244,9 @@ async def create_analysis(
         "resume_hash": rh,
         "report_id": None,
         "error": None,
+        "error_code": None,
+        "retryable": False,
+        "attempts": 0,
         "created_at": time.time(),
     }
 
@@ -425,10 +429,114 @@ async def _run_analysis_task(key: str) -> None:
                 "coverage": result.aggregate.coverage if result.aggregate else None,
                 "stability": result.stability.to_dict() if result.stability else None,
             })
+        except AnalysisTimeout as e:
+            # ⚠️ **端到端超时** ✓ ✓（PRD §性能：「超时按失败处理并允许重试」✓ ✓）
+            # ⇒ 任务失败、**不落库**（`_persist` 压根没跑到 ✓ ✓）
+            # ⇒ **不写缓存**（模型输入缓存也是 `_persist` 里写的 ✓ ✓
+            #   —— PRD §失败处理：「解析失败或关键节点超时 | 允许重试，**不写缓存**」✓ ✓）
+            # ⇒ 错误码 `E_TIMEOUT`，**允许重试** ✓ ✓
+            task["status"] = "失败"
+            task["error"] = str(e)
+            task["error_code"] = ERROR_CODE_TIMEOUT
+            task["retryable"] = True
+            _publish(key, {
+                "type": "error",
+                "message": str(e),
+                "code": ERROR_CODE_TIMEOUT,
+                "retryable": True,
+            })
         except Exception as e:  # noqa: BLE001
             task["status"] = "失败"
             task["error"] = str(e)
-            _publish(key, {"type": "error", "message": str(e)})
+            task["error_code"] = "E_INTERNAL"
+            # **失败一律可重试** ✓ ✓ —— 失败的这次**什么都没写** ✓ ✓
+            # （没落报告、没写缓存 ⇒ 重试拿到的是干净的一次 ✓ ✓）。
+            task["retryable"] = True
+            _publish(key, {
+                "type": "error",
+                "message": str(e),
+                "code": "E_INTERNAL",
+                "retryable": True,
+            })
+
+
+# ---------------------------------------------------------------- 重试
+
+
+@router.post("/retry", response_model=TaskCreatedResponse)
+async def retry_analysis(
+    idempotent_key: str = Query(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """**重跑一次失败的任务** ✓ ✓
+
+    PRD §性能与成本：「端到端 95 分位不超过 90 秒，**超时按失败处理并允许重试**。」
+    PRD §失败处理：「解析失败或关键节点超时 | 允许重试，**不写缓存**」
+    PRD §错误码表：「`E_TIMEOUT` | 关键节点超时 | **重试**」
+
+    ## 为什么要有这个端点 ✓ ✓
+    失败的这次**什么都没写** ✓ ✓（没落报告、没写模型输入缓存）⇒
+    **重试是安全的、也是干净的** ✓ ✓ ——
+    重试拿到的是**从头再跑一遍**的结果，不是「接着上次继续」✓ ✓。
+
+    ## 为什么不是「重新提交」 ✓ ✓
+    重新提交要前端**再发一遍 JD 与简历全文** ✓ ✗ ——
+    一次超时往往就是输入很大的那种，发两遍白耗流量与时间 ✓ ✗。
+    ⇒ 服务端从任务上下文里取原文重跑 ✓ ✓。
+
+    ## 重试不是免费的 ✓ ✓
+    每次重试都是**一次完整的模型调用**（≈22 次）✓ ✓
+    ⇒ 次数封顶（`settings.ANALYSIS_RETRY_MAX`）✓ ✓。
+    ⇒ **上限到了就明确告诉用户「重新提交」** ✓ ✓，
+    不让它无限点 ✓ ✓。
+
+    ⚠️ **服务端不偷偷重试** ✓ ✓ —— 重试是**用户点的** ✓ ✓：
+    偷偷重试 = 悄悄多花一次模型调用，用户不知道发生了什么 ✓ ✗。
+    """
+    task = _TASKS.get(idempotent_key)
+    if task is None or task.get("user_id") != current_user.id:
+        # 任务不在内存里（服务重启过）⇒ **重试不了** ⇒ 说清楚，让用户重新提交 ✓ ✓
+        raise HTTPException(
+            status_code=404,
+            detail="任务已过期或不存在，请返回重新提交",
+        )
+    if task.get("status") != "失败":
+        raise HTTPException(
+            status_code=409,
+            detail="任务没有失败，不需要重试",
+        )
+    attempts = int(task.get("attempts") or 0)
+    if attempts >= settings.ANALYSIS_RETRY_MAX:
+        raise HTTPException(
+            status_code=429,
+            detail=f"重试次数已达上限（{settings.ANALYSIS_RETRY_MAX} 次），"
+                   "请返回重新提交",
+        )
+
+    # ⚠️ **重试要清掉上一次的状态** ✓ ✓ ——
+    # 不清的话进度条会停在上一次的数字上，SSE 也会先发一个旧状态 ✓ ✗。
+    task.update({
+        "status": "排队中",
+        "completed": 0,
+        "total": 0,
+        "stage": None,
+        "message": None,
+        "error": None,
+        "error_code": None,
+        "retryable": False,
+        "attempts": attempts + 1,
+    })
+
+    asyncio.create_task(_run_analysis_task(idempotent_key))
+
+    return TaskCreatedResponse(
+        job_id=task.get("job_id", 0),
+        idempotent_key=idempotent_key,
+        cached=False,
+        status="排队中",
+        rerun_remaining_seconds=None,
+    )
 
 
 # ---------------------------------------------------------------- 进度
@@ -451,6 +559,13 @@ async def get_progress(
         total=task.get("total", 0),
         stage=task.get("stage"),
         message=task.get("message"),
+        # ⚠️ **失败要带上错误码与「能不能重试」** ✓ ✓ ——
+        # 轮询是 SSE 挂掉时的降级路径 ✓ ✓，
+        # 降级路径也得给得出「超时了，可以重试」这句话 ✓ ✓
+        # （不然用户只看到一句「评分失败」，不知道该不该再试 ✓ ✗）。
+        error_code=task.get("error_code"),
+        error=task.get("error"),
+        retryable=bool(task.get("retryable")),
     )
 
 

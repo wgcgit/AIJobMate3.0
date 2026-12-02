@@ -22,9 +22,10 @@
         <n-result status="error" title="评分失败">
           <template #footer>
             <p class="error-detail">{{ errorMessage }}</p>
+            <p v-if="errorCode" class="error-code">错误码：{{ errorCode }}</p>
             <n-space justify="center">
               <n-button @click="router.back()">返回</n-button>
-              <n-button type="primary" @click="retry">重试</n-button>
+              <n-button type="primary" :loading="retrying" @click="retry">重试</n-button>
             </n-space>
           </template>
         </n-result>
@@ -63,7 +64,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getProgress, ProgressResponse } from '@/api/analysis'
+import { getProgress, retryAnalysis, ProgressResponse } from '@/api/analysis'
 
 const route = useRoute()
 const router = useRouter()
@@ -78,6 +79,8 @@ const message = ref('')
 const completed = ref(0)
 const total = ref(0)
 const errorMessage = ref('')
+const errorCode = ref('')
+const retrying = ref(false)
 const fellBack = ref(false)
 const logs = ref<string[]>([])
 
@@ -197,6 +200,7 @@ function handleEvent(payload: any) {
     teardown()
   } else if (type === 'error') {
     errorMessage.value = payload.message || '评分失败'
+    errorCode.value = payload.code || ''
     status.value = '失败'
     state.value = 'error'
     teardown()
@@ -214,7 +218,8 @@ function startPolling() {
         state.value = 'done'
         teardown()
       } else if (p.status === '失败') {
-        errorMessage.value = '评分失败'
+        errorMessage.value = p.error || '评分失败'
+        errorCode.value = p.error_code || ''
         state.value = 'error'
         teardown()
       }
@@ -231,8 +236,38 @@ function goReport() {
   router.push(`/report/${jobId.value}`)
 }
 
-function retry() {
-  router.back()
+/**
+ * 重试 ✓ ✓
+ *
+ * PRD §性能：「超时按失败处理并**允许重试**」✓ ✓
+ * ⇒ 重试**不需要重新发一遍 JD 与简历** ✓ ✓ —— 服务端从任务上下文里取原文重跑 ✓ ✓。
+ *
+ * ⚠️ **服务端重启过就重试不了** ✓ ✗（任务在内存里 ✓ ✗）
+ * ⇒ 那时后端回 404 ⇒ 这里如实告诉用户「返回重新提交」✓ ✓，
+ * 不假装重试成功 ✓ ✓。
+ */
+async function retry() {
+  if (retrying.value) return
+  retrying.value = true
+  try {
+    await retryAnalysis(idempotentKey.value)
+    // 重置成「在跑」—— 服务端已经把任务重置并重新起跑 ✓ ✓
+    state.value = 'running'
+    status.value = '排队中'
+    errorMessage.value = ''
+    errorCode.value = ''
+    completed.value = 0
+    total.value = 0
+    stage.value = ''
+    message.value = ''
+    logs.value = []
+    retrying.value = false
+    teardown()
+    startStream()
+  } catch (e: any) {
+    errorMessage.value = e?.detail || '重试失败，请返回重新提交'
+    retrying.value = false
+  }
 }
 </script>
 
@@ -287,6 +322,12 @@ function retry() {
 
 .error-detail {
   color: #EF4444;
+  margin-bottom: 16px;
+}
+
+.error-code {
+  color: #94A3B8;
+  font-size: 12px;
   margin-bottom: 16px;
 }
 

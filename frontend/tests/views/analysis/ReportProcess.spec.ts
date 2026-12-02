@@ -7,7 +7,8 @@ vi.mock('@/api/analysis', () => ({
   createAnalysis: vi.fn(),
   getReport: vi.fn(),
   adjustWeight: vi.fn(),
-  submitFeedback: vi.fn()
+  submitFeedback: vi.fn(),
+  retryAnalysis: vi.fn()
 }))
 
 const mockRouter = { push: vi.fn(), back: vi.fn() }
@@ -112,5 +113,54 @@ describe('进度页', () => {
 
     expect((wrapper.vm as any).fellBack).toBe(true)
     expect(wrapper.text()).toContain('已改用轮询')
+  })
+
+  it('超时失败应带出错误码', async () => {
+    const wrapper = await mountProcess()
+    const es = FakeEventSource.instances[0]
+
+    es.emit({ type: 'error', message: '端到端超时', code: 'E_TIMEOUT' })
+    await wrapper.vm.$nextTick()
+
+    expect(wrapper.text()).toContain('E_TIMEOUT')
+  })
+
+  it('点重试应调重试接口并回到运行态', async () => {
+    /** ⚠️ **变异复现** ✓ —— 把重试改回「router.back()」，这里就红 ✓ */
+    const { retryAnalysis } = await import('@/api/analysis')
+    ;(retryAnalysis as any).mockResolvedValue({
+      job_id: 7, idempotent_key: 'abc123', cached: false, status: '排队中'
+    })
+
+    const wrapper = await mountProcess()
+    const es = FakeEventSource.instances[0]
+    es.emit({ type: 'error', message: '端到端超时', code: 'E_TIMEOUT' })
+    await wrapper.vm.$nextTick()
+    expect((wrapper.vm as any).state).toBe('error')
+
+    await (wrapper.vm as any).retry()
+    await wrapper.vm.$nextTick()
+
+    expect(retryAnalysis).toHaveBeenCalledWith('abc123')
+    expect((wrapper.vm as any).state).toBe('running')
+    expect((wrapper.vm as any).errorCode).toBe('')
+    // 重试后要重新订阅进度 ✓
+    expect(FakeEventSource.instances.length).toBe(2)
+  })
+
+  it('重试失败要如实说，不能装作成功', async () => {
+    const { retryAnalysis } = await import('@/api/analysis')
+    ;(retryAnalysis as any).mockRejectedValue({ detail: '重试次数已达上限（3 次），请返回重新提交' })
+
+    const wrapper = await mountProcess()
+    const es = FakeEventSource.instances[0]
+    es.emit({ type: 'error', message: '端到端超时', code: 'E_TIMEOUT' })
+    await wrapper.vm.$nextTick()
+
+    await (wrapper.vm as any).retry()
+    await wrapper.vm.$nextTick()
+
+    expect((wrapper.vm as any).state).toBe('error')
+    expect(wrapper.text()).toContain('重试次数已达上限')
   })
 })
