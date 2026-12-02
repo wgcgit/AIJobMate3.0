@@ -1,5 +1,5 @@
 {
-  "说明": "门槛 2 的输入清单：5 个岗位族 × 多份同族简历 = 16 组；另加 3 组跨族错配（多半覆盖度不足不出分 ⇒ 门槛 2 对它们不适用）✓ ✓。路径相对本文件所在目录 ✓ ✓。",
+  "说明": "门槛 2 的输入清单：5 个岗位族 × 多份同族简历 = 16 组；另加 3 组跨族错配（多半覆盖度不足不出分 ⇒ 门槛 2 对它们不适用）✓ ✓；再加 4 组 Java 后端族的补充 JD ⇒ 把**能出分**的输入撑到 ≥10 组 ✓ ✓。路径相对本文件所在目录 ✓ ✓。",
   "inputs": [
     {
       "name": "01_trade_x_java_basic",
@@ -80,6 +80,26 @@
       "name": "16_qa_x_java_basic",
       "jd": "jd_05_qa.txt",
       "resume": "resume_01_java_basic.txt"
+    },
+    {
+      "name": "17_payment_x_java_backend2",
+      "jd": "jd_06_payment.txt",
+      "resume": "resume_10_java_backend2.txt"
+    },
+    {
+      "name": "18_payment_x_java_infra",
+      "jd": "jd_06_payment.txt",
+      "resume": "resume_11_java_infra.txt"
+    },
+    {
+      "name": "19_content_x_java_backend2",
+      "jd": "jd_07_content.txt",
+      "resume": "resume_10_java_backend2.txt"
+    },
+    {
+      "name": "20_content_x_java_ecom",
+      "jd": "jd_07_content.txt",
+      "resume": "resume_06_java_ecom.txt"
     }
   ]
 }

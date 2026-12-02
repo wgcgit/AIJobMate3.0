@@ -1,0 +1,55 @@
+{
+  "说明": "**模型路径**（生产口径：开着内建采样 + 上游缓存）要跑的 10 组输入 —— 只挑**能出分**的（覆盖度不足的那几组按 PRD 不出分 ⇒ 门槛 2 对它们**不适用**）✓ ✓。⚠️ 挑法：**不是**挑分数好看的，是**按纯计算路径的结果**挑「出分」的 ✓ ✓。路径相对本文件所在目录 ✓ ✓。",
+  "inputs": [
+    {
+      "name": "01_trade_x_java_basic",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_01_java_basic.txt"
+    },
+    {
+      "name": "02_trade_x_java_backend2",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_10_java_backend2.txt"
+    },
+    {
+      "name": "03_trade_x_java_infra",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_11_java_infra.txt"
+    },
+    {
+      "name": "05_trade_x_java_brief",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_03_java_brief.txt"
+    },
+    {
+      "name": "06_ecom_x_java_ecom",
+      "jd": "jd_02_ecom.txt",
+      "resume": "resume_06_java_ecom.txt"
+    },
+    {
+      "name": "07_ecom_x_java_backend2",
+      "jd": "jd_02_ecom.txt",
+      "resume": "resume_10_java_backend2.txt"
+    },
+    {
+      "name": "08_ecom_x_java_infra",
+      "jd": "jd_02_ecom.txt",
+      "resume": "resume_11_java_infra.txt"
+    },
+    {
+      "name": "09_data_x_data_analyst",
+      "jd": "jd_03_data.txt",
+      "resume": "resume_04_data.txt"
+    },
+    {
+      "name": "10_data_x_data2",
+      "jd": "jd_03_data.txt",
+      "resume": "resume_07_data2.txt"
+    },
+    {
+      "name": "13_qa_x_qa",
+      "jd": "jd_05_qa.txt",
+      "resume": "resume_09_qa.txt"
+    }
+  ]
+}

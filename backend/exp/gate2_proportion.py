@@ -118,6 +118,26 @@ def run_one_input(
             "调用合计": sum(r["llm_calls"] for r in result),
             "逐次": result,
         }
+    if len(scores) < len(result):
+        # ⚠️ **有的跑出分、有的没出分** ⇒ 这是**不稳定** ✓ ✗
+        # （分数一会儿有一会儿没有 ⇒ 用户看到的结论在变）✓ ✗
+        return {
+            "name": name,
+            "scores": report["scores"],
+            "raw_scores": report["raw_scores"],
+            "真值极差": None,
+            "达标": False,
+            "不适用": False,
+            "失败原因": (
+                f"{len(result)} 次跑里只有 {len(scores)} 次出分 ⇒ "
+                "分数一会儿有一会儿没有 ⇒ **不稳定**（不是覆盖度问题）"
+            ),
+            "判定翻转条数": report["归因"].get("判定翻转条数"),
+            "翻转明细": report["翻转明细"],
+            "内建自估极差": report["内建自估极差"],
+            "调用合计": sum(r["llm_calls"] for r in result),
+            "逐次": result,
+        }
     return {
         "name": name,
         "scores": report["scores"],
@@ -221,6 +241,8 @@ def main() -> int:
             mark = "✅" if r.get("达标") else "❌"
             print(f"  {mark} {r['name']:<28} 极差={rng} "
                   f"分数={r.get('scores')} 调用={r.get('调用合计')}")
+            if r.get("失败原因"):
+                print(f"      ↳ {r['失败原因']}")
         print(f"\n达标比例 = {len(passed)}/{len(ok)} = {ratio:.1%}"
               f"（门槛 ≥{TARGET_RATIO:.0%}）")
         if na:
