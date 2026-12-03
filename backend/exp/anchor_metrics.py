@@ -286,6 +286,10 @@ def main() -> None:
                    if labels_b[n]["band"] == labels[n]["band"])
         print(f"\n--- ⑤ 双人标注一致率 ---")
         print(f"  {same} / {len(common)} = **{same / len(common):.3f}**")
+        empty = [n for n in common if not labels_b[n].get("band")]
+        if empty:
+            print(f"  ⚠️ **第二份还有 {len(empty)} 组没标** ⇒ 一致率被拉低了 ✓ ✓")
+            print(f"     （空档位算「不一致」✓ ✓ —— 标完再算才有意义）✓ ✓")
     else:
         print(f"\n--- ⑤ 双人标注一致率 ---")
         print(f"  ⚠️ 没有第二份标注 ⇒ 算不了（那是 U1：主理人标注）✓ ✓")

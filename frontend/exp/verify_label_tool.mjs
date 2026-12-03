@@ -8,7 +8,7 @@
  * 用法：node exp/verify_label_tool.mjs
  */
 import { chromium } from 'playwright'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
@@ -82,7 +82,19 @@ console.log('JD / 简历 / 标注 三栏并排:', sideBySide ? '是 ✓' : '否 
 console.log('三栏不重叠:', (boxes.jd.x + boxes.jd.w <= boxes.cv.x + 2) ? '是 ✓' : '否 ✗')
 console.log('标注栏没被挤没:', boxes.band.w > 200 ? '是 ✓' : `否 ✗ (w=${boxes.band.w})`)
 
-// ---- 6. 并排截图 ✓ ✓
+// ---- 6. 导出的 JSON 是不是「能直接喂给指标脚本」的格式 ✓ ✓
+const [download] = await Promise.all([
+  page.waitForEvent('download'),
+  page.evaluate(() => exportJson()),
+])
+const dlPath = resolve(OUT, 'exported_labels.json')
+await download.saveAs(dlPath)
+const exported = JSON.parse(readFileSync(dlPath, 'utf-8'))
+console.log('导出文件名:', download.suggestedFilename())
+console.log('导出条数:', exported.labels.length)
+console.log('第一条:', JSON.stringify(exported.labels[0]))
+
+// ---- 7. 并排截图 ✓ ✓
 await page.screenshot({ path: resolve(OUT, 'label_tool_blind.png'), fullPage: false })
 await page.check('#review')
 await page.waitForTimeout(200)
