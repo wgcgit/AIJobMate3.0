@@ -18,7 +18,29 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     OPENAI_BASE_URL: str = "https://api.minimaxi.com/v1"
     LLM_MODEL: str = "Minimax-M2.7"
-    EMBEDDING_MODEL: str = "text-embedding-3-small"
+
+    # ⚠️ **embedding 模型名与方言** ✓ ✓
+    #
+    # ⚠️ **默认端点（MiniMax）的 embedding 模型叫 `embo-01`** ✓ ✓
+    # —— 不是 OpenAI 的 `text-embedding-3-small` ✓ ✗
+    # ⇒ 填错 ⇒ 调用必失败 ⇒ 向量表永远是空的 ⇒ **检索一直只有词面那一路** ✓ ✗
+    # （2026-12-03 实测：`text-embedding-3-small` 在 MiniMax 端点上必然报错 ✓ ✓）
+    EMBEDDING_MODEL: str = "embo-01"
+    #
+    # ⚠️ **两边的 embeddings 方言不一样** ✓ ✓（**四处**）：
+    # | | OpenAI | MiniMax |
+    # |---|---|---|
+    # | 入参 | `input` | `texts`（**数组**）+ `type` |
+    # | 响应 | `data[0].embedding` | `vectors[0]` |
+    # | 错误 | HTTP 4xx/5xx | **HTTP 200 + body 里 `base_resp.status_code != 0`** |
+    # | 模型 | text-embedding-3-small | embo-01 |
+    #
+    # ⇒ `auto` = 先按 OpenAI 形状发，失败再按 MiniMax 形状发；**探明后全进程复用** ✓ ✓
+    # ⇒ 显式写 `openai` / `minimax` 可以省掉那次探测 ✓ ✓
+    EMBEDDING_DIALECT: str = "auto"   # auto | openai | minimax
+    # ⚠️ **MiniMax 的 `type` 参数** ✓ ✓ —— 缺了它会报「missing required parameter: type」✓ ✗
+    # `db` = 建库侧的文本（标签描述用这个）✓ ✓；查询侧用 `query` ✓ ✓。
+    EMBEDDING_TYPE: str = "db"
 
     # 检索
     SIMILARITY_THRESHOLD: float = 0.85

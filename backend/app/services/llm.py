@@ -28,6 +28,8 @@ from typing import Any, Dict, List, Optional
 
 from openai import OpenAI
 
+import httpx
+
 from app.core.config import settings
 
 
@@ -408,11 +410,111 @@ class LLMClient:
 
     # ------------------------------------------------------------ embedding
 
+    # ⚠️ **方言** ✓ ✓
+    #
+    # OpenAI 兼容端点与 MiniMax 的 embeddings **入参名、响应结构、错误位置都不一样** ✓ ✗
+    # ⇒ 一开始按 OpenAI 的形状发 ⇒ MiniMax 回 HTTP **200** + 一个「没有 `data`」的体
+    # ⇒ ⇒ OpenAI SDK 把 `data` 解析成 `None` ⇒ `response.data[0]` 抛
+    # ⇒ ⇒ **`TypeError: 'NoneType' object is not iterable`** ✓ ✗
+    # ⇒ ⇒ 看起来像「网络失败」，真相是「**方言不对**」✓ ✓。
+    #
+    # | | OpenAI | MiniMax |
+    # |---|---|---|
+    # | 模型名 | text-embedding-3-small | embo-01 |
+    # | 入参 | `input` | `texts`（**数组**）+ `type` |
+    # | 响应 | `data[0].embedding` | `vectors[0]` |
+    # | 错误在哪 | HTTP 状态码 | **HTTP 200 + body 里的 `base_resp.status_code`** |
+    #
+    # ⇒ **不能只看 HTTP 状态码** ✓ ✓ ⇒ MiniMax 的错误藏在 body 里 ✓ ✓。
+    # ⇒ 也不走 OpenAI SDK ✓ ✓ —— SDK 按 OpenAI 的结构解析，**原始体拿不到** ✓ ✗
+    # ⇒ ⇒ 连错误码都读不到 ⇒ 只能靠 httpx 自己发、自己解 ✓ ✓。
+    _embed_dialect: Optional[str] = None  # 类属性：探明后全进程复用（省掉重复探测）
+
+    def _post_embeddings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """POST 到 embeddings 端点，返回**原始 JSON 字典** ✓ ✓
+
+        ⚠️ **必须自己发、自己解** ✓ ✓ ——
+        OpenAI SDK 会按 OpenAI 的响应结构解析 ⇒ MiniMax 的 `{"vectors": [...]}` 被吃成
+        `data=None` ⇒ **原始体丢了** ⇒ 错误码也读不到 ⇒ 只能看到「空指针」✓ ✗。
+        """
+        url = settings.OPENAI_BASE_URL.rstrip("/") + "/embeddings"
+        headers = {
+            "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
+            "Content-Type": "application/json",
+        }
+        try:
+            response = httpx.post(
+                url, json=payload, headers=headers,
+                timeout=settings.ANALYSIS_TIMEOUT,
+            )
+            response.raise_for_status()
+            return response.json()
+        except httpx.HTTPStatusError as e:
+            raise EmbeddingUnavailable(
+                f"embedding 接口返回 HTTP {e.response.status_code}：{e.response.text[:200]}"
+            ) from e
+        except EmbeddingUnavailable:
+            raise
+        except Exception as e:
+            raise EmbeddingUnavailable(f"embedding 调用失败：{e}") from e
+
+    def _embed_once(self, text: str, dialect: str) -> "tuple[List[float], str]":
+        """按指定方言取一次向量 ✓ ✓
+
+        返回 **(向量, 实际方言)** ✓ ✓ ——
+        ⚠️ **方言由「响应形状」判定，不是由「发了哪种请求」判定** ✓ ✓
+        ⇒ 否则「发了 OpenAI 形状却收到 MiniMax 的体」时会记错方言
+        ⇒ ⇒ 下一发就发错了 ⇒ **而且不再有第二次机会** ✓ ✗。
+        """
+        payload: Dict[str, Any] = {"model": self.embedding_model}
+        if dialect == "minimax":
+            payload["texts"] = [text]
+            payload["type"] = settings.EMBEDDING_TYPE
+        else:
+            payload["input"] = text
+
+        body = self._post_embeddings(payload)
+        if not isinstance(body, dict):
+            raise EmbeddingUnavailable(f"embedding 返回的不是对象：{type(body)}")
+
+        # ⚠️ **MiniMax 的错误在 body 里，HTTP 还是 200** ✓ ✓
+        base_resp = body.get("base_resp") or {}
+        code = base_resp.get("status_code")
+        if code not in (0, None):
+            raise EmbeddingUnavailable(
+                f"embedding 接口返回错误：{code} {base_resp.get('status_msg')}"
+            )
+
+        # OpenAI 形状 ✓ ✓
+        data = body.get("data")
+        if isinstance(data, list) and data:
+            first = data[0]
+            raw = first.get("embedding") if isinstance(first, dict) else None
+            if isinstance(raw, list):
+                return raw, "openai"
+
+        # MiniMax 形状 ✓ ✓
+        vectors = body.get("vectors")
+        if isinstance(vectors, list) and vectors:
+            first = vectors[0]
+            if isinstance(first, list):
+                return first, "minimax"
+            if isinstance(first, dict):
+                raw = first.get("embedding") or first.get("vector")
+                if isinstance(raw, list):
+                    return raw, "minimax"
+
+        raise EmbeddingUnavailable(
+            f"embedding 返回非法内容：{sorted(body.keys())}"
+        )
+
     def embed(self, text: str) -> List[float]:
         """取 embedding。失败时抛异常，**不返回零向量**。
 
         V2.0 在这里返回零向量，导致检索静默塌成空结果。
         V3.1 让失败可见：调用方按「该条要求不挂靠向量匹配」降级，并留痕。
+
+        ⚠️ **方言自适应** ✓ ✓ —— 见本类的 `_embed_dialect` 注释 ✓ ✓。
         """
         if not text:
             raise EmbeddingUnavailable("待嵌入文本为空")
@@ -422,24 +524,34 @@ class LLMClient:
             self.meter.record_cached()
             return self._embedding_cache[key]
 
-        try:
-            response = self.client.embeddings.create(
-                model=self.embedding_model,
-                input=text,
-                timeout=settings.ANALYSIS_TIMEOUT,
-            )
-        except Exception as e:
-            raise EmbeddingUnavailable(f"embedding 调用失败：{e}") from e
+        dialect = (settings.EMBEDDING_DIALECT or "auto").lower()
+        if dialect in ("openai", "minimax"):
+            order = [dialect]
+        else:
+            known = LLMClient._embed_dialect
+            # ⚠️ **探明过的先试，但别把另一种形状彻底堵死** ✓ ✓
+            # —— 探明是「响应形状」判出来的 ⇒ 万一判错了，也还有一次机会 ✓ ✓
+            order = [known, "minimax" if known == "openai" else "openai"] \
+                if known else ["openai", "minimax"]
 
-        raw = response.data[0].embedding
-        if not isinstance(raw, list) or not raw:
-            raise EmbeddingUnavailable(f"embedding 返回非法内容：{type(raw)}")
-        if not any(raw):
-            # 全零向量本身也是失败信号，不缓存
-            raise EmbeddingUnavailable("embedding 返回全零向量")
+        last: Optional[EmbeddingUnavailable] = None
+        for d in order:
+            try:
+                raw, detected = self._embed_once(text, d)
+            except EmbeddingUnavailable as e:
+                last = e
+                continue
+            if not isinstance(raw, list) or not raw:
+                raise EmbeddingUnavailable(f"embedding 返回非法内容：{type(raw)}")
+            if not any(raw):
+                # 全零向量本身也是失败信号，不缓存
+                raise EmbeddingUnavailable("embedding 返回全零向量")
 
-        self._embedding_cache[key] = raw
-        return raw
+            LLMClient._embed_dialect = detected  # 探明了 ⇒ 全进程复用 ✓ ✓
+            self._embedding_cache[key] = raw
+            return raw
+
+        raise last or EmbeddingUnavailable("embedding 调用失败")
 
     def embed_many(self, texts: List[str]) -> List[Optional[List[float]]]:
         """批量取 embedding。失败的项为 None，不影响其他项。
