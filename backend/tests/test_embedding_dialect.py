@@ -168,6 +168,27 @@ class TestFailureIsVisible:
             c.embed("正则表达式")
         assert c._embedding_cache == {}
 
+    def test_all_zero_vector_still_tries_the_other_dialect(self, monkeypatch):
+        """⚠️ **零向量是「这一发」的失败，不一定是「整个端点」的失败** ✓ ✓
+
+        ⇒ 第一个方言返零 ⇒ **要换另一种方言再试一次** ⇒
+        ⇒ 换过去拿到真向量 ⇒ **成功** ✓ ✓
+        ⇒ （若不换，就会白白扔掉一次机会 ✓ ✗）
+        """
+        seen = []
+
+        def responder(payload):
+            seen.append(payload)
+            # 第一发（OpenAI 形状）返全零；第二发（MiniMax 形状）返真向量
+            if "input" in payload:
+                return {"data": [{"embedding": [0.0, 0.0]}]}
+            return {"vectors": [[0.1, 0.2]]}
+
+        c = _client_with(monkeypatch, responder)
+        vec = c.embed("正则表达式")
+        assert vec == [0.1, 0.2]
+        assert len(seen) == 2, "应该试了两种方言"
+
     def test_http_error_is_wrapped(self, monkeypatch):
         """**HTTP 错误 ⇒ `EmbeddingUnavailable`**（不是裸的 httpx 异常）✓ ✓
 

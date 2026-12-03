@@ -538,15 +538,16 @@ class LLMClient:
         for d in order:
             try:
                 raw, detected = self._embed_once(text, d)
+                if not isinstance(raw, list) or not raw:
+                    raise EmbeddingUnavailable(f"embedding 返回非法内容：{type(raw)}")
+                if not any(raw):
+                    # 全零向量本身也是失败信号，不缓存
+                    # ⚠️ **但别在这儿就放弃** ⇒ 换一种方言再试一次 ✓ ✓
+                    # —— 零向量是**这一发**的失败，不一定是**整个端点**的失败 ✓ ✓
+                    raise EmbeddingUnavailable("embedding 返回全零向量")
             except EmbeddingUnavailable as e:
                 last = e
                 continue
-            if not isinstance(raw, list) or not raw:
-                raise EmbeddingUnavailable(f"embedding 返回非法内容：{type(raw)}")
-            if not any(raw):
-                # 全零向量本身也是失败信号，不缓存
-                raise EmbeddingUnavailable("embedding 返回全零向量")
-
             LLMClient._embed_dialect = detected  # 探明了 ⇒ 全进程复用 ✓ ✓
             self._embedding_cache[key] = raw
             return raw
