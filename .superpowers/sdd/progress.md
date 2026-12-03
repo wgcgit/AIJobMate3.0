@@ -1359,3 +1359,66 @@ PRD §性能与成本：「若模型调用次数超预算，按以下阶梯降�
 - 后端 **795 passed** ✓ ✓（781 + 6 条 `test_vocab_contamination.py` + 8 条 `test_label_tool.py` ✓ ✓）
 - 前端 **64 passed** ✓ ✓
 - ⚠️ 顺手删掉一个残留的临时件 `backend/exp/samples/manifest_pathcheck2.json`（路径排查时的残缺副本，只 1 条输入）✓ ✓
+
+---
+
+## 向量波（2026-12-03 夜）—— **「向量表是空的」这条根因，说浅了** ✓ ✓
+
+### ① 上一波记的根因**不完整** ✓ ✗
+
+⚠️ 上一波记的是「`EMBEDDING_MODEL` 写成了 OpenAI 的 `text-embedding-3-small` ⇒ 调不通」⇒ **只对了一半** ✓ ✗
+⇒ 实测之后发现：**方言一共错了四处** ✓ ✓：
+
+| | OpenAI | MiniMax（默认端点） |
+|---|---|---|
+| 模型名 | `text-embedding-3-small` | **`embo-01`** |
+| 入参 | `input` | **`texts`（数组）+ `type`** |
+| 响应 | `data[0].embedding` | **`vectors[0]`** |
+| 错误在哪 | HTTP 状态码 | **HTTP 200 + body 里 `base_resp.status_code`** |
+
+⇒ 之前按 OpenAI 形状发 ⇒ MiniMax 回 HTTP 200 + 一个没有 `data` 的体
+⇒ ⇒ OpenAI SDK 把 `data` 解析成 `None` ⇒ `response.data[0]` 抛
+⇒ ⇒ **`TypeError: 'NoneType' object is not iterable`** ⇒ **看着像网络失败，真相是参数名不对** ✓ ✓。
+
+⇒ **provider 本来就支持 embedding** ⇒ 不是「没有 embedding 模型」那回事 ✓ ✓。
+
+### ② 修法 ✓ ✓
+
+- `config.EMBEDDING_MODEL` 默认 → **`embo-01`**；新增 `EMBEDDING_DIALECT`（auto/openai/minimax）、`EMBEDDING_TYPE`（db）✓ ✓
+- `llm.py::embed()` → **自己发、自己解**（不走 SDK ⇒ 原始体拿得到 ⇒ body 里的错误码读得到 ✓ ✓）
+  ⇒ **方言自适应**：先 OpenAI 形状、失败再 MiniMax 形状 ⇒ **由「响应形状」判定**（不是由发了哪种请求判定 ✓ ✓）
+  ⇒ **探明后全进程复用**（类属性缓存 ⇒ 不重复试错 ✓ ✓）
+- `vocabulary_loader.save_embeddings` → 加 `limit`（试跑）/ `batch_size`（分批提交 ⇒ 中断可续）/ **维度护栏**（对不上不写 ✓ ✓）
+- 新脚本 `backend/exp/fill_tag_embeddings.py`（可中断可续跑 ✓ ✓）
+- 实测：**1536 维** ✓ ✓；语义对（同域余弦 **0.99** / 跨域 **0.28** ✓ ✓）
+
+### ③ ⚠️ **向量检索在生产里是三重死的** ✓ ✓
+
+| # | 死在哪 | 状态 |
+|---|---|---|
+| ① | 模型名错 ⇒ 调不通 | ✅ 已修 ✓ ✓ |
+| ② | 客户端方言错 ⇒ 还是调不通 | ✅ 已修 ✓ ✓ |
+| ③ | **打分路径 `load_index(s, with_vectors=False)`** ⇒ `TagEntry.vector` 恒为 None ⇒ **向量分支根本不触发**；且**从没有任何调用点算查询向量** | ⬜ **故意不开** ⇒ 口径活 ⚠️ |
+
+⇒ ⇒ **正因为 ③，补向量表不动分数** ⇒ **补表是安全的** ✓ ✓
+⇒ ⇒ **1346 条向量已补完** ✓ ✓
+⇒ ⇒ ⚠️ **但「打开向量检索」是主理人的口径活** ⚠️ ⇒
+要翻 `with_vectors` + **每次分析多算一个查询向量**（+1 调用、+延迟）⇒ **所有分数都会变 ⇒ 基线要重认** ⇒ **V3.2** ✓ ✓。
+
+### ④ 护栏 ✓ ✓
+
+- `backend/tests/test_embedding_dialect.py` **12 条** ⇒ 两种响应形状都能解 ✓ ✓、
+  **MiniMax 的错误在 body 里**（不能只看状态码）✓ ✓、方言探明后复用 ✓ ✓、
+  失败**抛而不返回零向量** ✓ ✓、
+  ⚠️ **生产不许偷偷用向量**（`with_vectors=False` + 「没有调用点传查询向量」两条源码级断言）✓ ✓
+- `backend/tests/test_fill_embeddings.py` **4 条** ⇒ 续跑跳过 ✓ ✓、维度护栏 ✓ ✓、
+  分批提交（**含「中途崩了已写的那批仍在库里」** ✓ ✓）
+- **变异复现已验**：删掉「跳过已有的」⇒ 2 条红 ✓ ✓；删掉维度检查 ⇒ 1 条红 ✓ ✓；
+  删掉批次提交 ⇒ 1 条红 ✓ ✓（⚠️ 头一版这条护栏**是假的** —— 末尾的 `commit()` 兜住了
+  ⇒ 造了「中途抛异常」的场景才真的看得见 ✓ ✓）
+
+### ⑤ 顺带：门槛 2 在 **50 组锚定集**上重跑（修好的词表）✓ ✓
+
+- **19/19 = 100%** ✓ ✓（门槛 ≥90% ✓ ✓），**19 组的极差全是 0.000000** ✓ ✓
+- **总模型调用 0**（纯计算路径 ✓ ✓）
+- ⇒ **门槛 2 在更大的样本上再次达标** ✓ ✓（之前 20 组那版是 11/11 ✓ ✓）
