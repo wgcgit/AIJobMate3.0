@@ -773,7 +773,7 @@ INSERT INTO `standard_ability_tags`
 (101, '专业技术能力', '后端开发', '后端开发', '规则引擎开发', 'Drools、Easy Rules规则引擎集成、业务规则配置化', 101, '["Drools", "Easy Rules规则引擎集成", "业务规则配置化"]', '[]', 'secondary', 1),
 (102, '专业技术能力', '后端开发', '后端开发', 'XML/JSON数据处理', 'Jackson、Gson、FastJSON、JAXB等序列化反序列化处理', 102, '["Jackson", "Gson", "FastJSON", "JAXB", "序列化反序列化处理"]', '[]', 'secondary', 1),
 (103, '专业技术能力', '后端开发', '后端开发', '工具类库使用', 'Guava、Apache Commons、Hutool等常用工具类库熟练使用', 103, '["Guava", "Apache Commons", "Hutool", "常用工具类库熟练"]', '[]', 'secondary', 1),
-(104, '专业技术能力', '后端开发', '后端开发', '正则表达式', '正则表达式编写、文本匹配、替换、提取、性能优化', 104, '["正则表达式编写", "文本匹配", "替换", "提取"]', '[]', 'secondary', 1),
+(104, '专业技术能力', '后端开发', '后端开发', '正则表达式', '正则表达式编写、文本匹配、替换、提取、贪婪匹配', 104, '["正则表达式编写", "文本匹配", "替换", "提取", "贪婪匹配"]', '[]', 'secondary', 1),
 (105, '专业技术能力', '后端开发', '后端开发', '函数式编程', 'Java Stream API、Lambda表达式、函数式接口、响应式编程', 105, '["Java Stream API", "Lambda表达式", "函数式接口", "响应式编程"]', '[]', 'secondary', 1),
 (106, '专业技术能力', '后端开发', '后端开发', '响应式编程WebFlux', 'Spring WebFlux响应式Web开发、Mono/Flux、非阻塞IO', 106, '["Spring WebFlux响应式Web", "Mono", "Flux", "非阻塞IO"]', '[]', 'secondary', 1),
 (107, '专业技术能力', '后端开发', '后端开发', '大数据基础Hadoop', 'Hadoop生态理解、HDFS、MapReduce、YARN基础概念', 107, '["Hadoop生态理解", "HDFS", "MapReduce", "YARN基础概念"]', '[]', 'secondary', 1),

@@ -269,7 +269,7 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (104, '正则表�
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (104, '文本匹配');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (104, '替换');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (104, '提取');
-INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (104, '性能优化');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (104, '贪婪匹配');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (105, 'java');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (105, 'stream');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (105, 'lambda');
