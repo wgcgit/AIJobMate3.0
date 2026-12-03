@@ -167,6 +167,33 @@ def fit_thresholds(
     return best
 
 
+def _agreement(
+    scored: List[Tuple[str, float, int]],
+    thresholds: Dict[str, float],
+) -> Tuple[int, int, float, Optional[float]]:
+    """(命中数, 参与组数, 一致率, ρ) ✓ ✓ —— 子集统计复用它 ✓ ✓"""
+    hit = sum(1 for _, s, lvl in scored
+              if BAND_LEVEL.get(assign_band(s, thresholds), -1) == lvl)
+    agree = hit / len(scored) if scored else 0.0
+    rho = spearman([s for _, s, _ in scored], [float(l) for _, _, l in scored])
+    return hit, len(scored), agree, rho
+
+
+def split_blind(
+    scored: List[Tuple[str, float, int]],
+    unscored: List[Tuple[str, int]],
+    labels: Dict[str, Dict],
+) -> Tuple[List[Tuple[str, float, int]], List[Tuple[str, int]]]:
+    """拆出「**纯盲标**」的子集 ✓ ✓
+
+    ⚠️ **标注之前已经见过本产品分数**的组 ⇒ 不算盲标 ✓ ✗
+    ⇒ 结论必须能在**纯盲标子集**上复现，才算数 ✓ ✓。
+    """
+    blind_scored = [t for t in scored if not labels[t[0]].get("seen_score")]
+    blind_unscored = [t for t in unscored if not labels[t[0]].get("seen_score")]
+    return blind_scored, blind_unscored
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="锚定集指标")
     ap.add_argument("--runs-dir", required=True, help="跑批结果目录")
@@ -293,6 +320,32 @@ def main() -> None:
     else:
         print(f"\n--- ⑤ 双人标注一致率 ---")
         print(f"  ⚠️ 没有第二份标注 ⇒ 算不了（那是 U1：主理人标注）✓ ✓")
+
+    # ---- 6. 盲 / 非盲子集 ✓ ✓
+    #
+    # ⚠️ **为什么要拆** ✓ ✓：
+    # 标注之前**已经见过本产品分数**的那几组 ⇒ 不算盲标 ✓ ✗
+    # ⇒ 结论必须能在**纯盲标子集**上复现，才算数 ✓ ✓。
+    seen_names = [n for n in names if labels[n].get("seen_score")]
+    blind_scored, blind_unscored = split_blind(scored, unscored, labels)
+    hit_b, n_b, agree_b, rho_b = _agreement(blind_scored, cur)
+    print(f"\n--- ⑥ 盲 / 非盲子集（标注前见过产品分数的要单独看）✓ ✓ ---")
+    print(f"  见过分数（不算盲）: {len(seen_names)} 组"
+          f" ⇒ {', '.join(seen_names) if seen_names else '（无）'} ✓ ✓")
+    print(f"  **纯盲标子集**: {len(blind_scored) + len(blind_unscored)} 组"
+          f"（出分 {len(blind_scored)}）✓ ✓")
+    print(f"  一致率 = {hit_b} / {n_b} = **{agree_b:.3f}**"
+          f"（门槛 ≥0.75 ⇒ {'达标' if agree_b >= 0.75 else '**不达标**'}）")
+    rho_b_txt = f"{rho_b:.3f}" if rho_b is not None else "N/A（样本太少）"
+    print(f"  ρ = **{rho_b_txt}**（门槛 ≥0.70 ⇒ "
+          f"{'达标' if (rho_b is not None and rho_b >= 0.70) else '**不达标**'}）")
+    if n_b and len(seen_names):
+        verdict = "一样不达标 ✓ ✓ ⇒ 结论**不是**被那几组带偏的 ✓ ✓" \
+            if (agree_b < 0.75 and agree_now < 0.75) else "⚠️ 子集与全量结论**不一致** ⚠️"
+        print(f"  ⇒ 全量 {agree_now:.3f} vs 纯盲 {agree_b:.3f} ⇒ {verdict}")
+        _, ceil_b = fit_thresholds(blind_scored)
+        print(f"  纯盲子集的**可达上限** = {ceil_b:.3f}"
+              f" ⇒ {'上限也够高 ⇒ 是档位线没调好 ✓ ✓' if ceil_b >= 0.75 else '**上限本身不到 0.75** ⇒ 调档位线也救不回来 ✓ ✗'}")
 
     if args.out and thresholds:
         payload = {

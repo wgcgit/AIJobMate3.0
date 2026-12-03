@@ -26,9 +26,11 @@ sys.path.insert(0, os.path.join(ROOT, "exp"))
 from anchor_metrics import (  # noqa: E402
     BAND_LEVEL,
     BANDS,
+    _agreement,
     assign_band,
     fit_thresholds,
     spearman,
+    split_blind,
 )
 from app.services.scoring import assign_band as app_assign_band  # noqa: E402
 
@@ -171,6 +173,49 @@ class TestAnchorSetFiles:
             name = i["name"]
             assert _safe(name) == name, \
                 f"组名带非法字符：{name}（洗完变成 {_safe(name)}）"
+
+
+class TestBlindSubset:
+    """盲 / 非盲子集 ✓ ✓
+
+    ⚠️ **标注之前见过本产品分数**的组不算盲标 ✓ ✗
+    ⇒ 结论必须能在**纯盲标子集**上复现，才算数 ✓ ✓。
+    """
+
+    def test_split_excludes_seen_score(self):
+        labels = {"a": {"seen_score": False}, "b": {"seen_score": True}}
+        scored = [("a", 80.0, 3), ("b", 70.0, 2)]
+        unscored = [("b", 1)]
+        bs, bu = split_blind(scored, unscored, labels)
+        assert [t[0] for t in bs] == ["a"], "见过分数的组不该留在盲标子集里"
+        assert [t[0] for t in bu] == [], "见过分数的组也不该留在盲标的未出分里"
+
+    def test_agreement_math(self):
+        """子集统计 = 全量统计的同一套算法 ✓ ✓"""
+        scored = [("x", 85.0, 3), ("y", 65.0, 2), ("z", 45.0, 1)]
+        hit, n, agree, rho = _agreement(scored, {"优秀": 80.0, "良好": 60.0,
+                                                 "一般": 40.0})
+        assert (hit, n) == (3, 3)
+        assert abs(agree - 1.0) < 1e-9
+        assert abs(rho - 1.0) < 1e-9
+
+    def test_label_file_records_non_blind_groups(self):
+        """标注文件**真的**记了哪些组不是盲标 ✓ ✓"""
+        labels = json.load(open(LABELS, encoding="utf-8"))
+        seen = [l for l in labels["labels"] if l.get("seen_score")]
+        assert seen, "⚠️ 一组都没标 ⇒ 那 8 组见过分数的怎么算出来的？⚠️"
+        assert len(seen) < len(labels["labels"]), "全是非盲 ⇒ 盲标子集是空的"
+
+    def test_script_really_splits_blind_subset(self):
+        """标签文件承诺了「脚本会单独标出来」⇒ 脚本里就**得有**那段代码 ✓ ✓
+
+        ⚠️ 说一套做一套 ⇒ 承诺落空 ⇒ 结论会被那几组带偏却看不出来 ✓ ✗
+        ⇒ 这里红 ✓ ✓。
+        """
+        src = open(os.path.join(ROOT, "exp", "anchor_metrics.py"),
+                   encoding="utf-8").read()
+        assert "split_blind" in src, "脚本里没有盲/非盲拆分 ⇒ 承诺落空了"
+        assert "seen_score" in src, "脚本没读 seen_score ⇒ 拆不出来"
 
 
 if __name__ == "__main__":
