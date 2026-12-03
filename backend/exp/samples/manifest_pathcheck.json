@@ -1,0 +1,26 @@
+{
+  "说明": "**50 组跨族锚点样本** —— 门槛 4（判定质量）的输入 ✓ ✓。10 个岗位族 × 每族 5 组（同族强匹配 + 近邻×2 + 远族×2）= 50 组 ✓ ✓。⚠️ **这个清单不带答案** ✓ ✓ —— 期望档位由 `backend/exp/labels/` 下的标注文件给 ✓ ✓。路径相对本文件所在目录 ✓ ✓。",
+  "inputs": [
+    {
+      "name": "后端开发_01_same_02_java_strong",
+      "jd": "jd_01_trade.txt",
+      "resume": "resume_02_java_strong.txt",
+      "family": "后端开发",
+      "slot": "same"
+    },
+    {
+      "name": "数据分析_02_same_07_data2",
+      "jd": "jd_03_data.txt",
+      "resume": "resume_07_data2.txt",
+      "family": "数据分析",
+      "slot": "same"
+    },
+    {
+      "name": "前端开发_01_same_08_frontend2",
+      "jd": "jd_04_frontend.txt",
+      "resume": "resume_08_frontend2.txt",
+      "family": "前端开发",
+      "slot": "same"
+    }
+  ]
+}

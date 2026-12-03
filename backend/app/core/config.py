@@ -1,6 +1,7 @@
 from pydantic_settings import BaseSettings
 from functools import lru_cache
 import os
+from typing import Dict
 
 
 class Settings(BaseSettings):
@@ -89,6 +90,30 @@ class Settings(BaseSettings):
 
     # 词表检索：岗位族优先信号数
     REQUIRED_SIGNALS_HIT: int = 2
+
+    # ---- 分档（PRD §上线门槛第 1 条 + §参数表的档位分位）✓ ✓
+    #
+    # ⚠️ **开关默认关着** ✓ ✓ ——
+    # PRD 明写：「未达标时档位开关保持关闭，只上线分数与矩阵」✓ ✓。
+    # ⇒ 锚定集（50 组）**当前不达标** ⇒ 保持 `False` ✓ ✓
+    # （实测：档位一致率 0.22–0.39 ≪ 0.75，排序相关系数 0.47 ≪ 0.70 ⇒ 见
+    #   `backend/exp/labels/band_thresholds.json` 与
+    #   `docs/V3.1-上线门槛推进方案.md`）✓ ✓。
+    BAND_ENABLED: bool = False
+
+    # 档位线（分数 ⇒ 档位）
+    #
+    # ⚠️ **这三条线是「按分数分布切」的，不是「按人工标注切」的** ✓ ✓
+    # ⇒ 与 `backend/exp/labels/band_thresholds.json` 里的**回校线**不是一回事 ✓ ✓
+    # ⇒ 两者都留着：开关关着时哪条都不生效 ✓ ✓；
+    #    开关打开时用哪条，**等主理人拍** ✓ ✓（那是待决口径之一）✓ ✓。
+    #
+    # ⚠️ **「不匹配」是兜底档** ✓ ✓ ——
+    # 低于「一般」线的分数落这里 ✓ ✓ ⇒ **不许**说成「一般」✓ ✗
+    # （那是把不相干的人说成还行 ✓ ✗）。
+    BAND_THRESHOLDS: Dict[str, float] = {
+        "优秀": 80.0, "良好": 60.0, "一般": 40.0, "不匹配": 0.0,
+    }
 
     # CORS，逗号分隔；生产按前端域名收紧
     CORS_ORIGINS: str = "http://localhost:3000"

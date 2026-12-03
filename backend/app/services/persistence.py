@@ -41,8 +41,9 @@ CONFIG_VERSION = "3.1.0"
 PROMPT_VER = "v31-structuring-1"
 MODEL_VER = settings.LLM_MODEL
 
-# 档位阈值（锚定集未达标前不展示，此处仅备用）
-BAND_THRESHOLDS = {"优秀": 80, "良好": 60, "一般": 40}
+# ⚠️ **档位线不在这里** ✓ ✓ ——
+# 唯一来源是 `app/core/config.py` 的 `settings` 里的那一份 ✓ ✓
+# （原先这里留过一份副本 ⇒ 改一处忘一处 ⇒ 档位线对不上 ✓ ✗ ⇒ 已删 ✓ ✓）。
 
 
 def extract_profile_weights(profile) -> Optional[Tuple[Dict[str, float], str]]:

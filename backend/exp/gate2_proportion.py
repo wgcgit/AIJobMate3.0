@@ -212,7 +212,13 @@ def main() -> int:
         results: List[Dict[str, Any]] = []
         for it in items:
             name = it["name"]
-            done_path = out_dir / f"{name}.json"
+            # ⚠️ **文件名要洗一遍** ✓ ✓ ——
+            # 组名里带 `/`（例：`UI/UX设计_01_same_12_uiux`）⇒ Windows 写文件直接炸 ✓ ✗
+            # ⇒ 一组失败就带塌整轮 ✓ ✗ ⇒ 洗掉路径非法字符 ✓ ✓
+            safe = "".join(
+                ("-" if ch in '/\\:*?"<>|' else ch) for ch in name
+            ).strip(". ")
+            done_path = out_dir / f"{safe}.json"
             if done_path.exists():
                 print(f"[{name}] 已有结果 ⇒ 跳过 ✓（续跑）")
                 results.append(json.loads(done_path.read_text(encoding="utf-8")))

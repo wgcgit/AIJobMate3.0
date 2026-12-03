@@ -1,0 +1,413 @@
+{
+  "说明": "**锚定集 50 组的模型侧标注**（门槛 4 的第二个标注人）✓ ✓。⚠️ **这一份是「模型侧」的标注** ✓ ✓ —— 主理人那份在 `anchor50_human.json` ✓ ✓（还没标 ⇒ 那是 U1）✓ ✓。",
+  "标注者": "模型侧（Claude Opus 4.8，2026-12-03）",
+  "标注口径": {
+    "优秀": "JD 的核心要求几乎逐条被简历证明，且有可量化成果 —— 直接可投、值得约面",
+    "良好": "核心要求大部分被证明，缺口是深度、加分项或边缘项 —— 可以进候选池",
+    "一般": "只有部分要求被证明，核心栈有重叠但关键项缺失 —— 需要补齐或换岗",
+    "不匹配": "核心栈基本不重叠 —— 不该出现在这个岗位的候选池里"
+  },
+  "盲法说明": "⚠️ **标注时只看了 JD 全文与简历全文，没看过本产品的任何分数、覆盖度或逐条判定** ✓ ✓。⚠️ 其中 **8 组的本产品分数在标注之前就已经见过**（早先那 12 组门槛 2 跑批）✓ ✗ ⇒ 这 8 组**不算盲** ✓ ✓ ⇒ 指标脚本会把它们单独标出来 ✓ ✓（`seen_score: true`）✓ ✓。 ⇒ **实际见过本产品分数的有 8 组** ✓ ✓（已在每组标 `seen_score`）✓ ✓。",
+  "labels": [
+    {
+      "name": "后端开发_01_same_02_java_strong",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/Spring Boot 主导订单系统重构，MySQL 分库分表与慢查询、Redis 缓存与分布式锁、秒杀零超卖、Kafka 接入全部命中，3 年以上与本科计算机专业满足"
+    },
+    {
+      "name": "后端开发_02_same_10_java_backend2",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": true,
+      "why": "主导后端架构、MySQL 模型与索引方案、慢查询治理、Redis 与分布式锁、秒杀场景、高并发压测与容量规划全部有，Kafka 亦命中"
+    },
+    {
+      "name": "后端开发_03_cross_19_test_in_dev",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java + Spring Boot 在手，但简历主线是接口开发与 pytest，MySQL 慢查询治理、Redis 缓存与分布式锁都没有 —— 核心要求缺一半"
+    },
+    {
+      "name": "后端开发_04_cross_05_frontend",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "前端岗位简历，没有任何 Java/后端服务/MySQL/Redis 的证据"
+    },
+    {
+      "name": "后端开发_05_cross_16_hr",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "HR 简历，与后端技术栈毫无重叠"
+    },
+    {
+      "name": "电商后端_01_same_06_java_ecom",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": true,
+      "why": "JD 逐条命中：Java/Spring Boot 高并发、MySQL 分库分表、Redis 缓存与分布式锁、Kafka 异步解耦、JVM 调优、K8s/Docker、CI-CD 流水线、大促容量规划与压测，7 年经验本科计算机"
+    },
+    {
+      "name": "电商后端_02_same_01_java_basic",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java/Spring Boot/MySQL/Redis 在手、6 年经验，但 JVM 调优、Kafka、K8s/Docker、CI-CD、大促容量规划全无 —— must 项「必须熟练掌握 Java、JVM 调优与 Spring 生态」缺一角"
+    },
+    {
+      "name": "电商后端_03_cross_11_java_infra",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": true,
+      "why": "8 年后端、分布式锁、高并发压测、容量规划、Spring Cloud、Kafka 全命中，缺 JVM 调优与 K8s/Docker/CI-CD；其余要求基本覆盖"
+    },
+    {
+      "name": "电商后端_04_cross_13_product",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "产品经理简历，没有服务端开发的任何证据"
+    },
+    {
+      "name": "电商后端_05_cross_09_qa",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "测试开发简历，Java 只作测试脚本语言，没有后端服务设计与高并发系统经验"
+    },
+    {
+      "name": "数据分析_01_same_04_data",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": true,
+      "why": "增长指标体系与看板、SQL/Python 漏斗分析、A/B 实验设计与解读、pandas/numpy、统计学硕士、用户分层与增长落地全部命中"
+    },
+    {
+      "name": "数据分析_02_same_07_data2",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": true,
+      "why": "核心指标体系与看板、SQL/Python 漏斗、20+ 组 A/B 实验与显著性规范、用户分层标签体系、与产品运营协作齐全，4 年经验本科"
+    },
+    {
+      "name": "数据分析_03_cross_18_java_to_data",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Hive/SQL 报表与多表关联在，但主线是后端服务；A/B 实验、pandas/numpy 建模、增长指标体系与看板都没有"
+    },
+    {
+      "name": "数据分析_04_cross_14_operation",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "用户分群、埋点定位流失、留存指标都有，但 A/B 实验设计与 Python 数据清洗建模缺席 —— 核心栈只对上一半"
+    },
+    {
+      "name": "数据分析_05_cross_19_test_in_dev",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "后端/测试方向简历，没有数据分析、实验设计或统计建模的证据"
+    },
+    {
+      "name": "前端开发_01_same_08_frontend2",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": true,
+      "why": "Vue3 + TypeScript 重构核心模块、组件库与规范、Vite 与 Webpack 构建优化、首屏 4.5s→1.5s、React Native 跨端，5 年经验本科"
+    },
+    {
+      "name": "前端开发_02_same_05_frontend",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "medium",
+      "seen_score": true,
+      "why": "JS/TS/Vue3 架构重构、组件沉淀、Vite 与 Webpack、首屏优化、React 经历均有，4 年经验本科；缺跨端经验（加分项）"
+    },
+    {
+      "name": "前端开发_03_cross_20_frontend_junior",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "只有 Vue3 页面开发与发布，1 年经验不满足「3 年以上」；无 TypeScript、工程化、组件库与性能优化"
+    },
+    {
+      "name": "前端开发_04_cross_12_uiux",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "UI 设计师简历，做的是界面稿与设计系统，不是 JS/TS 工程实现"
+    },
+    {
+      "name": "前端开发_05_cross_09_qa",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "测试开发简历，与前端技术栈无交集"
+    },
+    {
+      "name": "软件测试_01_same_09_qa",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": true,
+      "why": "pytest + Selenium 自动化框架、质量度量看板、JMeter 性能测试、CI/CD 接入、SQL 与接口测试、线上复盘，4 年经验本科"
+    },
+    {
+      "name": "软件测试_02_same_19_test_in_dev",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "pytest 接口自动化与 CI 流水线在，但主线是后端开发，缺测试方案设计、质量度量看板、JMeter 与性能测试"
+    },
+    {
+      "name": "软件测试_03_cross_18_java_to_data",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "后端/报表方向简历，没有任何测试相关证据"
+    },
+    {
+      "name": "软件测试_04_cross_03_java_brief",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "简历全文没有一条测试、自动化或质量相关的工作"
+    },
+    {
+      "name": "软件测试_05_cross_12_uiux",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "UI 设计简历，与测试开发无关"
+    },
+    {
+      "name": "UI-UX设计_01_same_12_uiux",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Figma 设计系统 60+ 组件与栅格规范、B 端界面交付、移动端 H5/小程序适配、可用性测试 8 轮、5 年经验本科"
+    },
+    {
+      "name": "UI-UX设计_02_same_17_uiux_junior",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "会画界面、会交付，但 2 年经验不满足「3 年以上」，且没有设计系统、用户研究、栅格与适配方案这些核心项"
+    },
+    {
+      "name": "UI-UX设计_03_cross_05_frontend",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "前端工程师简历，没有界面设计交付"
+    },
+    {
+      "name": "UI-UX设计_04_cross_08_frontend2",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "前端工程师简历，组件库是代码资产，不是设计交付"
+    },
+    {
+      "name": "UI-UX设计_05_cross_13_product",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "产品经理简历，没有 Figma/Sketch 与界面设计的证据"
+    },
+    {
+      "name": "产品经理_01_same_13_product",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "SaaS 产品线独立负责、PRD 与需求调研评审、产品指标体系（留存 42%→58%）、用户访谈与竞品分析、0→1 交付，6 年经验本科"
+    },
+    {
+      "name": "产品经理_02_same_04_data",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "指标体系与看板、漏斗与增长分析、用户分层、跨团队协作都有；缺 PRD 与商业需求文档、SaaS 商业理解"
+    },
+    {
+      "name": "产品经理_03_cross_14_operation",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "用户分群、指标体系、复盘与落地推动力在，但缺需求调研评审、PRD 与竞品分析"
+    },
+    {
+      "name": "产品经理_04_cross_18_java_to_data",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "后端工程师简历，无产品工作证据"
+    },
+    {
+      "name": "产品经理_05_cross_09_qa",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "测试开发简历，无产品工作证据"
+    },
+    {
+      "name": "用户运营_01_same_14_operation",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "用户分群与画像、24 场活动策划与拉新、埋点定位流失与留存提升、社群运营与 SOP 沉淀，5 年经验本科"
+    },
+    {
+      "name": "用户运营_02_same_07_data2",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "指标体系、分层标签、漏斗与复盘能力齐，但没有活动策划、社群与内容运营这些运营动作"
+    },
+    {
+      "name": "用户运营_03_cross_13_product",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "用户访谈、增长策略落地与跨部门协作在，缺分群运营、活动策划与内容/社群运营"
+    },
+    {
+      "name": "用户运营_04_cross_15_marketing",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "活动策划与复盘、ROI 分析在，但缺用户分群、精细化触达与埋点体系"
+    },
+    {
+      "name": "用户运营_05_cross_09_qa",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "测试开发简历，无运营工作证据"
+    },
+    {
+      "name": "市场营销_01_same_15_marketing",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "SEM 与信息流投放、关键词结构、SEO 内容与落地页、双十一/618 活动策划与 GMV 贡献、ROI 1.8→3.4，6 年经验本科"
+    },
+    {
+      "name": "市场营销_02_same_14_operation",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "活动策划、复盘与数据分析在，缺 SEM/SEO 投放与关键词策略这类市场核心动作"
+    },
+    {
+      "name": "市场营销_03_cross_12_uiux",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "UI 设计师简历，没有投放、品牌策略或营销活动的证据"
+    },
+    {
+      "name": "市场营销_04_cross_13_product",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "产品经理简历，无营销执行证据"
+    },
+    {
+      "name": "市场营销_05_cross_04_data",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "数据分析师简历，无营销执行证据"
+    },
+    {
+      "name": "人力资源_01_same_16_hr",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "招聘交付与面试评估体系、绩效管理落地、员工关系与劳动争议处理、员工培养体系与雇主品牌，7 年经验本科"
+    },
+    {
+      "name": "人力资源_02_same_13_product",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "产品经理简历，招聘、绩效、员工关系、培训这些 HR 专业能力一条都没有 —— 只是通用能力沾边"
+    },
+    {
+      "name": "人力资源_03_cross_14_operation",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "运营主管简历，招聘、绩效管理、员工关系与劳动争议都没有 —— 只是通用能力沾边"
+    },
+    {
+      "name": "人力资源_04_cross_15_marketing",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "市场营销简历，无 HR 工作证据"
+    },
+    {
+      "name": "人力资源_05_cross_05_frontend",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "前端工程师简历，无 HR 工作证据"
+    }
+  ]
+}

@@ -430,7 +430,12 @@ class TestVocabularyLevelOverlapNeverCrossesTheLine:
         → 「命中 ≥2 才算满足」那条线被**同一个词**顶穿。
 
         前提（控制器独立复核）：词表 1346 条，
-        精确字面重叠 328 条，仅归一化后重叠 286 条，合计 **614 条**。
+        精确字面重叠 326 条，仅归一化后重叠 275 条，合计 **601 条**。
+
+        ⚠️ **614 → 601 的变化** ✓ ✓ ——
+        2026-12-03 的 R-A「泛用信号清理」拿掉了 13 条**既是细项又是身份写法**
+        的泛用信号 ⇒ 归一化重叠随之少了 13 条 ✓ ✓。
+        ⇒ **本测试守的不变量没变** ✓ ✓：「同一个词不许顶穿成两项命中」✓ ✓。
         """
         tags = _load_vocabulary_seed()
         assert len(tags) == 1346, "前提：词表种子解析出来了（1346 条）"
@@ -465,9 +470,11 @@ class TestVocabularyLevelOverlapNeverCrossesTheLine:
                 n2 = count_hit_signals([aspect, identity_sig], groups)
                 assert n2 < 2, (tid, t["name"], aspect, identity_sig, n2)
 
-        # 前提：归一化后重叠 614 条（328 精确 + 286 仅归一化）。
-        assert checked >= 600, f"归一化重叠条目数异常：{checked}"
-        assert exact_only >= 280, f"仅归一化重叠的条目数异常：{exact_only}"
+        # 前提：归一化后重叠 601 条（326 精确 + 275 仅归一化）。
+        # ⚠️ 门槛留了余量（595 / 270）⇒ 以后词表再动，
+        # **真出问题了会红** ✓ ✓，但正常的词表维护不会误报 ✓ ✓。
+        assert checked >= 595, f"归一化重叠条目数异常：{checked}"
+        assert exact_only >= 270, f"仅归一化重叠的条目数异常：{exact_only}"
 
 
 class TestNormalizedOverlapInProductionPath:
