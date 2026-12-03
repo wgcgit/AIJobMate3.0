@@ -98,6 +98,10 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   .hint { color: var(--dim); font-size: 12px; }
   .saved { color: var(--ok); font-size: 12px; }
   .idx { font-variant-numeric: tabular-nums; color: var(--dim); }
+  .bar { height: 8px; border-radius: 4px; background: #22272e; margin-top:10px; overflow:hidden; }
+  .bar > div { height: 100%; width: 0; background: var(--ok); transition: width .15s; }
+  kbd { background: #22272e; border: 1px solid #30363d; border-radius: 3px;
+        padding: 0 4px; font-family: ui-monospace, monospace; font-size: 11px; }
 </style>
 </head>
 <body>
@@ -112,6 +116,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <span id="saved" class="saved"></span>
   <button onclick="prev()">← 上一组</button>
   <button onclick="next()">下一组 →</button>
+  <button onclick="nextUnlabelled()" title="跳到下一组还没标的">下一个未标 ⏭</button>
   <button class="primary" onclick="exportJson()">导出 JSON</button>
 </header>
 
@@ -143,6 +148,12 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
         placeholder="一句话理由（给这组档位找个理由）" oninput="mark()"></textarea>
       <div class="hint" style="margin-top:8px">
         标注<b>自动存本地</b>（localStorage）⇒ 关掉页面也不会丢 ✓
+      </div>
+      <div class="bar"><div id="barfill"></div></div>
+      <div class="hint" style="margin-top:8px">
+        <b>键盘</b>：<kbd>1</kbd>优秀 <kbd>2</kbd>良好 <kbd>3</kbd>一般 <kbd>4</kbd>不匹配
+        · <kbd>←</kbd><kbd>→</kbd>切组 · <kbd>N</kbd>下一个未标 ✓ ✓<br>
+        ⚠️ 光标在输入框里时快捷键不生效（免得打字打错档位）✓ ✓
       </div>
     </div>
     <div class="card" id="reviewBox" style="display:none">
@@ -177,8 +188,7 @@ function mark() {
     seen_score: false,
   };
   localStorage.setItem(KEY, JSON.stringify(store));
-  const done = Object.values(store).filter((v) => v.band).length;
-  $("cnt").textContent = `${DATA.groups.length} 组 · 已标 ${done}`;
+  updateCount();
   $("saved").textContent = "已存 ✓";
   setTimeout(() => { $("saved").textContent = ""; }, 1200);
 }
@@ -193,13 +203,47 @@ function go(i) {
   $("band").value = s.band || "";
   $("conf").value = s.confidence || "high";
   $("why").value = s.why || "";
-  const done = Object.values(store).filter((v) => v.band).length;
-  $("cnt").textContent = `${DATA.groups.length} 组 · 已标 ${done}`;
+  updateCount();
   render();
+}
+
+function doneCount() {
+  return Object.values(store).filter((v) => v.band).length;
+}
+
+function updateCount() {
+  const n = DATA.groups.length;
+  const done = doneCount();
+  $("cnt").textContent = `${n} 组 · 已标 ${done}`;
+  $("barfill").style.width = (done / n * 100).toFixed(1) + "%";
 }
 
 function prev() { go(cur - 1); }
 function next() { go(cur + 1); }
+
+/** 跳到**下一组还没标的** ✓ ✓ —— 标完就往前挪 ⇒ 最省时间 ✓ ✓ */
+function nextUnlabelled() {
+  for (let k = 1; k <= DATA.groups.length; k++) {
+    const i = (cur + k) % DATA.groups.length;
+    if (!((store[DATA.groups[i].name] || {}).band)) { go(i); return; }
+  }
+  alert("50 组全标完了 ✓ ⇒ 点右上角「导出 JSON」交回即可 ✓ ✓");
+}
+
+document.addEventListener("keydown", (e) => {
+  const tag = (e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") return;
+  const map = { "1": "优秀", "2": "良好", "3": "一般", "4": "不匹配" };
+  if (map[e.key]) {
+    $("band").value = map[e.key];
+    mark();
+    e.preventDefault();
+    return;
+  }
+  if (e.key === "ArrowRight") { next(); e.preventDefault(); return; }
+  if (e.key === "ArrowLeft") { prev(); e.preventDefault(); return; }
+  if (e.key === "n" || e.key === "N") { nextUnlabelled(); e.preventDefault(); }
+});
 
 function render() {
   const on = $("review").checked;
@@ -280,13 +324,26 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="生成锚定集标注工具")
     ap.add_argument("--manifest",
                     default=str(HERE / "samples" / "manifest_anchor50.json"))
-    ap.add_argument("--pack", default="", help="判定包 JSON（走查模式用，可选）")
+    ap.add_argument("--pack", default="",
+                    help="判定包 JSON（走查模式用）⇒ **不给就自动找 exp/packs/ 下最新的那个** ✓ ✓")
     ap.add_argument("--out", default=str(HERE / "label_tool" / "anchor50.html"))
     args = ap.parse_args()
 
     manifest_path = Path(args.manifest)
     manifest = json.load(open(manifest_path, encoding="utf-8"))
     manifest_dir = manifest_path.parent
+
+    # ⚠️ **默认自动带上判定包** ✓ ✓ ——
+    # 漏了 ⇒ 走查模式就空了 ⇒ 主理人 U2 打开一看没东西 ✓ ✗
+    pack_path = args.pack
+    if not pack_path:
+        packs = sorted((HERE / "packs").glob("*.json"))
+        if packs:
+            pack_path = str(packs[-1])
+            print(f"⚠️ 没给 --pack ⇒ 自动用最新的判定包：{Path(pack_path).name} ✓ ✓")
+        else:
+            print("⚠️ **exp/packs/ 下没有判定包** ⇒ 走查模式会是空的 ✓ ✗")
+    args.pack = pack_path
 
     pack_map: Dict[str, Dict[str, Any]] = {}
     if args.pack and os.path.exists(args.pack):

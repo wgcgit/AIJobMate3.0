@@ -82,6 +82,36 @@ console.log('JD / 简历 / 标注 三栏并排:', sideBySide ? '是 ✓' : '否 
 console.log('三栏不重叠:', (boxes.jd.x + boxes.jd.w <= boxes.cv.x + 2) ? '是 ✓' : '否 ✗')
 console.log('标注栏没被挤没:', boxes.band.w > 200 ? '是 ✓' : `否 ✗ (w=${boxes.band.w})`)
 
+// ---- 5b. 键盘快捷键：1~4 打档位、→ 切组、N 跳下一个未标 ✓ ✓
+await page.evaluate(() => localStorage.removeItem('aijm_anchor50_labels_v1'))
+await page.reload()
+await page.waitForTimeout(300)
+await page.locator('#band').focus()
+await page.evaluate(() => document.getElementById('band').blur())
+await page.keyboard.press('2')
+await page.waitForTimeout(150)
+const kbBand = await page.locator('#band').inputValue()
+console.log('按 2 之后的档位:', kbBand || '(空 ✗)')
+const cntAfter = await page.locator('#cnt').innerText()
+console.log('按 2 之后的计数:', cntAfter)
+const barW = await page.evaluate(() =>
+  document.getElementById('barfill').style.width)
+console.log('进度条宽度:', barW)
+await page.keyboard.press('n')
+await page.waitForTimeout(150)
+const jumped = await page.evaluate(() => {
+  const i = Number(document.getElementById('picker').value)
+  return document.getElementById('picker').options[i].textContent
+})
+console.log('按 N 之后跳到:', jumped)
+const kbBand2 = await page.locator('#band').inputValue()
+console.log('跳过去那组是空的（该是空 ✓）:', kbBand2 === '' ? '是 ✓' : `否 ✗ (${kbBand2})`)
+// 在输入框里打字不该触发快捷键 ✓ ✓
+await page.locator('#why').click()
+await page.keyboard.type('12')
+const whyTxt = await page.locator('#why').inputValue()
+console.log('输入框里敲 12 会不会变成档位:', whyTxt === '12' ? '不会 ✓' : `会 ✗ (${whyTxt})`)
+
 // ---- 6. 导出的 JSON 是不是「能直接喂给指标脚本」的格式 ✓ ✓
 const [download] = await Promise.all([
   page.waitForEvent('download'),
