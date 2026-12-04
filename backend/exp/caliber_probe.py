@@ -115,6 +115,8 @@ class _Probe:
         self.text: Dict[str, str] = {}
         self.unaligned_detail: List[Dict[str, Any]] = []
         self.last_agg_inputs: Optional[Tuple[List[JudgementResult], List[float], List[str]]] = None
+        self.last_coverage: Optional[float] = None
+        self.last_unproven: int = 0
 
     # ---- ① 对齐 ----
     def wrap_align(self, orig):
@@ -283,6 +285,10 @@ class _Probe:
             new_results, weights, levels,
             coverage_floor=analysis_mod.settings.COVERAGE_FLOOR,
         )
+        self.last_coverage = agg.coverage
+        self.last_unproven = sum(
+            1 for r in new_results if r.state == "简历未证明"
+        )
         return agg.score
 
 
@@ -413,8 +419,17 @@ def main() -> int:
             1 for rc, alts in probe.alt.items()
             if "g" in alts and (alts["g"][0], alts["g"][1]) != probe.actual.get(rc)
         )
+        opt_stats = {}
+        for opt in ("a", "b", "d", "e", "f", "g"):
+            probe.rescore(opt)
+            opt_stats[opt] = {
+                "分数": probe.rescore(opt),
+                "覆盖度": probe.last_coverage,
+                "未证明条数": probe.last_unproven,
+            }
         rows.append({
             "name": name,
+            "各选项": opt_stats,
             "要求数": n_total,
             "挂上词表": n_aligned,
             "挂不上（派生短语）": n_total - n_aligned,
