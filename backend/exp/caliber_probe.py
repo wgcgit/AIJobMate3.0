@@ -69,6 +69,23 @@ def _read(path: str) -> str:
     return Path(path).read_text(encoding="utf-8")
 
 
+#: 学历类要求的判据（原文里出现这些词就算）✓ ✓
+_EDU_KEYWORDS = ("学历", "本科", "硕士", "博士", "大专", "研究生", "学士")
+#: 学历词表 —— **简历里会原样出现的字样** ✓ ✓
+_EDU_SIGNALS = ("本科", "学士", "硕士", "研究生", "博士", "大专", "专科")
+
+
+def _is_edu_requirement(requirement) -> bool:
+    """这条要求是不是「学历类」✓ ✓。"""
+    text = f"{requirement.text or ''} {requirement.capability or ''}"
+    return any(k in text for k in _EDU_KEYWORDS)
+
+
+#: ⚠️ **快速模式** ✓ ✓ —— 只跑「现状」不跑备选尺子 ⇒ **快 4 倍** ✓ ✓
+#: （用来只抓「哪些要求判了简历未证明」⇒ 找覆盖度的杀手 ✓ ✓）
+FAST = False
+
+
 def _resolve(manifest_dir: Path, path: str) -> str:
     p = Path(path)
     if p.is_absolute():
@@ -94,6 +111,7 @@ class _Probe:
         self.alt: Dict[str, Dict[str, Tuple[str, Optional[int]]]] = {}
         self.actual: Dict[str, Tuple[str, Optional[int]]] = {}
         self.is_gate: Dict[str, bool] = {}
+        self.text: Dict[str, str] = {}
         self.unaligned_detail: List[Dict[str, Any]] = []
         self.last_agg_inputs: Optional[Tuple[List[JudgementResult], List[float], List[str]]] = None
 
@@ -134,7 +152,10 @@ class _Probe:
         def wrapper(requirement, evidences, *a, **kw):
             out = orig(requirement, evidences, *a, **kw)
             self.actual[requirement.req_code] = (out.state, out.score)
+            self.text[requirement.req_code] = requirement.text
             self.is_gate[requirement.req_code] = bool(getattr(requirement, "is_gate", False))
+            if FAST:
+                return out
             self.alt[requirement.req_code] = self._alternatives(
                 requirement, evidences, orig, a, kw
             )
@@ -170,6 +191,20 @@ class _Probe:
                 requirement.signals = old_signals
                 requirement.capability = old_cap
 
+        # **(d) 学历类要求换成「学历词表」** ✓ ✓ ——
+        # ⚠️ **这是选项 (a) 的可落地版本** ✓ ✓ ——
+        # 那 95 条挂不上的要求**连词表候选都没有** ⇒ (a) 无尺子可换 ✓ ✗
+        # ⇒ 但「学历」这类要求**本来就不该靠词表标签** ⇒ 该有一把自己的尺子 ✓ ✓
+        # ⇒ 学历词表 = 简历里**会原样出现**的学历字样 ✓ ✓。
+        if _is_edu_requirement(requirement):
+            edu_sigs = list(_EDU_SIGNALS)
+            requirement.signals = edu_sigs
+            requirement.capability = edu_sigs[0]
+            out = orig(requirement, evidences, *args, **kwargs)
+            res["d"] = (out.state, out.score)
+            requirement.signals = old_signals
+            requirement.capability = old_cap
+
         return res
 
     # ---- ③ 聚合 ----
@@ -196,7 +231,10 @@ class _Probe:
                     state=alt[0], score=alt[1],
                     gate_state=r.gate_state, is_gate=r.is_gate,
                 ))
-        agg = aggregate(new_results, weights, levels, coverage_floor=0.60)
+        agg = aggregate(
+            new_results, weights, levels,
+            coverage_floor=analysis_mod.settings.COVERAGE_FLOOR,
+        )
         return agg.score
 
 
@@ -204,7 +242,13 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="口径 ①（未对齐分支偏松）的量级探针")
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument(
+        "--fast", action="store_true",
+        help="只跑现状、不跑备选尺子 ⇒ 快 4 倍 ✓ ✓（只为了抓「简历未证明」那批）",
+    )
     args = ap.parse_args()
+    global FAST
+    FAST = args.fast
 
     analysis_mod.settings.PER_ITEM_MODEL_JUDGING = False  # 纯计算路径 ⇒ 零模型调用
 
@@ -232,6 +276,7 @@ def main() -> int:
     rows: List[Dict[str, Any]] = []
     skipped: List[str] = []
     all_unaligned: List[Dict[str, Any]] = []
+    all_unproven: List[Dict[str, Any]] = []
 
     for item in inputs:
         name = item["name"]
@@ -272,6 +317,17 @@ def main() -> int:
         for d in probe.unaligned_detail:
             d["组"] = name
             all_unaligned.append(d)
+        # **「简历未证明」的那批** ⇒ 覆盖度的杀手到底是谁 ✓ ✓
+        n_unproven = 0
+        for rc, (st, _sc) in probe.actual.items():
+            if st == "简历未证明":
+                n_unproven += 1
+                all_unproven.append({
+                    "组": name, "req_code": rc,
+                    "text": probe.text.get(rc, ""),
+                    "is_gate": probe.is_gate.get(rc, False),
+                    "挂上词表": probe.aligned.get(rc, False),
+                })
         # 未对齐的那批：**有没有最佳候选**（没候选 ⇒ 选项 (a) 对它无话可说）✓ ✓
         n_un_no_cand = sum(
             1 for rc in unaligned_codes if not probe.best_tag_id.get(rc)
@@ -284,6 +340,10 @@ def main() -> int:
             1 for rc, alts in probe.alt.items()
             if "b" in alts and alts["b"] != probe.actual.get(rc)
         )
+        changed_d = sum(
+            1 for rc, alts in probe.alt.items()
+            if "d" in alts and alts["d"] != probe.actual.get(rc)
+        )
         rows.append({
             "name": name,
             "要求数": n_total,
@@ -292,17 +352,21 @@ def main() -> int:
             "未对齐里没有候选的": n_un_no_cand,
             "换(a)动过的条数": changed_a,
             "换(b)动过的条数": changed_b,
+            "换(d)动过的条数": changed_d,
             "现状分数": result.aggregate.score if result.aggregate else None,
+            "简历未证明条数": n_unproven,
             "选项a分数": probe.rescore("a"),
             "选项b分数": probe.rescore("b"),
+            "选项d分数": probe.rescore("d"),
             "调用": getattr(result, "llm_calls", None),
         })
         r = rows[-1]
         print(
             f"[{name}] 要求 {r['要求数']}（词表 {r['挂上词表']} / 派生 {r['挂不上（派生短语）']}，"
             f"其中无候选 {r['未对齐里没有候选的']}）"
-            f" 换(a)动 {r['换(a)动过的条数']} 条、换(b)动 {r['换(b)动过的条数']} 条"
-            f" ⇒ 现状 {r['现状分数']} / a {r['选项a分数']} / b {r['选项b分数']}",
+            f" 换(a)动 {r['换(a)动过的条数']}、换(b)动 {r['换(b)动过的条数']}、"
+            f"换(d)动 {r['换(d)动过的条数']} 条"
+            f" ⇒ 现状 {r['现状分数']} / a {r['选项a分数']} / b {r['选项b分数']} / d {r['选项d分数']}",
             flush=True,
         )
 
@@ -312,6 +376,10 @@ def main() -> int:
     un_path = Path("D:/tmp/aijm_caliber_unaligned.json")
     un_path.write_text(
         json.dumps(all_unaligned, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    up_path = Path("D:/tmp/aijm_caliber_unproven.json")
+    up_path.write_text(
+        json.dumps(all_unproven, ensure_ascii=False, indent=1), encoding="utf-8"
     )
 
     print()
@@ -331,10 +399,18 @@ def main() -> int:
     print(f"换 (b) 会改状态/分数的：{tot_cb} 条（{tot_cb / max(tot_req,1) * 100:.1f}%）")
     flip_a = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项a分数"] is None))
     flip_b = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项b分数"] is None))
-    print(f"**出分/不出分**会翻转的组：换(a) {flip_a} 组、换(b) {flip_b} 组")
+    flip_d = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项d分数"] is None))
+    scored_now = sum(1 for r in rows if r["现状分数"] is not None)
+    scored_a = sum(1 for r in rows if r["选项a分数"] is not None)
+    scored_b = sum(1 for r in rows if r["选项b分数"] is not None)
+    scored_d = sum(1 for r in rows if r["选项d分数"] is not None)
+    print(f"**出分/不出分**会翻转的组：换(a) {flip_a} 组、换(b) {flip_b} 组、换(d) {flip_d} 组")
+    print(f"**能出分的组数**：现状 {scored_now}/50　(a) {scored_a}/50　"
+          f"(b) {scored_b}/50　**(d) {scored_d}/50**")
     print(f"总模型调用：{sum(r['调用'] or 0 for r in rows)}")
     print(f"汇总已写入 {out_path}")
     print(f"挂不上的那批的明细已写入 {un_path}")
+    print(f"「简历未证明」那批的明细已写入 {up_path}")
     return 0
 
 
