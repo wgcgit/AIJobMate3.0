@@ -52,6 +52,7 @@ import argparse
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -165,7 +166,7 @@ class _Probe:
 
     def _alternatives(self, requirement, evidences, orig, args, kwargs):
         """换一把尺子再判一次 ⇒ **(状态, 分数)** ✓ ✓。"""
-        res: Dict[str, Tuple[str, Optional[int]]] = {}
+        res: Dict[str, Tuple[str, Optional[int], Optional[str]]] = {}
         old_signals = requirement.signals
         old_cap = requirement.capability
 
@@ -177,7 +178,7 @@ class _Probe:
                 if sigs:
                     requirement.signals = sigs
                     out = orig(requirement, evidences, *args, **kwargs)
-                    res["a"] = (out.state, out.score)
+                    res["a"] = (out.state, out.score, out.gate_state)
                     requirement.signals = old_signals
 
         # **(b) 挂上了的改用派生短语** ⇒ 只改已对齐的那批 ✓ ✓
@@ -187,7 +188,7 @@ class _Probe:
                 requirement.signals = sigs
                 requirement.capability = self.pre_capability.get(requirement.req_code)
                 out = orig(requirement, evidences, *args, **kwargs)
-                res["b"] = (out.state, out.score)
+                res["b"] = (out.state, out.score, out.gate_state)
                 requirement.signals = old_signals
                 requirement.capability = old_cap
 
@@ -201,9 +202,55 @@ class _Probe:
             requirement.signals = edu_sigs
             requirement.capability = edu_sigs[0]
             out = orig(requirement, evidences, *args, **kwargs)
-            res["d"] = (out.state, out.score)
+            res["d"] = (out.state, out.score, out.gate_state)
             requirement.signals = old_signals
             requirement.capability = old_cap
+
+        # **(f) 未对齐要求的细项改成「原子词项」** ✓ ✓
+        # ⇒ 这是 ① 的**正面版本** ✓ ✓ ——
+        # 现状：未对齐分支的细项 = **整句派生短语**（「具备良好的沟通协作能力」）
+        # ⇒ ⇒ 整句在简历里**几乎不会出现** ⇒ 命中 0 项 ⇒ 判「简历未证明」⇒ **拖垮覆盖度** ✓ ✗
+        # ⇒ 改法：切成**原子词项**（「沟通」「协作」「能力」…）⇒ 简历里出现词就能命中 ✓ ✓
+        if not self.aligned.get(requirement.req_code, False):
+            from app.services.vocabulary import query_terms
+            terms = [t for t in query_terms(requirement.text or "") if len(t) >= 2]
+            if terms:
+                requirement.signals = terms[:8]
+                out = orig(requirement, evidences, *args, **kwargs)
+                res["f"] = (out.state, out.score, out.gate_state)
+                requirement.signals = old_signals
+
+        # **(g) 全部要求用「原子词项」当细项** ✓ ✓
+        # ⇒ 这是 **C（词表信号原子化）的上界模拟** ✓ ✓ ——
+        # ⚠️ **实测发现（2026-12-04）**：633 条判「简历未证明」里 **602 条是挂上词表的** ✓✓
+        # ⇒ ⇒ **元凶不是「未对齐分支」（①），是「细项匹配不到」** ⇒ **就是 C** ✓ ✓
+        # ⇒ 这里不查词表，直接把**要求原文切成原子词项**当细项 ⇒ 量「C 做到底能救回多少」✓ ✓
+        from app.services.vocabulary import query_terms as _qt
+        gterms = [t for t in _qt(requirement.text or "") if len(t) >= 2]
+        if gterms:
+            requirement.signals = gterms[:8]
+            out = orig(requirement, evidences, *args, **kwargs)
+            res["g"] = (out.state, out.score, out.gate_state)
+            requirement.signals = old_signals
+
+        # **(e) 候选集纳入「相似召回」** ✓ ✓ ⇒ **这是口径 ② 的可落地版本** ✓ ✓
+        # ⚠️ 口径 ③ 让**两条路径的档位算法**一致了 ⇒ 「两条路径状态不同」那个**对比**消失了 ✓ ✓
+        # ⇒ 但**「纯计算路径的检索范围窄」这个事实没变** ✓ ✗
+        # ⇒ ⇒ **要不要把 `similar` 召回纳入候选集 ⇒ 仍是活的口径决策** ⇒ 这就是 (e) ✓ ✓
+        # ⇒ 相似召回是**字面词项重叠**（`covered_ratio`）⇒ 软素质要求（「沟通协作能力」）
+        # ⇒ 与简历证据（「跨部门沟通协作」）**有词项重叠** ⇒ 捞得到 ✓ ✓
+        from app.services.judging import build_candidates, compute_tier_from_matched, judge_gate
+        rsh = kwargs.get("required_signals_hit", 2)
+        cands = build_candidates(requirement, evidences)
+        ext = cands.all  # strict ∪ similar
+        if ext:
+            st, sc, _hit, _role, _f = compute_tier_from_matched(
+                requirement, ext, rsh,
+            )
+            gs = None
+            if requirement.is_gate:
+                gs = judge_gate(requirement, evidences, ext)[0]
+            res["e"] = (st, sc, gs)
 
         return res
 
@@ -229,7 +276,8 @@ class _Probe:
                 new_results.append(JudgementResult(
                     req_code=r.req_code, level=r.level, weight=r.weight,
                     state=alt[0], score=alt[1],
-                    gate_state=r.gate_state, is_gate=r.is_gate,
+                    gate_state=alt[2] if alt[2] is not None else r.gate_state,
+                    is_gate=r.is_gate,
                 ))
         agg = aggregate(
             new_results, weights, levels,
@@ -246,9 +294,18 @@ def main() -> int:
         "--fast", action="store_true",
         help="只跑现状、不跑备选尺子 ⇒ 快 4 倍 ✓ ✓（只为了抓「简历未证明」那批）",
     )
+    ap.add_argument(
+        "--out-dir", default=None,
+        help="结果目录（默认 = 系统临时目录下的 aijm_caliber）✓ ✓ "
+             "—— ⚠️ **不许写死盘符** ✓ ✓（repo_hygiene 那条用例盯着）✓",
+    )
     args = ap.parse_args()
     global FAST
     FAST = args.fast
+    out_dir = Path(args.out_dir) if args.out_dir else (
+        Path(tempfile.gettempdir()) / "aijm_caliber"
+    )
+    out_dir.mkdir(parents=True, exist_ok=True)
 
     analysis_mod.settings.PER_ITEM_MODEL_JUDGING = False  # 纯计算路径 ⇒ 零模型调用
 
@@ -344,6 +401,18 @@ def main() -> int:
             1 for rc, alts in probe.alt.items()
             if "d" in alts and alts["d"] != probe.actual.get(rc)
         )
+        changed_e = sum(
+            1 for rc, alts in probe.alt.items()
+            if "e" in alts and (alts["e"][0], alts["e"][1]) != probe.actual.get(rc)
+        )
+        changed_f = sum(
+            1 for rc, alts in probe.alt.items()
+            if "f" in alts and (alts["f"][0], alts["f"][1]) != probe.actual.get(rc)
+        )
+        changed_g = sum(
+            1 for rc, alts in probe.alt.items()
+            if "g" in alts and (alts["g"][0], alts["g"][1]) != probe.actual.get(rc)
+        )
         rows.append({
             "name": name,
             "要求数": n_total,
@@ -353,11 +422,17 @@ def main() -> int:
             "换(a)动过的条数": changed_a,
             "换(b)动过的条数": changed_b,
             "换(d)动过的条数": changed_d,
+            "换(e)动过的条数": changed_e,
+            "换(f)动过的条数": changed_f,
+            "换(g)动过的条数": changed_g,
             "现状分数": result.aggregate.score if result.aggregate else None,
             "简历未证明条数": n_unproven,
             "选项a分数": probe.rescore("a"),
             "选项b分数": probe.rescore("b"),
             "选项d分数": probe.rescore("d"),
+            "选项e分数": probe.rescore("e"),
+            "选项f分数": probe.rescore("f"),
+            "选项g分数": probe.rescore("g"),
             "调用": getattr(result, "llm_calls", None),
         })
         r = rows[-1]
@@ -365,19 +440,21 @@ def main() -> int:
             f"[{name}] 要求 {r['要求数']}（词表 {r['挂上词表']} / 派生 {r['挂不上（派生短语）']}，"
             f"其中无候选 {r['未对齐里没有候选的']}）"
             f" 换(a)动 {r['换(a)动过的条数']}、换(b)动 {r['换(b)动过的条数']}、"
-            f"换(d)动 {r['换(d)动过的条数']} 条"
-            f" ⇒ 现状 {r['现状分数']} / a {r['选项a分数']} / b {r['选项b分数']} / d {r['选项d分数']}",
+            f"换(d)动 {r['换(d)动过的条数']}、换(e)动 {r['换(e)动过的条数']}、"
+            f"换(f)动 {r['换(f)动过的条数']}、换(g)动 {r['换(g)动过的条数']} 条"
+            f" ⇒ 现状 {r['现状分数']} / a {r['选项a分数']} / b {r['选项b分数']} / "
+            f"d {r['选项d分数']} / e {r['选项e分数']} / f {r['选项f分数']} / g {r['选项g分数']}",
             flush=True,
         )
 
     out = {"rows": rows, "skipped": skipped}
-    out_path = Path("D:/tmp/aijm_caliber_probe.json")
+    out_path = out_dir / "aijm_caliber_probe.json"
     out_path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    un_path = Path("D:/tmp/aijm_caliber_unaligned.json")
+    un_path = out_dir / "aijm_caliber_unaligned.json"
     un_path.write_text(
         json.dumps(all_unaligned, ensure_ascii=False, indent=1), encoding="utf-8"
     )
-    up_path = Path("D:/tmp/aijm_caliber_unproven.json")
+    up_path = out_dir / "aijm_caliber_unproven.json"
     up_path.write_text(
         json.dumps(all_unproven, ensure_ascii=False, indent=1), encoding="utf-8"
     )
@@ -400,13 +477,29 @@ def main() -> int:
     flip_a = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项a分数"] is None))
     flip_b = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项b分数"] is None))
     flip_d = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项d分数"] is None))
+    flip_e = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项e分数"] is None))
+    scored_e = sum(1 for r in rows if r["选项e分数"] is not None)
+    scored_f = sum(1 for r in rows if r["选项f分数"] is not None)
+    scored_g = sum(1 for r in rows if r["选项g分数"] is not None)
+    tot_cg = sum(r["换(g)动过的条数"] for r in rows)
+    tot_ce = sum(r["换(e)动过的条数"] for r in rows)
+    tot_cf = sum(r["换(f)动过的条数"] for r in rows)
     scored_now = sum(1 for r in rows if r["现状分数"] is not None)
     scored_a = sum(1 for r in rows if r["选项a分数"] is not None)
     scored_b = sum(1 for r in rows if r["选项b分数"] is not None)
     scored_d = sum(1 for r in rows if r["选项d分数"] is not None)
-    print(f"**出分/不出分**会翻转的组：换(a) {flip_a} 组、换(b) {flip_b} 组、换(d) {flip_d} 组")
-    print(f"**能出分的组数**：现状 {scored_now}/50　(a) {scored_a}/50　"
-          f"(b) {scored_b}/50　**(d) {scored_d}/50**")
+    flip_f = sum(1 for r in rows if (r["现状分数"] is None) != (r["选项f分数"] is None))
+    print(f"**出分/不出分**会翻转的组：换(a) {flip_a}、换(b) {flip_b}、换(d) {flip_d}、"
+          f"换(e) {flip_e}、换(f) {flip_f}")
+    print(f"**能出分的组数**：现状 {scored_now}/50　(a) {scored_a}/50　(b) {scored_b}/50　"
+          f"(d) {scored_d}/50　(e) {scored_e}/50　**(f) {scored_f}/50**")
+    print(f"换 (e)（候选集纳入相似召回）会改状态/分数的：{tot_ce} 条"
+          f"（{tot_ce / max(tot_req,1) * 100:.1f}%）")
+    print(f"换 (f)（未对齐细项改原子词项）会改状态/分数的：{tot_cf} 条"
+          f"（{tot_cf / max(tot_req,1) * 100:.1f}%）")
+    print(f"换 (g)（**全部**要求用原子词项 = C 的上界）会改状态/分数的：{tot_cg} 条"
+          f"（{tot_cg / max(tot_req,1) * 100:.1f}%）")
+    print(f"**(g) 下的出分组数：{scored_g}/50**（现状 {scored_now}/50）")
     print(f"总模型调用：{sum(r['调用'] or 0 for r in rows)}")
     print(f"汇总已写入 {out_path}")
     print(f"挂不上的那批的明细已写入 {un_path}")
