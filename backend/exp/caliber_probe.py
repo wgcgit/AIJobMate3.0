@@ -140,6 +140,8 @@ class _Probe:
         self.text: Dict[str, str] = {}
         self.unaligned_detail: List[Dict[str, Any]] = []
         self.last_agg_inputs: Optional[Tuple[List[JudgementResult], List[float], List[str]]] = None
+        #: 每条要求的门槛状态（`通过` / `不通过` / `未提及`）✓ ✓
+        self.gate_state: Dict[str, Optional[str]] = {}
         self.req_detail: Dict[str, Dict[str, Any]] = {}
         self.last_coverage: Optional[float] = None
         self.last_unproven: int = 0
@@ -200,6 +202,9 @@ class _Probe:
         def wrapper(requirement, evidences, *a, **kw):
             out = orig(requirement, evidences, *a, **kw)
             self.actual[requirement.req_code] = (out.state, out.score)
+            # ⚠️ **门槛状态也要留痕** ✓ ✓ ⇒ 「门槛未提及」那批**不进 J**
+            # ⇒ ⇒ 离线重算覆盖度时必须知道它 ⇒ ⇒ 否则算出来的覆盖度偏高 ⚠️
+            self.gate_state[requirement.req_code] = out.gate_state
             self.text[requirement.req_code] = requirement.text
             self.is_gate[requirement.req_code] = bool(getattr(requirement, "is_gate", False))
             if FAST:
@@ -472,6 +477,7 @@ def main() -> int:
                 "组": name, "req_code": rc,
                 "state": st_sc[0], "score": st_sc[1],
                 "is_gate": probe.is_gate.get(rc, False),
+                "gate_state": probe.gate_state.get(rc),
             })
             all_reqs.append(det)
         # **「简历未证明」的那批** ⇒ 覆盖度的杀手到底是谁 ✓ ✓
@@ -525,6 +531,14 @@ def main() -> int:
                 "覆盖度": probe.last_coverage,
                 "未证明条数": probe.last_unproven,
             }
+        # ---- **无覆盖度门槛的原始分** ✓ ✓ ⇒ ⇒ **覆盖度护栏到底挡住了什么** ✓ ✓
+        # 现状分数 = None 有两种原因：**覆盖度 < 0.60**（护栏挡住）**或**真的没分
+        # ⇒ ⇒ 这一行把护栏摘掉再算一遍 ⇒ ⇒ **差异就是「护栏挡掉的组」** ✓ ✓
+        raw_score = None
+        if probe.last_agg_inputs:
+            _rs, _ws, _ls = probe.last_agg_inputs
+            raw_score = aggregate(_rs, _ws, _ls, coverage_floor=0.0).score
+
         rows.append({
             "name": name,
             "各选项": opt_stats,
@@ -540,6 +554,7 @@ def main() -> int:
             "换(g)动过的条数": changed_g,
             "换(h)动过的条数": changed_h,
             "现状分数": result.aggregate.score if result.aggregate else None,
+            "无门槛分数": raw_score,
             "简历未证明条数": n_unproven,
             "选项a分数": probe.rescore("a"),
             "选项b分数": probe.rescore("b"),

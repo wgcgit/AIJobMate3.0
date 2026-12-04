@@ -337,7 +337,11 @@ def main() -> None:
     # 漏了 ⇒ 走查模式就空了 ⇒ 主理人 U2 打开一看没东西 ✓ ✗
     pack_path = args.pack
     if not pack_path:
-        packs = sorted((HERE / "packs").glob("*.json"))
+        # ⚠️ **只认「判定包_*.json」** ✓ ✓ ——
+        # 以前是 `glob("*.json")` 取最后一个 ⇒ ⇒ 目录里**放任何一个别的 json**
+        # （例如走查体检结果）⇒ ⇒ 就会被当成判定包 ⇒ ⇒ 工具直接崩 ✗✗
+        # ⇒ ⇒ **按名字前缀认**，别按扩展名认** ✓ ✓
+        packs = sorted((HERE / "packs").glob("判定包_*.json"))
         if packs:
             pack_path = str(packs[-1])
             print(f"⚠️ 没给 --pack ⇒ 自动用最新的判定包：{Path(pack_path).name} ✓ ✓")

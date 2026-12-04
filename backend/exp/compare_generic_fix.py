@@ -19,8 +19,8 @@
 ```bash
 cd backend
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/compare_generic_fix.py \
-    "C:/Users/86134/AppData/Local/Temp/aijm_caliber/aijm_caliber_probe_baseline.json" \
-    "C:/Users/86134/AppData/Local/Temp/aijm_caliber/aijm_caliber_probe.json"
+    "%TEMP%/aijm_caliber/aijm_caliber_probe_baseline.json" \
+    "%TEMP%/aijm_caliber/aijm_caliber_probe.json"
 ```
 
 ⚠️ **零模型调用** ✓ ✓。
