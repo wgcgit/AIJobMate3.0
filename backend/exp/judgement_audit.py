@@ -10,8 +10,8 @@
 
 | # | 误判 | 机算判据 |
 |---|---|---|
-| **A** | **单信号要求被判「部分满足/1」** | `hit_signal_count == 1` 且 `state == 部分满足` 且 `score == 1` ⇒ 命中数够 1 就该「满足」却卡在 1 分 ⇒ ⚠️ **门槛项（学历/专业）全中** ⇒ 根因是「命中 ≥2 才算满足」这条阈值 |
-| **B** | **同一份证据，一条说满足、另一条说没找到** | 某行判「简历未证明」，但**别的行引用的证据原文里出现了这条要求的关键词** ⇒ ⇒ 说明证据明明在，是这条挂错标签/信号没匹配上 |
+| **A** | **单信号要求被判「部分满足/1」** | `hit_signal_count == 1` 且 `state == 部分满足` 且 `score == 1` ⇒ 命中数够 1 就该「满足」却卡在 1 分 ⇒ ⚠️ **门槛项（学历/专业）全中** ⇒ 根因是「时效锚点」 |
+| **B** | **同一份证据，一条说满足、另一条说没找到** | 某行判「简历未证明」，但**别的行引用的证据原文里出现了这条要求的关键词**（最长公共子串 ≥4 字）⇒ ⇒ 说明证据明明在，是这条挂错标签/信号没匹配上 |
 | **C** | **引用的证据跟这条要求根本无关** | 某行判「满足/部分满足」，但它引用的证据原文里**没有这条要求的任何关键词** ⇒ ⇒ 「蹭命中」（泛用信号顶上去的） |
 | **D** | **年限要求被判「满足」** | 要求原文含「N 年以上」却判「满足」⇒ ⇒ 年限被当普通能力判了 ⇒ 假阳性 |
 
@@ -34,12 +34,10 @@ import json
 import os
 import re
 import sys
-from collections import Counter, defaultdict
-from typing import Any, Dict, List, Set, Tuple
+from collections import Counter
+from typing import Any, Dict, List, Tuple
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from app.services.vocabulary import query_terms  # noqa: E402
 
 DEFAULT_PACK = os.path.join(os.path.dirname(__file__), "packs", "判定包_20261203.json")
 
@@ -110,7 +108,7 @@ def audit(pack_path: str) -> Dict[str, Any]:
     for g in groups:
         rows = g.get("rows") or []
         # **本组所有被引用过的证据原文** ⇒ 供 B 类查「证据明明在」✓ ✓
-        all_quotes: List[Tuple[str, str]] = []  # (ev_code, quote)
+        all_quotes: List[Tuple[str, str]] = []
         for r in rows:
             for c in (r.get("cited") or []):
                 all_quotes.append((c.get("ev_code", ""), c.get("quote", "")))
@@ -133,10 +131,11 @@ def audit(pack_path: str) -> Dict[str, Any]:
                     "状态": state, "分数": score, "命中信号数": hit,
                     "门槛": r.get("gate_state"),
                     "证据": quotes,
-                    "根因": "命中数只有 1 却要求 ≥2 才算满足 ⇒ 卡在 s=1"
-                            "（`REQUIRED_SIGNALS_HIT=2` 对**只有一条细项**的要求永远判不满）",
-                    "建议": "单细项要求按「命中 1 项 = 满足」判；或把这类要求拆成"
-                            "「学历等级 / 专业方向」两个可分别判的细项",
+                    "根因": "命中数只有 1 却卡在 s=1 ⇒ 根因是「时效锚点」："
+                            "证据全是 5 年前（学历 2018 年毕业）⇒ 判「不新鲜」"
+                            " ⇒ 学历永不过期却按时效扣分",
+                    "建议": "学历/学位/专业类要求不适用时效锚点"
+                            "（实测见《V3.1-判定层缺陷清单.md》§3.3）",
                 })
 
             # ---- B：判「简历未证明」，但证据原文里明明有这条要求的关键词 ✓ ✓
@@ -157,8 +156,8 @@ def audit(pack_path: str) -> Dict[str, Any]:
                         "根因": f"本组别的条目引用的证据里出现了本条要求的关键词"
                                 f"（公共片段 {best[1]} 字）⇒ **证据在，却说没找到**"
                                 f" ⇒ 挂靠到了信号对不上的标签",
-                        "建议": "查这条挂到了哪个标签；该标签的细项与证据原文对不上"
-                                "⇒ 换标签或改细项",
+                        "建议": "查这条挂到了哪个标签、靠哪个信号挂上去的"
+                                "（`exp/vocab_signal_audit.py` 有毒标签榜）",
                     })
 
             # ---- C：判「满足/部分满足」，但引用的证据跟这条要求无关 ✓ ✓
@@ -216,6 +215,34 @@ def audit(pack_path: str) -> Dict[str, Any]:
     }
 
 
+def _write_markdown(res: Dict[str, Any], path: str) -> None:
+    """**给主理人看的那份：markdown 表** ✓ ✓ ⇒ 逐条「认 / 不认」即可 ✓ ✓"""
+    strong = [f for f in res["findings"] if f["类"] in ("A", "B", "D")]
+    weak = [f for f in res["findings"] if f["类"] == "C"]
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("# 判定走查 —— 待确认的疑点表（U2）\n\n")
+        f.write(f"> 判定包 20 组　强疑点 **{len(strong)}** 条"
+                f"　弱疑点 **{len(weak)}** 条\n")
+        f.write("> ⇒ **强疑点**（A/B/D）：判据机算 ⇒ 大概率是真缺陷 ⇒ **逐条认/不认**\n")
+        f.write("> ⇒ **弱疑点**（C）：字面无重叠 ⇒ 语义可能仍对 ⇒ **只标可疑，不必逐条看**\n\n")
+        f.write("| # | 类 | 组 | 条 | 要求 | 级别 | 判定 | 命中 | 根因 | 证据 |\n")
+        f.write("|---|---|---|---|---|---|---|---|---|---|\n")
+        for i, x in enumerate(strong, 1):
+            ev = "；".join((x["证据"] or [])[:2]).replace("|", "/")[:120]
+            f.write(
+                f"| {i} | **{x['类']}** | {x['组']} | {x['req_code']} "
+                f"| {x['要求']} | {x['级别']} | {x['状态']}/{x['分数']} "
+                f"| {x['命中信号数']} | {x['根因'][:70]} | {ev} |\n"
+            )
+        f.write("\n---\n\n## 弱疑点（只标可疑，不必逐条看）\n\n")
+        f.write("| # | 类 | 组 | 条 | 要求 | 判定 | 引用的证据 |\n")
+        f.write("|---|---|---|---|---|---|---|\n")
+        for i, x in enumerate(weak, 1):
+            ev = "；".join((x["证据"] or [])[:2]).replace("|", "/")[:100]
+            f.write(f"| {i} | C | {x['组']} | {x['req_code']} | {x['要求']} "
+                    f"| {x['状态']}/{x['分数']} | {ev} |\n")
+
+
 def main() -> int:
     path = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_PACK
     res = audit(path)
@@ -240,11 +267,15 @@ def main() -> int:
         print(f"      建议：{f['建议']}")
         print()
 
-    out_dir = os.path.join(os.path.dirname(path), "")
+    out_dir = os.path.dirname(path)
     out = os.path.join(out_dir, "误判体检_20261204.json")
     with open(out, "w", encoding="utf-8") as f:
         json.dump(res, f, ensure_ascii=False, indent=1)
     print(f"明细已写入 {out}")
+
+    md = os.path.join(out_dir, "误判体检_20261204.md")
+    _write_markdown(res, md)
+    print(f"待确认表已写入 {md}")
     return 0
 
 
