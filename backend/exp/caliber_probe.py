@@ -341,6 +341,20 @@ class _Probe:
 
     def rescore(self, option: str) -> Optional[float]:
         """用某个选项的状态重新聚合 ⇒ **分数** ✓ ✓。"""
+        return self._rescore(option, analysis_mod.settings.COVERAGE_FLOOR)
+
+    def rescore_raw(self, option: str) -> Optional[float]:
+        """**摘掉覆盖度护栏**再算一遍 ⇒ **矩阵分** ✓ ✓。
+
+        ⚠️ **为什么必须单独留一列** ✓ ✓ ——
+        「覆盖度 < 0.60 就不出分」是**对外呈现**的护栏
+        ⇒ ⇒ **跨族组（覆盖度 0.10–0.28）整组被挡掉** ⇒ ⇒ 一致率只落在 19 组上
+        ⇒ ⇒ ⇒ **⇒ ⇒ 那 31 组的分数其实算得出来** ⇒ ⇒ **护栏挡掉的比留下的准** ✓ ✓
+        ⇒ ⇒ 所以**每个口径都要同时记「对外分」和「矩阵分」** ✓ ✓
+        """
+        return self._rescore(option, 0.0)
+
+    def _rescore(self, option: str, coverage_floor: float) -> Optional[float]:
         if not self.last_agg_inputs:
             return None
         results, weights, levels = self.last_agg_inputs
@@ -358,7 +372,7 @@ class _Probe:
                 ))
         agg = aggregate(
             new_results, weights, levels,
-            coverage_floor=analysis_mod.settings.COVERAGE_FLOOR,
+            coverage_floor=coverage_floor,
         )
         self.last_coverage = agg.coverage
         self.last_unproven = sum(
@@ -530,6 +544,8 @@ def main() -> int:
                 "分数": probe.rescore(opt),
                 "覆盖度": probe.last_coverage,
                 "未证明条数": probe.last_unproven,
+                # ⚠️ **矩阵分（摘掉覆盖度护栏）** ✓ ✓ ⇒ ⇒ 用来量「在 50 组上算」的数 ✓ ✓
+                "矩阵分": probe.rescore_raw(opt),
             }
         # ---- **无覆盖度门槛的原始分** ✓ ✓ ⇒ ⇒ **覆盖度护栏到底挡住了什么** ✓ ✓
         # 现状分数 = None 有两种原因：**覆盖度 < 0.60**（护栏挡住）**或**真的没分
@@ -555,6 +571,7 @@ def main() -> int:
             "换(h)动过的条数": changed_h,
             "现状分数": result.aggregate.score if result.aggregate else None,
             "无门槛分数": raw_score,
+            "现状矩阵分": probe.rescore_raw("c"),
             "简历未证明条数": n_unproven,
             "选项a分数": probe.rescore("a"),
             "选项b分数": probe.rescore("b"),
