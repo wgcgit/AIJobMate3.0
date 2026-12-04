@@ -82,6 +82,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from app.core.config import settings
 from app.services.evidence import EvidenceBlock
 from app.services.structuring import StructuredRequirement
 # **归一化只能用这一个函数** —— 匹配层（`vocabulary.signal_matches`）
@@ -149,6 +150,30 @@ class AcceptedEvidence:
     @property
     def signal_count(self) -> int:
         return len(self.hit_signals)
+
+
+#: ⚠️ **学历/学位/专业类要求的判据** ✓ ✓ ——
+#: ⇒ 这些要求**永不过期** ⇒ ⇒ **不适用时效锚点** ✓ ✓
+#: ⇒ ⚠️ **「专业」不单列** ⇒ ⇒ 「专业能力」这类会误伤 ⇒ ⇒ 只认固定搭配 ✓ ✓
+EDU_LIKE_KEYWORDS = (
+    "学历", "学位", "本科", "硕士", "博士", "大专", "专科",
+    "研究生", "学士", "全日制", "毕业院校", "相关专业", "专业背景",
+)
+
+
+def is_edu_like_requirement(requirement: StructuredRequirement) -> bool:
+    """这条要求是不是「学历/学位/专业类」✓ ✓。
+
+    ⚠️ **为什么要单独判** ✓ ✓ ——
+    锚定表里「近 3 年内使用过」是**技术/能力**的时效 ✗ ⇒ ⇒
+    **学历 2018 年拿的，当然是 5 年前** ⇒ ⇒ 按技术那条判 ⇒ s=1 ⚠️⚠️
+    ⇒ ⇒ **学历永不过期** ⇒ ⇒ 它不该被时效锚点管 ✓ ✓
+
+    ⇒ ⇒ 开关在 `settings.EDU_NO_TIME_ANCHOR`（**默认关** ⇒ 基线不动**）✓ ✓
+    ⇒ ⇒ 实测见 `docs/V3.1-判定层缺陷清单.md` §3.3 ✓ ✓
+    """
+    text = f"{requirement.text or ''} {requirement.capability or ''}"
+    return any(k in text for k in EDU_LIKE_KEYWORDS)
 
 
 @dataclass
@@ -405,6 +430,16 @@ def compute_anchors(
         for item in accepted
     ]
     is_stale = bool(stale_flags) and all(stale_flags)
+
+    # ---- 学历/学位/专业类**不适用时效锚点** ✓ ✓ ——
+    # ⚠️ **默认关** ⇒ 基线一位不动 ✓ ✓ ⇒ 主理人点头才开 ✓ ✓
+    # ⇒ ⇒ 开着的时候：把它当「没有时间信息」⇒ `recent_ok = True` ✓ ✓
+    # ⇒ ⇒ ⇒ 「本科 2018 年毕业」不再被当成「5 年前没用过」⇒ ⇒ 命中 1 项 ⇒ s=2 ✓ ✓
+    if settings.EDU_NO_TIME_ANCHOR and is_edu_like_requirement(requirement):
+        is_recent = False
+        any_3_to_5 = False
+        is_stale = False
+        has_time_info = False
 
     # **计数口径留痕** —— 有分组还是退回旧口径，写进检索轨迹。
     # 两条判定路径都走 `compute_anchors`，所以痕迹只写一次，不会漂。
