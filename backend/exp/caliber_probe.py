@@ -64,6 +64,7 @@ from app.services import alignment as alignment_mod  # noqa: E402
 from app.services import analysis as analysis_mod  # noqa: E402
 from app.services.scoring import JudgementResult, aggregate  # noqa: E402
 from app.services.vocabulary_loader import load_index  # noqa: E402
+from app.services.vocabulary import normalize_for_match  # noqa: E402
 
 
 def _read(path: str) -> str:
@@ -72,8 +73,20 @@ def _read(path: str) -> str:
 
 #: 学历类要求的判据（原文里出现这些词就算）✓ ✓
 _EDU_KEYWORDS = ("学历", "本科", "硕士", "博士", "大专", "研究生", "学士")
+#: ⚠️ **(h) 用的更宽的表** ✓ ✓ —— 还包括「学位 / 全日制 / 毕业院校 / 相关专业」
+#: ⚠️ 「专业」**不单列** ⇒ 「专业能力」这类会误伤 ⇒ 只认固定搭配 ✓ ✓
+_NO_TIME_ANCHOR_KEYWORDS = (
+    "学历", "学位", "本科", "硕士", "博士", "大专", "专科",
+    "研究生", "学士", "全日制", "毕业院校", "相关专业", "专业背景",
+)
 #: 学历词表 —— **简历里会原样出现的字样** ✓ ✓
 _EDU_SIGNALS = ("本科", "学士", "硕士", "研究生", "博士", "大专", "专科")
+
+
+def _no_time_anchor(requirement) -> bool:
+    """这条要求**该不该绕开时效锚点** ✓ ✓ —— 学历/学位/专业类**永不过期** ✓ ✓。"""
+    text = f"{requirement.text or ''} {requirement.capability or ''}"
+    return any(k in text for k in _NO_TIME_ANCHOR_KEYWORDS)
 
 
 def _is_edu_requirement(requirement) -> bool:
@@ -85,6 +98,18 @@ def _is_edu_requirement(requirement) -> bool:
 #: ⚠️ **快速模式** ✓ ✓ —— 只跑「现状」不跑备选尺子 ⇒ **快 4 倍** ✓ ✓
 #: （用来只抓「哪些要求判了简历未证明」⇒ 找覆盖度的杀手 ✓ ✓）
 FAST = False
+
+#: ⚠️ **只算指定备选** ✓ ✓ ——
+#: 环境变量 `AIJM_PROBE_ONLY=h` ⇒ 只算 (h)，跳过 (a)(b)(d)(e)(f)(g)
+#: ⇒ ⇒ **量一条口径不用陪其他六条一起跑** ⇒ 快 3 倍 ✓ ✓
+ONLY = set(filter(None, (os.environ.get("AIJM_PROBE_ONLY") or "").split(",")))
+
+#: ⚠️ **(i) 变体用的「泛用词黑名单」** ✓ ✓ ——
+#: 环境变量 `AIJM_PROBE_GENERIC=<json 路径>` ⇒ 把这些信号从
+#: **所有标签的 `required_signals` 和检索用的 `norm_signals` 里剔掉** ✓ ✓
+#: ⇒ ⇒ 效果 = 「这些词不再能当挂靠依据，也不再能当证据」✓ ✓
+#: ⇒ ⇒ **名单从哪来？⇒ 数据驱动** ⇒ 由「实际挂错了的要求」的检索轨迹反推 ✓ ✓
+GENERIC_FILE = os.environ.get("AIJM_PROBE_GENERIC", "")
 
 
 def _resolve(manifest_dir: Path, path: str) -> str:
@@ -115,6 +140,7 @@ class _Probe:
         self.text: Dict[str, str] = {}
         self.unaligned_detail: List[Dict[str, Any]] = []
         self.last_agg_inputs: Optional[Tuple[List[JudgementResult], List[float], List[str]]] = None
+        self.req_detail: Dict[str, Dict[str, Any]] = {}
         self.last_coverage: Optional[float] = None
         self.last_unproven: int = 0
 
@@ -133,6 +159,25 @@ class _Probe:
                 self.best_tag_id[r.req_code] = (
                     cands[0].get("tag_id") if cands else None
                 )
+                tag_id = self.best_tag_id.get(r.req_code)
+                entry = index.by_id.get(tag_id) if tag_id else None
+                # ⇒ ⇒ **检索轨迹里的「到底靠哪个信号挂上去的」** ✓ ✓ ——
+                # 这是**精确归因**的唯一凭据 ⇒ 「毒标签」要能落到**具体那个信号** ✓ ✓
+                _cands = ((result.traces or {}).get(r.req_code) or {}).get("candidates") or []
+                _best = _cands[0] if _cands else None
+                self.req_detail[r.req_code] = {
+                    "检索用词": r.capability or r.text,
+                    "挂靠依据": (_best or {}).get("matched_on"),
+                    "挂靠方式": (_best or {}).get("match_type"),
+                    "挂靠说明": (_best or {}).get("detail"),
+                    "text": r.text,
+                    "挂上词表": r.req_code not in unaligned_set,
+                    "tag_id": tag_id,
+                    "tag_name": entry.name if entry else None,
+                    "tag_family": entry.family_id if entry else None,
+                    "tag_signals": list(entry.required_signals) if entry else [],
+                    "tag_desc": entry.desc if entry else None,
+                }
                 if r.req_code in unaligned_set:
                     self.unaligned_detail.append({
                         "req_code": r.req_code,
@@ -169,11 +214,13 @@ class _Probe:
     def _alternatives(self, requirement, evidences, orig, args, kwargs):
         """换一把尺子再判一次 ⇒ **(状态, 分数)** ✓ ✓。"""
         res: Dict[str, Tuple[str, Optional[int], Optional[str]]] = {}
+        if ONLY and not (ONLY & {"a", "b", "d", "e", "f", "g", "h"}):
+            return res
         old_signals = requirement.signals
         old_cap = requirement.capability
 
         # **(a) 挂不上的也用词表细项** ⇒ 只改未对齐的那批 ✓ ✓
-        if not self.aligned.get(requirement.req_code, False):
+        if (not ONLY or "a" in ONLY) and                 not self.aligned.get(requirement.req_code, False):
             tag_id = self.best_tag_id.get(requirement.req_code)
             if tag_id:
                 sigs = alignment_mod._signals_of(self._index, tag_id)
@@ -184,7 +231,7 @@ class _Probe:
                     requirement.signals = old_signals
 
         # **(b) 挂上了的改用派生短语** ⇒ 只改已对齐的那批 ✓ ✓
-        if self.aligned.get(requirement.req_code, False):
+        if (not ONLY or "b" in ONLY) and                 self.aligned.get(requirement.req_code, False):
             sigs = alignment_mod._fallback_signals(requirement)
             if sigs:
                 requirement.signals = sigs
@@ -199,7 +246,7 @@ class _Probe:
         # 那 95 条挂不上的要求**连词表候选都没有** ⇒ (a) 无尺子可换 ✓ ✗
         # ⇒ 但「学历」这类要求**本来就不该靠词表标签** ⇒ 该有一把自己的尺子 ✓ ✓
         # ⇒ 学历词表 = 简历里**会原样出现**的学历字样 ✓ ✓。
-        if _is_edu_requirement(requirement):
+        if (not ONLY or "d" in ONLY) and _is_edu_requirement(requirement):
             edu_sigs = list(_EDU_SIGNALS)
             requirement.signals = edu_sigs
             requirement.capability = edu_sigs[0]
@@ -213,7 +260,7 @@ class _Probe:
         # 现状：未对齐分支的细项 = **整句派生短语**（「具备良好的沟通协作能力」）
         # ⇒ ⇒ 整句在简历里**几乎不会出现** ⇒ 命中 0 项 ⇒ 判「简历未证明」⇒ **拖垮覆盖度** ✓ ✗
         # ⇒ 改法：切成**原子词项**（「沟通」「协作」「能力」…）⇒ 简历里出现词就能命中 ✓ ✓
-        if not self.aligned.get(requirement.req_code, False):
+        if (not ONLY or "f" in ONLY) and                 not self.aligned.get(requirement.req_code, False):
             from app.services.vocabulary import query_terms
             terms = [t for t in query_terms(requirement.text or "") if len(t) >= 2]
             if terms:
@@ -229,11 +276,34 @@ class _Probe:
         # ⇒ 这里不查词表，直接把**要求原文切成原子词项**当细项 ⇒ 量「C 做到底能救回多少」✓ ✓
         from app.services.vocabulary import query_terms as _qt
         gterms = [t for t in _qt(requirement.text or "") if len(t) >= 2]
-        if gterms:
+        if (not ONLY or "g" in ONLY) and gterms:
             requirement.signals = gterms[:8]
             out = orig(requirement, evidences, *args, **kwargs)
             res["g"] = (out.state, out.score, out.gate_state)
             requirement.signals = old_signals
+
+        # **(h) 学历/专业类要求**不适用时效锚点** ✓ ✓ ——
+        # ⚠️ **这是 2026-12-04 挖出来的真缺陷** ✓ ✓ ——
+        # 「本科及以上学历」判「部分满足/1」的根因**不是**「命中 ≥2」那条阈值
+        # ⇒ 是「**全部证据来自 5 年前**」⇒ **学历 2018 年毕业 ⇒ 判「不新鲜」** ⇒ s=1 ⚠️⚠️
+        # ⇒ ⇒ **学历/证书/专业永不过期** ⇒ 「时效」这条锚点**不该作用在它们身上** ✓ ✓
+        # ⇒ ⇒ 这里把它当「没有时间信息」（`has_time_info=False`）⇒ 走 `recent_ok=True` ✓ ✓
+        if (not ONLY or "h" in ONLY) and _no_time_anchor(requirement):
+            from dataclasses import replace as _dc_replace
+            import app.services.judging as _jm
+            _orig_ca = _jm.compute_anchors
+
+            def _ca(req, acc, role, _o=_orig_ca):
+                f = _o(req, acc, role)
+                return _dc_replace(f, is_stale=False, any_3_to_5=False,
+                                   has_time_info=False)
+
+            _jm.compute_anchors = _ca
+            try:
+                out = orig(requirement, evidences, *args, **kwargs)
+                res["h"] = (out.state, out.score, out.gate_state)
+            finally:
+                _jm.compute_anchors = _orig_ca
 
         # **(e) 候选集纳入「相似召回」** ✓ ✓ ⇒ **这是口径 ② 的可落地版本** ✓ ✓
         # ⚠️ 口径 ③ 让**两条路径的档位算法**一致了 ⇒ 「两条路径状态不同」那个**对比**消失了 ✓ ✓
@@ -245,7 +315,7 @@ class _Probe:
         rsh = kwargs.get("required_signals_hit", 2)
         cands = build_candidates(requirement, evidences)
         ext = cands.all  # strict ∪ similar
-        if ext:
+        if (not ONLY or "e" in ONLY) and ext:
             st, sc, _hit, _role, _f = compute_tier_from_matched(
                 requirement, ext, rsh,
             )
@@ -323,6 +393,20 @@ def main() -> int:
     try:
         user = db.query(User).filter(User.username == "admin").first()
         index = load_index(db, with_vectors=False)
+        if GENERIC_FILE:
+            # ⇒ ⇒ **(i)：把黑名单里的信号从词表里剔掉** ✓ ✓
+            with open(GENERIC_FILE, encoding="utf-8") as f:
+                _generic = set(json.load(f))
+            _n_sig = 0
+            for _e in index.entries:
+                _before = len(_e.required_signals)
+                _e.required_signals = [s for s in _e.required_signals
+                                       if s not in _generic]
+                _e.norm_signals = [normalize_for_match(s)
+                                   for s in _e.required_signals if s]
+                _n_sig += _before - len(_e.required_signals)
+            print(f"(i) 已剔掉 {len(_generic)} 个泛用信号，"
+                  f"共 {_n_sig} 处细项", flush=True)
     finally:
         db.close()
 
@@ -339,6 +423,7 @@ def main() -> int:
     rows: List[Dict[str, Any]] = []
     skipped: List[str] = []
     all_unaligned: List[Dict[str, Any]] = []
+    all_reqs: List[Dict[str, Any]] = []
     all_unproven: List[Dict[str, Any]] = []
 
     for item in inputs:
@@ -380,6 +465,15 @@ def main() -> int:
         for d in probe.unaligned_detail:
             d["组"] = name
             all_unaligned.append(d)
+        # **每条要求挂到了哪个标签、那个标签的信号是什么** ✓ ✓
+        for rc, st_sc in probe.actual.items():
+            det = dict(probe.req_detail.get(rc, {}))
+            det.update({
+                "组": name, "req_code": rc,
+                "state": st_sc[0], "score": st_sc[1],
+                "is_gate": probe.is_gate.get(rc, False),
+            })
+            all_reqs.append(det)
         # **「简历未证明」的那批** ⇒ 覆盖度的杀手到底是谁 ✓ ✓
         n_unproven = 0
         for rc, (st, _sc) in probe.actual.items():
@@ -419,8 +513,12 @@ def main() -> int:
             1 for rc, alts in probe.alt.items()
             if "g" in alts and (alts["g"][0], alts["g"][1]) != probe.actual.get(rc)
         )
+        changed_h = sum(
+            1 for rc, alts in probe.alt.items()
+            if "h" in alts and (alts["h"][0], alts["h"][1]) != probe.actual.get(rc)
+        )
         opt_stats = {}
-        for opt in ("a", "b", "d", "e", "f", "g"):
+        for opt in ("a", "b", "d", "e", "f", "g", "h"):
             probe.rescore(opt)
             opt_stats[opt] = {
                 "分数": probe.rescore(opt),
@@ -440,6 +538,7 @@ def main() -> int:
             "换(e)动过的条数": changed_e,
             "换(f)动过的条数": changed_f,
             "换(g)动过的条数": changed_g,
+            "换(h)动过的条数": changed_h,
             "现状分数": result.aggregate.score if result.aggregate else None,
             "简历未证明条数": n_unproven,
             "选项a分数": probe.rescore("a"),
@@ -448,6 +547,7 @@ def main() -> int:
             "选项e分数": probe.rescore("e"),
             "选项f分数": probe.rescore("f"),
             "选项g分数": probe.rescore("g"),
+            "选项h分数": probe.rescore("h"),
             "调用": getattr(result, "llm_calls", None),
         })
         r = rows[-1]
@@ -456,9 +556,11 @@ def main() -> int:
             f"其中无候选 {r['未对齐里没有候选的']}）"
             f" 换(a)动 {r['换(a)动过的条数']}、换(b)动 {r['换(b)动过的条数']}、"
             f"换(d)动 {r['换(d)动过的条数']}、换(e)动 {r['换(e)动过的条数']}、"
-            f"换(f)动 {r['换(f)动过的条数']}、换(g)动 {r['换(g)动过的条数']} 条"
+            f"换(f)动 {r['换(f)动过的条数']}、换(g)动 {r['换(g)动过的条数']}、"
+            f"换(h)动 {r['换(h)动过的条数']} 条"
             f" ⇒ 现状 {r['现状分数']} / a {r['选项a分数']} / b {r['选项b分数']} / "
-            f"d {r['选项d分数']} / e {r['选项e分数']} / f {r['选项f分数']} / g {r['选项g分数']}",
+            f"d {r['选项d分数']} / e {r['选项e分数']} / f {r['选项f分数']} / "
+            f"g {r['选项g分数']} / h {r['选项h分数']}",
             flush=True,
         )
 
@@ -468,6 +570,10 @@ def main() -> int:
     un_path = out_dir / "aijm_caliber_unaligned.json"
     un_path.write_text(
         json.dumps(all_unaligned, ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    req_path = out_dir / "aijm_caliber_reqs.json"
+    req_path.write_text(
+        json.dumps(all_reqs, ensure_ascii=False, indent=1), encoding="utf-8"
     )
     up_path = out_dir / "aijm_caliber_unproven.json"
     up_path.write_text(
@@ -499,6 +605,8 @@ def main() -> int:
     tot_cg = sum(r["换(g)动过的条数"] for r in rows)
     tot_ce = sum(r["换(e)动过的条数"] for r in rows)
     tot_cf = sum(r["换(f)动过的条数"] for r in rows)
+    tot_ch = sum(r["换(h)动过的条数"] for r in rows)
+    scored_h = sum(1 for r in rows if r["选项h分数"] is not None)
     scored_now = sum(1 for r in rows if r["现状分数"] is not None)
     scored_a = sum(1 for r in rows if r["选项a分数"] is not None)
     scored_b = sum(1 for r in rows if r["选项b分数"] is not None)
@@ -515,10 +623,14 @@ def main() -> int:
     print(f"换 (g)（**全部**要求用原子词项 = C 的上界）会改状态/分数的：{tot_cg} 条"
           f"（{tot_cg / max(tot_req,1) * 100:.1f}%）")
     print(f"**(g) 下的出分组数：{scored_g}/50**（现状 {scored_now}/50）")
+    print(f"换 (h)（**学历/专业类不适用时效锚点**）会改状态/分数的：{tot_ch} 条"
+          f"（{tot_ch / max(tot_req,1) * 100:.1f}%）　出分组数 {scored_h}/50"
+          f"（现状 {scored_now}/50）")
     print(f"总模型调用：{sum(r['调用'] or 0 for r in rows)}")
     print(f"汇总已写入 {out_path}")
     print(f"挂不上的那批的明细已写入 {un_path}")
     print(f"「简历未证明」那批的明细已写入 {up_path}")
+    print(f"每条要求挂到哪个标签、标签的信号，已写入 {req_path}")
     return 0
 
 

@@ -32,6 +32,13 @@ DEFAULT_PACK = os.path.join(os.path.dirname(__file__), "packs", "判定包_20261
 CONSISTENT = "一致"
 TOLERABLE = "可解释（门槛更严）"
 CONTRADICTORY = "矛盾"
+#: ⚠️ **2026-12-04 补的一档** ✓ ✓ ——
+#: 「**门槛说通过、矩阵却只给「部分满足 / 低分**」⇒ **两处显示不一致** ✓ ✓
+#: ⚠️ **之前漏了这一档** ⇒ ⇒ E 项「原样不成立」的结论**要改** ✓ ✓
+#: ⇒ 真根因：门槛查的是**原样词**（「本科」），矩阵走的是**时效锚点**
+#: ⇒ ⇒ 学历 2018 年毕业 ⇒ 矩阵说「不新鲜」⇒ s=1 ⇒ **两处打架** ✓ ✓
+#: ⇒ ⇒ **与 A 类（「低分 must」）同一个根因** ⇒ 一处修，两处消 ✓ ✓
+DIVERGENT = "显示不一致（门槛通过、矩阵低分）"
 
 
 def classify(row_state: str, gate_state: str) -> str:
@@ -52,6 +59,10 @@ def classify(row_state: str, gate_state: str) -> str:
         # 门槛查不到原样词，但内容被证明了 ⇒ 可解释，不算自相矛盾
         return TOLERABLE if row_state in ("满足", "部分满足") else CONSISTENT
     # gate_state == "通过"
+    if row_state == "部分满足":
+        # ⚠️ 门槛说「过了」、矩阵只给「部分满足」⇒ **两处显示不一致** ✓ ✓
+        # （⚠️ 矩阵「未证明」不算 ⇒ 那就是**门槛更宽松**，方向相反 ⇒ 可解释 ✓ ✓）
+        return DIVERGENT
     return CONSISTENT
 
 
@@ -90,7 +101,7 @@ def main() -> int:
     print(f"判定包：{path}")
     print(f"组数：{len(groups)}　门槛项总数：{total}")
     print()
-    for k in (CONSISTENT, TOLERABLE, CONTRADICTORY):
+    for k in (CONSISTENT, TOLERABLE, DIVERGENT, CONTRADICTORY):
         print(f"{k}：{len(by_class.get(k, []))} 条")
     print()
     if detail:
