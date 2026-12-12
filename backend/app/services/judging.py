@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from app.core.config import settings
 from app.services.anchors import (
     DEFAULT_ANCHOR_ORDER,  # noqa: F401  —— 供 stability.py 从这里导入
     AcceptedEvidence,
@@ -42,6 +43,12 @@ from app.services.vocabulary import (
     normalize_for_match,
     query_terms,
     signal_matches,
+)
+from app.services.year_verify import (
+    YEAR_VERIFY_TRACE_KEY,
+    parse_min_years,
+    verdict_from_years,
+    year_channel_probe,
 )
 
 # 信号命中判定：查询串与信号短语互相包含即算命中
@@ -322,6 +329,103 @@ def compute_tier_from_matched(
     return state, score, facts.hit_signal_count, role, facts
 
 
+def _write_year_trace(requirement: StructuredRequirement, row: Dict) -> None:
+    """把年限通道的观测行写进要求的检索轨迹（`search_trace` 本来就是 JSON 列）。
+
+    与 `anchors.mark_counting_basis` 同一个落点：要求的轨迹对象可能为 None，
+    先补成 dict 再写 —— 两条判定路径都会把 `requirement.search_trace`
+    抄进判定结果，落库是白拿。
+    """
+    trace = requirement.search_trace
+    if not isinstance(trace, dict):
+        trace = {}
+        requirement.search_trace = trace
+    trace[YEAR_VERIFY_TRACE_KEY] = row
+
+
+def _year_channel_outcome(
+    requirement: StructuredRequirement,
+    evidences: Sequence[EvidenceBlock],
+    matched: Sequence[MatchedEvidence],
+    required_signals_hit: int,
+    anchor_order: Optional[Sequence[str]],
+) -> Optional[JudgementOutcome]:
+    """年限验真通道的接线（波 2 Task 3）。返回 None = **通道不接管**。
+
+    触发与守卫的裁决都在 `year_verify.verdict_from_years`（纯函数）里；
+    这里只做三件事：组候选集、写轨迹、按裁决构造判定结果。
+
+    **输入人群（行为规格第 2 条）**：候选集 strict ∪ similar
+    （`build_candidates`）里 `source == 工作经历` 的块 ——
+    简历侧没有结构化工作经历表，年限聚合的唯一输入就是检索结果
+    （spec §3 保守条款）。**触发条件（第 1 条）**是开关开且抽得出 N；
+    本函数被调用的前提（`judge_requirement` 里的挂点）还有一条：
+    **严格命中非空** —— 检索都没找到对应证据的要求，年限通道不许
+    把它救成满足（PRD：「简历未证明 = 完成等价检索后仍无任何对应证据」）。
+
+    **轨迹（第 7 条）**：不管接管与否，抽得出 N 就写一行
+    `search_trace["year_verify"]` —— `took_over` 区分接管与退回。
+    抽不出 N 的要求不是通道的形状，一行都不写（与开关关时逐位一致）。
+
+    **现行档位照算**：接管时也照样跑一遍 `compute_tier_from_matched` ——
+    不是为了取它的档位（state/score 由年限裁决说了算），
+    而是为了 `hit_signal_count` 与 `counting_basis` 等轨迹键
+    与现状**同源**：通道接管只换「年限说了算」的那几个字段
+    （state / score / reason / missing / 引用），不换观测口径。
+    """
+    text = requirement.text or ""
+    if parse_min_years(text) is None:
+        return None
+
+    cands = build_candidates(requirement, evidences)
+    blocks = [m.evidence for m in cands.all]
+    # 「该块命中了对齐标签的信号」—— 锚定表侧的相关判据。
+    # 相似召回的候选 `hit_signals` 恒为空，天然进不了「相关」。
+    related_flags = [bool(m.hit_signals) for m in cands.all]
+
+    verdict = verdict_from_years(
+        text, blocks, related_flags, role_of=lambda b: getattr(b, "role", None))
+    if verdict is not None:
+        basis = verdict["year_verify_basis"]
+        row = {
+            "n": basis["n"],
+            "union_years": basis["union_years"],
+            "related_years": basis["related_years"],
+            "blocks_dated": basis["blocks_dated"],
+            "blocks_total": basis["blocks_total"],
+            "took_over": True,
+        }
+    else:
+        # 守卫退回 —— 观测行由探针给（同一批纯函数，不会算出两套数）。
+        row = year_channel_probe(text, blocks, related_flags)
+        row["took_over"] = False
+    _write_year_trace(requirement, row)
+
+    if verdict is None:
+        return None
+
+    _state, _score, hit_count, _role, _facts = compute_tier_from_matched(
+        requirement, matched, required_signals_hit, anchor_order)
+
+    outcome = JudgementOutcome(
+        req_code=requirement.req_code,
+        state=verdict["state"],
+        score=verdict["score"],
+        cited_ev=list(verdict.get("cited_ev") or []),
+        reason=verdict["reason"],
+        missing=verdict["missing_points"],
+        hit_signal_count=hit_count,
+        search_trace=requirement.search_trace,
+        conflict=bool(requirement.conflict),
+    )
+    if requirement.is_gate:
+        # 门槛三态不受通道影响 —— 与现状同款：扫全部证据
+        # （负向信号、规模下限都在全部证据里，不在候选集里）。
+        outcome.gate_state, outcome.gate_reason = judge_gate(
+            requirement, evidences, matched)
+    return outcome
+
+
 def judge_requirement(
     requirement: StructuredRequirement,
     evidences: Sequence[EvidenceBlock],
@@ -342,6 +446,20 @@ def judge_requirement(
 
     if not matched:
         return _unproven_outcome(requirement, evidences)
+
+    # ---- 年限验真通道（波 2 Task 3，默认关）----
+    #
+    # `YEAR_VERIFY_ENABLED` 关 ⇒ 这一整块不执行 ⇒ 与旧路径**逐位一致**；
+    # 开且抽得出「N 年以上」⇒ 通道尝试接管：真数工作经历起止（并集年限）
+    # 来裁决「N 年以上经验」这类要求，缺时间数据自动退回现状口径
+    # （spec §3 保守条款：单向引入、缺数据不瞎判）。
+    # 挂点在「严格命中非空」之后 —— 检索没找到对应证据的要求
+    # 照旧走 `_unproven_outcome`，年限通道无权把它救成满足。
+    if settings.YEAR_VERIFY_ENABLED:
+        channel_outcome = _year_channel_outcome(
+            requirement, evidences, matched, required_signals_hit, anchor_order)
+        if channel_outcome is not None:
+            return channel_outcome
 
     # ⚠️ **档位从共用那份算** ✓ ✓ —— 口径 ③（2026-12-02 拍板）
     state, score, hit_count, role, _facts = compute_tier_from_matched(
