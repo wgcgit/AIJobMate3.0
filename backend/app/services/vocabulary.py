@@ -372,10 +372,15 @@ class VocabularyIndex:
     ) -> Tuple[List[Candidate], SearchTrace]:
         """检索候选标签。
 
-        四级打分，同一标签取最高分：
+        打分（同一标签取最高分；公式以 `_score_pool` 现实现为准，
+        2026-12-13 终审按代码校正此 docstring）：
         - exact  : 标准名精确匹配        1.00
-        - synonym: 同义词精确匹配        0.95
-        - signal : 证据信号命中          0.60 + 0.1 × 命中数
+        - name   : 名称核心词命中        0.55 + 0.45 × 核心词覆盖率
+        - synonym: 同义词匹配            0.50 + 0.45 × 同义词覆盖率
+        - signal : 证据信号命中          min(0.95, 0.45 + 0.30 × 最佳信号覆盖率
+                                            + 0.05 × min(命中条数, 3))；
+                                           命中条数 < SIGNAL_ALIGNMENT_MIN_HITS
+                                           时整条不成立（波1 Task2 旋钮）
         - vector : 向量余弦              cosine 值
 
         family 给定时只在族内检索；族内无命中时**回退全表**并在 trace 里标注，

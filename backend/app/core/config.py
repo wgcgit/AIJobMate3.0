@@ -136,6 +136,8 @@ class Settings(BaseSettings):
     # ⇒ 波 1 规则侧：泛用词 1 条命中就挂上标签是「挂错标签」的机制
     #   （「对产品版本结果负责」靠「结果」挂上「绩效管理」，`exp/vocab_signal_audit.py` 毒标签榜）
     # ⇒ 翻 2 之前必须先实测（exp/measure_alignment_threshold.py，波 1 Task 7）✓ ✓
+    # ⇒ 2026-12-13 实测完成：三判据全败（未证明 +39 / 挂不上 215>160 / 出分组 18<19）
+    #   ⇒ **规则侧保持 1**（阈值 2 的一致率上涨是幸存者偏差，见交付状态 §7 波 1 小节）✓ ✓
     SIGNAL_ALIGNMENT_MIN_HITS: int = 1
 
     # ---- 分档（PRD §上线门槛第 1 条 + §参数表的档位分位）✓ ✓

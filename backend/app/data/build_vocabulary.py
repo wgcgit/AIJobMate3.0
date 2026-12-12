@@ -448,11 +448,20 @@ def load_signal_overrides(path: str) -> Dict[str, List[str]]:
 
 
 def apply_signal_overrides(
-    signals_by_id: Dict[str, List[str]],
+    signals_by_id: Dict[int, List[str]],
     rows: List[Dict],
     overrides: Dict[str, List[str]],
-) -> Tuple[Dict[str, List[str]], List[str]]:
+) -> Tuple[Dict[int, List[str]], List[str]]:
     """按**标签标准名**整体替换派生信号；名字对不上的进 unknown 列表（不崩）。
+
+    `signals_by_id` 的键类型跟随 `rows` 里的 id（生产管线是 int；
+    测试夹具用 str 键也能跑，键类型不做校验）。
+
+    语义边界（2026-12-13 终审注记，改行为先改这里）：
+    - 覆盖值必须是**字符串数组**：非字符串元素会在 ``(s or '').strip()``
+      上裸 AttributeError（无上下文）；
+    - 只含空白/空串的覆盖集被整体忽略 ⇒ **覆盖层不能用来「清空」
+      一个标签的派生信号**（需要清空时改派生逻辑或直接动 SQL）。
 
     同名标签全部套用同一覆盖集：覆盖语义跟着标准名走，不能因 dict 收敛
     只改到最后一条（2026-12-12 波1 Task5 修：重名只中最后一个的旧病，
@@ -637,6 +646,8 @@ def main() -> None:
         signals_by_id, rows, overrides)
     if overrides:
         print(f"\n=== 信号覆盖层 ===")
+        # 按**覆盖键数**计（键 = 标签标准名）；同名标签共用一覆盖集，
+        # 实际改动的标签行数可能更多（如 Kafka消息队列 有 37/473 两条）。
         print(f"  覆盖标签数: {len(overrides) - len(unknown_overrides)}")
         for name in unknown_overrides:
             print(f"  ⚠️ 覆盖文件里的标签名在词表里找不到（没生效）: {name}")
