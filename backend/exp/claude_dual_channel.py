@@ -107,7 +107,9 @@ def main() -> int:
     print(f"Spearman ρ（level）= {rho:.3f}")
 
     print()
-    print("⚠️ 这是 Claude vs Claude 的自一致性 ⇒ 不能当门槛 1 的「双人独立标注」用 ✓ ✗")
+    print("⚠️ 出处更正（2026-12-12 主理人指出）：两通道上游分别是 MiniMax-2.7 与 GLM-5.3-Flash"
+          "（文件自报模型名来自 harness 注入不可信）⇒ 这是**跨模型一致率**，不是自证；"
+          "但两通道口径与协议同源、且都不是人 ⇒ 仍不能当门槛 1 的「双人独立标注」用 ✓ ✗")
 
     probe_path = sys.argv[1] if len(sys.argv) > 1 else ""
     if probe_path and os.path.exists(probe_path):
