@@ -169,7 +169,7 @@ def is_edu_like_requirement(requirement: StructuredRequirement) -> bool:
     **学历 2018 年拿的，当然是 5 年前** ⇒ ⇒ 按技术那条判 ⇒ s=1 ⚠️⚠️
     ⇒ ⇒ **学历永不过期** ⇒ ⇒ 它不该被时效锚点管 ✓ ✓
 
-    ⇒ ⇒ 开关在 `settings.EDU_NO_TIME_ANCHOR`（**默认关** ⇒ 基线不动**）✓ ✓
+    ⇒ ⇒ 开关在 `settings.EDU_NO_TIME_ANCHOR`（✅ **2026-12-12 主理人拍板 B1 = 开** ⇒ 默认 `True`）✓ ✓
     ⇒ ⇒ 实测见 `docs/V3.1-判定层缺陷清单.md` §3.3 ✓ ✓
     """
     text = f"{requirement.text or ''} {requirement.capability or ''}"
@@ -432,7 +432,7 @@ def compute_anchors(
     is_stale = bool(stale_flags) and all(stale_flags)
 
     # ---- 学历/学位/专业类**不适用时效锚点** ✓ ✓ ——
-    # ⚠️ **默认关** ⇒ 基线一位不动 ✓ ✓ ⇒ 主理人点头才开 ✓ ✓
+    # ✅ **默认开**（2026-12-12 主理人拍板 B1 =「开（认修）」）✓ ✓
     # ⇒ ⇒ 开着的时候：把它当「没有时间信息」⇒ `recent_ok = True` ✓ ✓
     # ⇒ ⇒ ⇒ 「本科 2018 年毕业」不再被当成「5 年前没用过」⇒ ⇒ 命中 1 项 ⇒ s=2 ✓ ✓
     if settings.EDU_NO_TIME_ANCHOR and is_edu_like_requirement(requirement):

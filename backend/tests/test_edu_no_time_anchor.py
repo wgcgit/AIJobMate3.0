@@ -14,9 +14,10 @@
 
 ⇒ ⇒ 详见 `docs/V3.1-判定层缺陷清单.md` §3.3 / §3.4 ✓ ✓
 
-## ⚠️ 开关**默认关** ✓ ✓ ⇒ **基线一位不动** ✓ ✓
+## ✅ 开关**默认开**（2026-12-12 主理人拍板 B1 =「开（认修）」）✓ ✓
 
-⇒ ⇒ 所以「默认行为」这一条必须锁住 ⇒ ⇒ **默认开着 = 悄悄改了基线** ✗✗
+⇒ ⇒ 2026-12-04 起先以默认关落地（基线一位不动）⇒ ⇒ 拍板后翻默认 ⇒ ⇒ **修复生效** ✓ ✓
+⇒ ⇒ 所以「默认行为」这一条锁的是**开着的状态** ⇒ ⇒ **默认关着 = 缺陷回归** ✗✗
 """
 
 import os
@@ -106,14 +107,28 @@ class TestEduLikeDetection:
         assert not is_edu_like_requirement(_req(text="具备专业的数据分析能力"))
 
 
-class TestSwitchDefaultOff:
-    """⚠️ **默认关** ⇒ **基线一位不动** ✓ ✓"""
+class TestSwitchDefaultOn:
+    """✅ **默认开**（拍板 B1）⇒ **学历不再被时效扣分** ✓ ✓"""
 
-    def test_default_is_off(self):
-        assert settings.EDU_NO_TIME_ANCHOR is False
+    def test_default_is_on(self):
+        assert settings.EDU_NO_TIME_ANCHOR is True
 
-    def test_default_behaviour_unchanged(self):
-        """默认开着 = 悄悄改了基线 ⇒ 锁住 ✓ ✓"""
+    def test_default_behaviour_fixed(self):
+        """默认关着 = 缺陷回归 ⇒ 锁住 ✓ ✓（学历证据 ⇒ 不 stale、无时间信息）"""
+        facts = compute_anchors(_req(), [_edu_evidence()], "参与")
+        assert facts.is_stale is False
+        assert facts.has_time_info is False
+        assert facts.hit_signal_count == 1
+
+
+class TestSwitchOff:
+    """开关关掉 = 旧行为（时效照扣）⇒ 留一条锁着，防止哪天想回退时忘了旧行为长什么样 ✓ ✓"""
+
+    def _disable(self, monkeypatch):
+        monkeypatch.setattr(settings, "EDU_NO_TIME_ANCHOR", False)
+
+    def test_off_behaviour_is_legacy(self, monkeypatch):
+        self._disable(monkeypatch)
         facts = compute_anchors(_req(), [_edu_evidence()], "参与")
         assert facts.is_stale is True
         assert facts.has_time_info is True
