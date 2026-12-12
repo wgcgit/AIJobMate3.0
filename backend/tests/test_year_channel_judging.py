@@ -139,6 +139,51 @@ def test_switch_on_takes_over_with_year_basis(monkeypatch):
     assert out.hit_signal_count == _reference_outcome(req, evs)["hit_signal_count"]
 
 
+def test_switch_on_resume_level_union_counts_blocks_outside_candidates(monkeypatch):
+    """波 2 Task 4.5 ②：U 的输入是**简历级**工作块，不再限候选集。
+
+    E02（2020–2023）不命中信号 ⇒ 进不了严格命中（旧接线它进不了 U 的并集
+    ⇒ U=4<5 误杀成部分满足 —— Task 4 实测的假杀形态）；
+    简历级聚合后 U = 2020..2026 = 7 ≥ 5，R=4 ≥ ceil(0.6×5)=3 ⇒ 满足不降档。
+    """
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req(text="五年以上服务端开发经验", signals=["服务端"], capability=None)
+    evs = [
+        _ev("E01", quote="主导服务端订单系统开发", role="主导", start=2023, end=2026),
+        _ev("E02", quote="负责交易与库存模块开发", role="参与", start=2020, end=2023),
+    ]
+    out = judge_requirement(req, evs)
+    row = (out.search_trace or {}).get("year_verify")
+    assert row and row["took_over"] is True
+    assert row["union_years"] == 7               # 候选集外的那段也计入
+    assert row["related_years"] == 4             # 只 E01 命中「服务端」
+    assert row["blocks_total"] == 2 and row["blocks_dated"] == 2
+    assert out.state == "满足" and out.score == 4   # 主导无量化；R 到线不降档
+    assert "降一档" not in out.reason
+
+
+def test_switch_on_unproven_when_no_related_work_even_if_years_enough(monkeypatch):
+    """波 2 Task 4.5 ①：R==0 ⇒ 未证明（spec 保守版原意），总年限够也不给满足。
+
+    E00 只是让严格命中非空（挂点前提：通道只在检索找到对应证据时尝试）；
+    工作经历块不命中信号 ⇒ R=0 ⇒ 总年限够（7 年）也判未证明。
+    """
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req(text="3 年以上前端开发经验", signals=["视觉设计"], capability=None)
+    evs = [
+        _ev("E00", quote="熟悉视觉设计规范", source="专业技能"),
+        _ev("E01", quote="负责后端接口开发", role="主导",
+            quant="QPS 5000", start=2018, end=2024),
+    ]
+    out = judge_requirement(req, evs)
+    assert out.state == "简历未证明" and out.score is None
+    row = (out.search_trace or {}).get("year_verify")
+    assert row and row["took_over"] is True
+    assert row["union_years"] == 7 and row["related_years"] == 0
+    assert "达到要求的 3 年" in out.reason
+    assert "没有一段工作经历命中本条要求信号" in out.reason
+
+
 def test_switch_on_guard_falls_back_but_leaves_trace(monkeypatch):
     """缺时间数据 ⇒ 通道不接管，判定与现状逐位一致，只多一行 took_over=False。"""
     monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
@@ -457,3 +502,25 @@ def test_two_paths_same_conclusion_guard_case(monkeypatch):
     prow = (pure.search_trace or {}).get("year_verify")
     mrow = (model.search_trace or {}).get("year_verify")
     assert prow == mrow and prow["took_over"] is False
+
+
+def test_two_paths_same_conclusion_resume_level_union(monkeypatch):
+    """不变量（波 2 Task 4.5 ②）：候选集外的工作块计入 U 后，
+    两条路径的接管结论与轨迹行仍逐位一致。"""
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    evs = [
+        _ev("E01", quote="主导服务端订单系统开发", role="主导", start=2023, end=2026),
+        _ev("E02", quote="负责交易与库存模块开发", role="参与", start=2020, end=2023),
+    ]
+    payload = _model_payload()
+    pure = judge_requirement(
+        _req(text="五年以上服务端开发经验", signals=["服务端"], capability=None), evs)
+    req_b = _req(text="五年以上服务端开发经验", signals=["服务端"], capability=None)
+    model = judge_requirement_with_model(
+        req_b, build_candidates(req_b, evs), evs, _StubLLM(payload))
+    assert (pure.state, pure.score) == (model.state, model.score)
+    assert pure.reason == model.reason
+    prow = (pure.search_trace or {}).get("year_verify")
+    mrow = (model.search_trace or {}).get("year_verify")
+    assert prow == mrow and prow["took_over"] is True
+    assert prow["union_years"] == 7 and prow["related_years"] == 4

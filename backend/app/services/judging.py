@@ -345,12 +345,11 @@ def _write_year_trace(requirement: StructuredRequirement, row: Dict) -> None:
 
 def year_channel_attempt(
     requirement: StructuredRequirement,
-    candidate_matched: Sequence[MatchedEvidence],
+    evidences: Sequence[EvidenceBlock],
 ) -> Optional[Dict]:
     """年限验真通道的**统一接线** —— 两条判定路径共用这一份。
 
-    （波 2 Task 3 接纯计算路径；控制器补单后模型路径也走这里 ——
-    **禁止任何一条路径另写年限逻辑**：各写一份就会漂。）
+    （波 2 Task 3 接线；波 2 Task 4.5 按控制器裁决修正输入口径。）
 
     - 开关关 / 抽不出 N ⇒ None 且**不写轨迹**（与现状逐位一致）；
     - 抽得出 N ⇒ 无论接管与否都写 `search_trace["year_verify"]`
@@ -359,23 +358,25 @@ def year_channel_attempt(
       missing_points / cited_ev / year_verify_basis）；
     - 守卫退回（缺时间数据等）⇒ None，现状口径原样。
 
-    `candidate_matched` 传**候选集**（strict ∪ similar 的 MatchedEvidence 序列）：
-    纯计算路径传 `build_candidates(...).all`，模型路径传 `candidates.all`
-    —— 同一份要求与证据 ⇒ 两个构造点是同一个函数 ⇒ 同一份候选 ⇒
-    **同一个接管结论**（不变量，测试钉住）。
+    **输入口径（Task 4.5）**：`evidences` 是**简历级**证据全集（两个接线点
+    都拿得到它）—— U 的并集吃全部 `source=工作经历` 的块（候选集漏掉
+    qualifying 块会把真满足杀成部分，Task 4 实测 1 条假杀）；
+    「相关」判据 = 对每块直接做 `matcher_hit_signals` 信号命中测试
+    （与 `match_evidence`/模型路径同一个匹配函数，不许另写一份），
+    不再要求块在候选集里、也不再消费 `MatchedEvidence.hit_signals`。
     """
     if not settings.YEAR_VERIFY_ENABLED:
         return None
     text = requirement.text or ""
     if parse_min_years(text) is None:
         return None
-    blocks = [m.evidence for m in candidate_matched]
-    # 「该块命中了对齐标签的信号」—— 锚定表侧的相关判据。
-    # 相似召回的候选 `hit_signals` 恒为空，天然进不了「相关」。
-    related_flags = [bool(m.hit_signals) for m in candidate_matched]
+    blocks = list(evidences or [])
+    related_flags = [
+        bool(matcher_hit_signals(requirement, b)) for b in blocks
+    ]
 
-    verdict = verdict_from_years(
-        text, blocks, related_flags, role_of=lambda b: getattr(b, "role", None))
+    verdict = verdict_from_years(text, blocks, related_flags,
+                                 role_of=lambda b: getattr(b, "role", None))
     if verdict is not None:
         basis = verdict["year_verify_basis"]
         row = {
@@ -404,7 +405,8 @@ def _year_channel_outcome(
     """纯计算路径的年限通道判定结果。None = 通道不接管（现状口径原样）。
 
     触发与守卫在 `year_channel_attempt`（与模型路径共用）；这里只做：
-    组候选集、按裁决构造判定结果、补门槛三态。
+    按裁决构造判定结果、补门槛三态。U/R 的输入口径见该函数 docstring
+    （Task 4.5 起吃简历级证据全集，不再经候选集）。
     **挂点前提**（`judge_requirement` 里）：严格命中非空 —— 检索都没找到
     对应证据的要求，年限通道不许把它救成满足
     （PRD：「简历未证明 = 完成等价检索后仍无任何对应证据」）。
@@ -414,8 +416,7 @@ def _year_channel_outcome(
     `hit_signal_count` 与 `counting_basis` 等轨迹键与现状**同源**：
     通道接管只换「年限说了算」的那几个字段，不换观测口径。
     """
-    cands = build_candidates(requirement, evidences)
-    verdict = year_channel_attempt(requirement, cands.all)
+    verdict = year_channel_attempt(requirement, evidences)
     if verdict is None:
         return None
 

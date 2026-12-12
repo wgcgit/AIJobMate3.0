@@ -150,22 +150,20 @@ class TestVerdictSatisfied:
         v = _verdict("3 年以上经验", blocks, flags=[True])
         assert v["state"] == "满足" and v["score"] == 4
 
-    def test_related_zero_but_total_sufficient_still_satisfies(self):
-        """R==0 只在「总年限也不足」时才杀 —— 总年限够就按第 1 条判满足。"""
+    def test_unproven_when_nothing_related_even_if_total_sufficient(self):
+        """R==0 ⇒ 未证明，**总年限够也不救** —— spec 保守版「完全不沾 ⇒ 未证明」
+        对整个通道生效（波 2 Task 4.5 修正：旧版只在 U<N 时才杀，
+        实测放跑了 6 条跨域假满足）。"""
         blocks = [
             _ev(start=2018, end=2022, code="E05", role="参与"),
             _ev(source="专业技能", code="E06"),
         ]
         v = _verdict("3 年以上经验", blocks, flags=[False, True])
         assert v is not None
-        assert v["state"] == "满足"
-        assert v["year_verify_basis"]["related_years"] == 0
-
-    def test_role_falls_back_to_population_when_nothing_related(self):
-        blocks = [_ev(start=2018, end=2024, code="E07", role="主导")]
-        v = _verdict("3 年以上经验", blocks, flags=[False])
-        assert v["state"] == "满足"
-        assert v["score"] == 4                      # 人群里的主导照样算角色
+        assert v["state"] == "简历未证明"
+        assert v["score"] is None
+        assert "达到要求的 3 年" in v["reason"]      # 够年限这事照实说
+        assert "没有一段工作经历命中本条要求信号" in v["reason"]
 
 
 class TestVerdictPartialWithGap:
@@ -310,6 +308,28 @@ class TestVerdictRelatedFilter:
         assert v["cited_ev"] == []
         for banned in ("你不具备", "缺失该能力", "能力不足", "未达到要求", "不可投"):
             assert banned not in v["reason"]
+
+    def test_unproven_branch_table_is_self_consistent(self):
+        """分支表自洽钉（波 2 Task 4.5）：R 与 U 的五个格子互不重叠。
+
+        R==0 ⇒ 未证明（U 够不够都一样）；U≥N 时 R≥T 满足、0<R<T 降一档；
+        U<N 时 R≥T 部分/2、0<R<T 部分/1。同一批块换 N 扫过去：
+        U = 2016..2017 ∪ 2020..2024 = 7，R = 2016..2017 = 2。
+        """
+        blocks = [
+            _ev(start=2020, end=2024, code="E24a", role="参与"),
+            _ev(start=2016, end=2017, code="E24b", role="参与"),
+        ]
+        v3 = _verdict("3 年以上经验", blocks, flags=[False, True])
+        assert (v3["state"], v3["score"]) == ("满足", 3)          # T=2，R=2 到线不降
+        assert v3["year_verify_basis"]["downgraded"] is False
+        v5 = _verdict("5 年以上经验", blocks, flags=[False, True])
+        assert (v5["state"], v5["score"]) == ("部分满足", 2)       # U≥N，T=3，R=2<T ⇒ 降一档
+        assert v5["year_verify_basis"]["downgraded"] is True
+        v9 = _verdict("9 年以上经验", blocks, flags=[False, True])
+        assert (v9["state"], v9["score"]) == ("部分满足", 1)       # U=7<9，T=6，R=2<T
+        v0 = _verdict("9 年以上经验", blocks, flags=[False, False])
+        assert (v0["state"], v0["score"]) == ("简历未证明", None)  # R==0，U 够不够都杀
 
 
 # ---------------------------------------------------------------- related_union_years

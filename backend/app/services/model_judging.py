@@ -942,19 +942,21 @@ def judge_requirement_with_model(
     accepted, rejected, dropped = validate_citations(
         model, candidates.all, requirement)
 
-    # ---- 年限验真通道（波 2 Task 3 补单）----
+    # ---- 年限验真通道（波 2 Task 3 补单；Task 4.5 改简历级输入口径）----
     #
     # 与纯计算路径**同一份**接线（`judging.year_channel_attempt`）：
     # 同一开关（`YEAR_VERIFY_ENABLED`）、同一守卫、同一轨迹键
     # （`search_trace["year_verify"]`）、同一份 `verdict_from_years`
-    # ⇒ **同一份候选证据 ⇒ 两条路径给出同一个接管结论**（不变量，测试钉住）。
+    # ⇒ **同一份简历级证据 ⇒ 两条路径给出同一个接管结论**（不变量，测试钉住）。
+    # Task 4.5 起传**简历级证据全集**（不再传候选集）：U 吃全部工作经历块、
+    # 「相关」由 matcher 直测 —— 与纯计算路径同参同函数。
     # 挂点前提也与纯计算路径一致：严格命中为空 ⇒ 不尝试（两边都落「简历未证明」）。
     # 模型调用照常发生：证据校验与推理照旧留痕（轨迹）；
     # 接管时 state/score/reason/missing/引用 由年限裁决说了算
     # —— 口径 ③ 的同一逻辑再走一步：模型本就不决定分数，
     # 现在连「锚定表按信号蹭出来的档位」也让位给年限裁决，两条路径同权。
     year_verdict = (
-        year_channel_attempt(requirement, candidates.all)
+        year_channel_attempt(requirement, evidences)
         if candidates.strict else None
     )
 

@@ -217,10 +217,14 @@ def verdict_from_years(
     输入：
     - `requirement_text`：要求原文 —— N 由这里抽（行为规格第 1 条；
       `StructuredRequirement.count` 是出现次数不是 N，与本函数无关）。
-    - `candidate_blocks`：该要求的候选集（strict ∪ similar，行为规格第 2 条）
-      —— 鸭子类型，读 .source/.time_range/.ev_code/.role/.result_quant/.scale。
-    - `related_flags`：与候选集**一一对应**的布尔序列 ——
-      「该块命中了对齐标签的信号」（判定层传 `bool(MatchedEvidence.hit_signals)`）。
+    - `candidate_blocks`：该要求的**简历级证据集**（波 2 Task 4.5 起：
+      全部 `source=工作经历` 的块都进 U 的并集，不再限候选集 ——
+      候选集漏掉 qualifying 块会把真满足杀成部分，Task 4 实测 1 条假杀）。
+      鸭子类型，读 .source/.time_range/.ev_code/.role/.result_quant/.scale。
+    - `related_flags`：与 `candidate_blocks` **一一对应**的布尔序列 ——
+      「该块命中要求的（对齐）信号」。判定层传
+      `bool(matcher_hit_signals(requirement, block))` —— 与
+      `match_evidence`/模型路径同一个匹配函数，不许另写一份。
     - `role_of`：块 → 角色的取值函数（判定层传 `lambda b: b.role`）。
 
     返回 `None` = **通道不接管**（判定层走现状口径）；返回 dict 含
@@ -228,31 +232,33 @@ def verdict_from_years(
 
     **守卫（宁可少接管，不可瞎接管）**：
     - 抽不出 N ⇒ None（不是本通道的形状）；
-    - 候选集里没有工作经历块 ⇒ None；
+    - 证据里没有工作经历块 ⇒ None；
     - `missing_ratio > 0.5`（时间数据缺一半以上）⇒ None；
     - 相关块与全部工作块的最高角色都是**旁观** ⇒ None ——
       锚定表的满足行没有「旁观」（现行规则旁观永远落不了满足），
       本通道不发明第五档之外的新规则，退回现状。
 
-    **判定（行为规格第 4 条，逐条对上）**—— U=总年限，R=相关年限，
+    **判定（波 2 Task 4.5 分支表，spec §3 保守版原意：60% 相关过滤
+    作用于**整个通道**，包括总年限够的分支）**—— U=总年限，R=相关年限，
     T=ceil(0.6×N)：
-    - `U ≥ N` ⇒ 满足；其中 `0 < R < T` ⇒ 在总年限给出的档位上**降一档**
-      （分数 −1，状态跟着分数走：满足↔{3,4,5}、部分满足↔{1,2}，
-      与落库校验器同一配对）；
-    - `U < N` 且 `R == 0` ⇒ **简历未证明**（杀假满足的一档）；
-    - `U < N` 且 `R ≥ T`（相关年限占 N 的 ≥60%）⇒ 部分满足 s=2，reason 附差值；
-    - `U < N` 且 `0 < R < T` ⇒ 部分满足 s=1（部分满足那档上降一档），reason 附差值。
+
+    | 格子 | 裁决 |
+    |---|---|
+    | `R == 0`（U 够不够都一样） | **简历未证明** —— 完全不沾，年限够也不给满足 |
+    | `U ≥ N` 且 `R ≥ T` | 满足（主导+量化→5、主导→4、参与→3） |
+    | `U ≥ N` 且 `0 < R < T` | 在满足档上**降一档**（分数 −1，状态跟分数走） |
+    | `U < N` 且 `R ≥ T` | 部分满足 s=2，reason 附差值 |
+    | `U < N` 且 `0 < R < T` | 部分满足 s=1，reason 附差值与相关年限 |
 
     **分数（行为规格第 5 条，禁止新造数字）**—— 全部是锚定表现行数字：
     满足行的现行规则 = 主导+有量化→5、主导→4、参与→3
-    （角色取**相关块**里的最高角色，与 PRD「命中证据按 role 取最高者」一致；
-    相关块为空时退回工作块人群的最高角色 —— 引用的就是这群块）。
+    （角色取**相关块**里的最高角色，与 PRD「命中证据按 role 取最高者」一致）。
     ⚠️ s=5 只认 `result_quant`/`scale.value` 的**在场**，不做 rubric 规模比对
     —— 本函数的入参里没有 rubric，宁可少给一档也不新造口径。
 
     **reason（行为规格第 6 条）**—— 真依据 + ev_code：
     「简历工作经历合计（日历年覆盖）X 年」起步，满足写达标、
-    不足写差值、未证明写「没有命中本条要求信号的工作经历」，
+    不足写差值、未证明写年限事实 + 「没有命中本条要求信号的工作经历」，
     一律附所引用块的 ev_code（现行 `compose_reason` 是锚定表摘要，
     表达不了年限依据，故自拼 —— 文案不碰 PRD 禁词清单里的任何表述）。
     """
@@ -297,13 +303,35 @@ def verdict_from_years(
     }
     code_note = f"（依据：{'、'.join(codes)}）" if codes else ""
 
+    # ---- R==0 ⇒ 未证明（spec 保守版：完全不沾；总年限够也不给满足 ——
+    #      旧版只在 U<N 时杀，放跑了 6 条跨域假满足，Task 4.5 修正）
+    if r == 0:
+        basis["threshold"] = threshold
+        if u >= n:
+            reason = (
+                f"简历工作经历合计（日历年覆盖）{u} 年，达到要求的 {n} 年，"
+                f"但没有一段工作经历命中本条要求信号{code_note}"
+            )
+            missing = f"工作经历合计 {u} 年，但没有命中本条要求信号的工作经历"
+        else:
+            reason = (
+                f"简历工作经历合计（日历年覆盖）{u} 年，不足要求的 {n} 年，"
+                f"且没有命中本条要求信号的工作经历{code_note}"
+            )
+            missing = f"工作经历合计 {u} 年，不足 {n} 年"
+        return {
+            "state": "简历未证明", "score": None,
+            "reason": reason, "missing_points": missing,
+            "cited_ev": [], "year_verify_basis": basis,
+        }
+
     if u >= n:
-        # ---- 总年限足够 ⇒ 满足；相关年限弱（0 < R < T）⇒ 降一档
+        # ---- 总年限足够且沾边 ⇒ 满足；相关年限弱（0 < R < T）⇒ 降一档
         if role == "主导":
             score = 5 if _has_quant(related_work) else 4
         else:
             score = 3
-        downgraded = 0 < r < threshold
+        downgraded = r < threshold
         if downgraded:
             score -= 1
             basis["downgraded"] = True
@@ -323,23 +351,8 @@ def verdict_from_years(
             "year_verify_basis": basis,
         }
 
-    # ---- 总年限不足（U < N）
+    # ---- 总年限不足（U < N，此时 R > 0）
     diff = n - u
-    if r == 0:
-        # 完全不沾 ⇒ 杀假满足 —— 判「简历未证明」，但 reason 说真话：
-        # 不是「没找到相关描述」（工作经历明明找到了），
-        # 是「年限不足且没有一条工作经历命中本条要求」。
-        basis["threshold"] = threshold
-        return {
-            "state": "简历未证明", "score": None,
-            "reason": (
-                f"简历工作经历合计（日历年覆盖）{u} 年，不足要求的 {n} 年，"
-                f"且没有命中本条要求信号的工作经历{code_note}"
-            ),
-            "missing_points": f"工作经历合计 {u} 年，不足 {n} 年",
-            "cited_ev": [],
-            "year_verify_basis": basis,
-        }
     if r >= threshold:
         state, score = "部分满足", 2
         reason = (
