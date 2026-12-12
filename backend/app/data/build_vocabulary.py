@@ -423,6 +423,53 @@ def derive_all_signals(
     return kept, over_general
 
 
+# ---------------------------------------------------------------- 信号覆盖层
+
+DEFAULT_OVERRIDES_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "tag_signal_overrides.json")
+
+
+def load_signal_overrides(path: str) -> Dict[str, List[str]]:
+    """读覆盖文件；文件不存在 ⇒ 空覆盖（不报错，方便第一次跑）。"""
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f)
+    out: Dict[str, List[str]] = {}
+    for name, sigs in raw.items():
+        cleaned: List[str] = []
+        for s in sigs:
+            s = (s or "").strip()
+            if s and s not in cleaned:
+                cleaned.append(s)
+        if cleaned:
+            out[name] = cleaned
+    return out
+
+
+def apply_signal_overrides(
+    signals_by_id: Dict[str, List[str]],
+    rows: List[Dict],
+    overrides: Dict[str, List[str]],
+) -> Tuple[Dict[str, List[str]], List[str]]:
+    """按**标签标准名**整体替换派生信号；名字对不上的进 unknown 列表（不崩）。"""
+    name_to_id = {r["name"]: r["id"] for r in rows}
+    unknown: List[str] = []
+    for name, sigs in overrides.items():
+        tid = name_to_id.get(name)
+        if tid is None:
+            unknown.append(name)
+            continue
+        cleaned: List[str] = []
+        for s in sigs:
+            s = (s or "").strip()
+            if s and s not in cleaned:
+                cleaned.append(s)
+        if cleaned:
+            signals_by_id[tid] = cleaned
+    return signals_by_id, unknown
+
+
 # ---------------------------------------------------------------- 输出
 
 
@@ -576,6 +623,15 @@ def main() -> None:
     print(f"  剔掉的信号持有数   : {sum(len(v) for v in over_general.values())} 处")
     for sig, ids in sorted(over_general.items(), key=lambda kv: -len(kv[1]))[:15]:
         print(f"    {sig:<14} ×{len(ids)}")
+
+    overrides = load_signal_overrides(DEFAULT_OVERRIDES_PATH)
+    signals_by_id, unknown_overrides = apply_signal_overrides(
+        signals_by_id, rows, overrides)
+    if overrides:
+        print(f"\n=== 信号覆盖层 ===")
+        print(f"  覆盖标签数: {len(overrides) - len(unknown_overrides)}")
+        for name in unknown_overrides:
+            print(f"  ⚠️ 覆盖文件里的标签名在词表里找不到（没生效）: {name}")
 
     os.makedirs(args.out_dir, exist_ok=True)
 
