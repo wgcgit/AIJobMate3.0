@@ -1,38 +1,26 @@
-"""波 2 Task 4 翻转审计 —— 年限验真通道（开）vs 备份基线（关）。
+"""波 2 Task 6 翻转审计 —— 规则侧三小项（排序/名称核心词/同义词）vs 上一状态。
 
-## 干什么 ✓ ✓
+## 与 Task 4 版的差别
 
-对照两份探针产物（旧 = 备份目录，新 = 跑完真探针后的权威产物），
-对 1215 条要求逐条比对 `(state, score, tag_id)`，翻转的分成三类：
+Task 6 的翻转全部由**对齐层**驱动（检索排序键 / 名称核心词 / 同义词表），
+不需要重放判定链：状态/分数/锚定在两份探针产物的 reqs JSON 里都有，
+判「真杀假 / 真证假杀」的全部材料 = **每条证据原文 × 旧/新锚标签的信号集**
+（`contains_signal` 机械命中 + 人工读原文）。
 
-- **upgrade** —— 档位上调（满足/5 > 满足/4 > 满足/3 > 部分/2 > 部分/1 > 未证明）；
-- **downgrade** —— 档位下调；
-- **挂靠变化** —— 状态/分数没动、挂靠标签变了（年限通道不碰对齐，预期 0，
-  非 0 说明有别的东西在动，必须查）。
+⇒ 本脚本：对照两份产物 → 分类 upgrade / downgrade / 挂靠变化 →
+  对每条翻转补齐「旧锚信号 / 新锚信号 对每条证据的机械命中」清单，
+  含 ev_code、证据原文摘录（供逐条对照简历）。
+  **零模型、零判定重放、只读**；产物落 `--out`（探针纪律：不进仓库）。
 
-## 真杀假深查 ✓ ✓（零模型）
-
-年限通道改的是「N 年以上」类要求的判定，翻转要不要采纳取决于
-**每条 downgrade 是否「真杀假」**（简历年限真的不够才降）、每条 upgrade 依据是否真成立。
-探针产物没带年限轨迹 ⇒ 本脚本对**翻转涉及的组**做一次重放（走 `model_input_cache`
-+ `PER_ITEM_MODEL_JUDGING=False` ⇒ **零模型调用**）：
-
-1. 开关**关**重放 ⇒ 与旧产物逐位比对（对照本 → 必须 0 偏差，否则打印 ⚠️）；
-2. 开关**开**重放 ⇒ 与新产物逐位比对（重放忠实性 → 必须 0 偏差）；
-   然后为每条翻转取：`search_trace["year_verify"]` 轨迹行、
-   候选集里的工作经历块（ev_code / 起止年 / 角色 / 原文摘录 / 命中信号）、
-   新 reason 与引用、简历文件路径 —— 供人工逐条核简历原文。
-
-## 用法 ✓ ✓
+## 用法
 
 ```bash
 cd backend
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/flip_audit_wave2.py \
-    --old /d/tmp/aijm_caliber_b4_backup --out /d/tmp/wave2_flip_t1.json
+    --old /d/tmp/aijm_caliber_b6a_backup --out /d/tmp/wave2_flip_t6a.json
 ```
 
 `--new` 缺省 = `%TEMP%/aijm_caliber`（真探针的权威产物）。
-**不写库、不改任何基线**；产物 JSON 落 `--out` 指定路径（探针纪律：不进仓库）。
 """
 from __future__ import annotations
 
@@ -42,34 +30,29 @@ import os
 import sys
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app.core.config import settings  # noqa: E402
 from app.db.database import SessionLocal  # noqa: E402
-from app.services import analysis as analysis_mod  # noqa: E402
-from app.services.judging import matcher_hit_signals  # noqa: E402
-from app.services.llm import LLMClient  # noqa: E402
-from app.services.input_cache import load_jd_requirements, load_resume_evidences  # noqa: E402
-from app.services.structuring import jd_hash  # noqa: E402
 from app.services.analysis import resume_hash  # noqa: E402
+from app.services.input_cache import load_resume_evidences  # noqa: E402
+from app.services.vocabulary import normalize_for_match, signal_matches  # noqa: E402
 from app.services.vocabulary_loader import load_index  # noqa: E402
-from app.services.year_verify import parse_min_years  # noqa: E402
 
 #: 档位序 —— 只用于分类 upgrade/downgrade，不参与任何判定。
-_RANK: Dict[str, Dict[Optional[int], float]] = {
+_RANK: Dict[str, Dict[Any, float]] = {
     "满足": {5: 5.0, 4: 4.0, 3: 3.0},
     "部分满足": {2: 2.0, 1: 1.0},
     "简历未证明": {None: 0.0},
 }
 
 
-def _rank(state: str, score: Optional[int]) -> float:
+def _rank(state: str, score) -> float:
     tab = _RANK.get(state)
     if tab is None:
-        return -1.0  # 未知状态 ⇒ 调用方按「其他」处理
-    return tab.get(score, 2.5)  # 状态对、分数怪 ⇒ 落中间并标出
+        return -1.0
+    return tab.get(score, 2.5)
 
 
 def _load(path: Path):
@@ -80,46 +63,35 @@ def _key_rows(reqs: List[Dict[str, Any]]):
     return {(r["组"], r["req_code"]): r for r in reqs}
 
 
-def _resolve(manifest_dir: Path, path: str) -> str:
-    p = Path(path)
-    if p.is_absolute():
-        return str(p)
-    return str((manifest_dir / p).resolve())
+def _signals_of(index, tag_id) -> List[str]:
+    """对齐层回填给要求的**全量信号集**（signals + 标准名 + 同义词）。
 
-
-def _replay_group(jd_text: str, cv_text: str, index,
-                  year_verify_on: bool) -> List[Any]:
-    """按探针同款输入重放一个组的判定链 ⇒ `result.judgements`。
-
-    开关经参数临时拨动（进程本地 settings 单例），跑完恢复，
-    不污染同进程后续重放。
+    与 `alignment._signals_of` 同构 —— 判定层就按这个集合数命中。
     """
-    s = SessionLocal()
-    try:
-        reqs = load_jd_requirements(s, jd_hash(jd_text))
-        evs = load_resume_evidences(s, resume_hash(cv_text))
-    finally:
-        s.close()
-    old_switch = settings.YEAR_VERIFY_ENABLED
-    settings.YEAR_VERIFY_ENABLED = year_verify_on
-    try:
-        result = analysis_mod.run_analysis(
-            jd_text=jd_text, resume_text=cv_text, llm=LLMClient(),
-            index=index, alpha=0.0,
-            band_thresholds={"优秀": 80, "良好": 60, "一般": 40},
-            band_enabled=True, stability_enabled=False,
-            stored_requirements=reqs, stored_evidences=evs,
-        )
-    finally:
-        settings.YEAR_VERIFY_ENABLED = old_switch
-    return reqs, evs, result
+    entry = index.by_id.get(tag_id)
+    if entry is None:
+        return []
+    out: List[str] = []
+    for s in list(entry.required_signals) + [entry.name] + list(entry.synonyms):
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
+def _hits(evidence: str, signals: List[str]) -> List[str]:
+    """与判定层 `hit_signals(evidence_haystack(ev), signals)` 同口径。
+
+    `signal_matches` 含词项级匹配（信号 ⊃ 查询词项也算命中），
+    只做整串 contains 会漏掉「证据含『可视化』、信号是『可视化分析』」这类命中。
+    """
+    hay = normalize_for_match(evidence or "")
+    if not hay:
+        return []
+    return [s for s in signals if s and signal_matches(hay, normalize_for_match(s))]
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="波2 Task4 年限通道翻转审计（零模型）")
-    here = os.path.dirname(os.path.abspath(__file__))
-    manifest_path = os.path.join(here, "samples", "manifest_anchor50.json")
-    ap.add_argument("--manifest", default=manifest_path)
+    ap = argparse.ArgumentParser(description="波2 Task6 规则侧翻转审计（零模型只读）")
     ap.add_argument("--old", required=True, help="备份基线目录（探针产物四件套）")
     ap.add_argument("--new", default=os.path.join(
         tempfile.gettempdir(), "aijm_caliber"), help="新产物目录（缺省 %TEMP%/aijm_caliber）")
@@ -150,7 +122,8 @@ def main() -> int:
                 tag_changed += 1
                 flips.append({
                     "类别": "挂靠变化", "组": k[0], "req": k[1],
-                    "text": o["text"], "旧": f"{pair_o[0]}/{pair_o[1]}@{o['tag_id']}",
+                    "text": o["text"],
+                    "旧": f"{pair_o[0]}/{pair_o[1]}@{o['tag_id']}",
                     "新": f"{pair_n[0]}/{pair_n[1]}@{n['tag_id']}",
                 })
             continue
@@ -173,95 +146,90 @@ def main() -> int:
     for c, m in cnt.most_common():
         print(f"  {c}: {m}")
 
-    # ---- 深查：翻转涉及的组重放（零模型）----
-    manifest = _load(Path(args.manifest))
-    manifest_dir = Path(args.manifest).resolve().parent
-    by_name = {item["name"]: item for item in manifest["inputs"]}
-    groups = sorted({f["组"] for f in flips})
+    # ---- 深查：证据 × 新旧锚信号（零模型、零重放）----
     db = SessionLocal()
     try:
         index = load_index(db, with_vectors=False)
     finally:
         db.close()
 
+    # 证据块按组定位：组名 ↔ manifest 条目一一对应，
+    # evidences 由 input_cache 按 resume 文本 hash 取（与探针同一份缓存）。
+    manifest_path = Path(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "samples", "manifest_anchor50.json"))
+    manifest = _load(manifest_path)
+    mdir = manifest_path.parent
+    by_name = {item["name"]: item for item in manifest["inputs"]}
+
+    def _resolve(p: str) -> str:
+        pp = Path(p)
+        return str(pp) if pp.is_absolute() else str((mdir / pp).resolve())
+
     deep: Dict[str, Dict[str, Any]] = {}
-    replay_bad = 0
-    # ⚠️ 与探针同款：纯计算路径 ⇒ 零模型调用（不设这个 run_analysis 会走模型）
-    settings.PER_ITEM_MODEL_JUDGING = False
-    for gi, g in enumerate(groups, 1):
+    ev_cache: Dict[str, List[Dict[str, Any]]] = {}
+    for f in flips:
+        g, rc = f["组"], f["req"]
         item = by_name.get(g)
+        row = dict(f)
+        o = old_rows[(g, rc)]
+        n = new_rows[(g, rc)]
+        old_sigs = _signals_of(index, o.get("tag_id"))
+        new_sigs = _signals_of(index, n.get("tag_id"))
+        row["旧锚"] = {
+            "tag_id": o.get("tag_id"), "tag_name": o.get("tag_name"),
+            "方式": o.get("挂靠方式"), "依据": o.get("挂靠依据"),
+            "signals": old_sigs,
+        }
+        row["新锚"] = {
+            "tag_id": n.get("tag_id"), "tag_name": n.get("tag_name"),
+            "方式": n.get("挂靠方式"), "依据": n.get("挂靠依据"),
+            "signals": new_sigs,
+        }
+        # 证据块：走与探针同款的 input_cache
         if item is None:
-            print(f"⚠️ 组 {g} 不在 manifest 里，跳过重放")
-            continue
-        jd_text = Path(_resolve(manifest_dir, item["jd"])).read_text(encoding="utf-8")
-        cv_text = Path(_resolve(manifest_dir, item["resume"])).read_text(encoding="utf-8")
-        resume_path = _resolve(manifest_dir, item["resume"])
-
-        reqs0, _evs0, res0 = _replay_group(jd_text, cv_text, index, False)
-        off_pairs = {j.req_code: (j.state, j.score) for j in res0.judgements}
-        old_pairs = {rc: (r["state"], r["score"])
-                     for (gg, rc), r in old_rows.items() if gg == g}
-        off_diff = [rc for rc in old_pairs
-                    if rc in off_pairs and off_pairs[rc] != old_pairs[rc]]
-        if off_diff:
-            replay_bad += 1
-            print(f"⚠️ [{g}] 开关关重放 vs 旧产物偏差 {len(off_diff)} 条: {off_diff[:8]}")
-
-        reqs1, evs1, res1 = _replay_group(jd_text, cv_text, index, True)
-        on_pairs = {j.req_code: (j.state, j.score) for j in res1.judgements}
-        new_pairs = {rc: (r["state"], r["score"])
-                     for (gg, rc), r in new_rows.items() if gg == g}
-        on_diff = [rc for rc in new_pairs
-                   if rc in on_pairs and on_pairs[rc] != new_pairs[rc]]
-        if on_diff:
-            replay_bad += 1
-            print(f"⚠️ [{g}] 开关开重放 vs 新产物偏差 {len(on_diff)} 条: {on_diff[:8]}")
-
-        jmap = {j.req_code: j for j in res1.judgements}
-        rmap = {r.req_code: r for r in reqs1}
-        for f in flips:
-            if f["组"] != g:
-                continue
-            rc = f["req"]
-            j = jmap.get(rc)
-            row: Dict[str, Any] = dict(f)
-            row["重放偏差"] = bool(
-                (rc in off_diff) or (rc in on_diff))
-            if j is not None:
-                yv = (j.search_trace or {}).get("year_verify")
-                row["year_verify"] = yv
-                row["新reason"] = j.reason
-                row["新missing"] = j.missing
-                row["新cited_ev"] = j.cited_ev
-                req_obj = rmap.get(rc)
-                n = parse_min_years(req_obj.text or "") if req_obj is not None else None
-                row["n_抽取"] = n
-                if req_obj is not None:
-                    # 波 2 Task 4.5 起通道吃**简历级**工作块，R 由 matcher 直测
-                    # —— 审计清单随之改为简历级（不再取候选集）。
-                    row["工作经历块"] = [
-                        {
-                            "ev_code": ev.ev_code,
-                            "起止": [((ev.time_range or {}).get("start_year")),
-                                    ((ev.time_range or {}).get("end_year"))],
-                            "role": ev.role,
-                            "命中信号数": len(matcher_hit_signals(req_obj, ev)),
-                            "原文": (ev.raw_quote or "")[:160],
-                        }
-                        for ev in evs1
-                        if (getattr(ev, "source", "") or "") == "工作经历"
-                    ]
-            row["简历文件"] = resume_path
-            deep[f"{g}|{rc}"] = row
-        print(f"[{gi}/{len(groups)}] {g} 重放完（关偏差 {len(off_diff)} / 开偏差 {len(on_diff)}）",
-              flush=True)
+            row["证据"] = []
+            row["备注"] = "组不在 manifest 里，证据没法定位"
+        else:
+            cache_key = (g, "resume")
+            if cache_key not in ev_cache:
+                cv_text = Path(_resolve(item["resume"])).read_text(encoding="utf-8")
+                s = SessionLocal()
+                try:
+                    evs = load_resume_evidences(s, resume_hash(cv_text))
+                finally:
+                    s.close()
+                ev_cache[cache_key] = [
+                    {
+                        "ev_code": ev.ev_code,
+                        "source": getattr(ev, "source", "") or "",
+                        # 与判定层 `evidence_haystack` 同一口径：原文+动作+技术
+                        "原文": " ".join(filter(None, [
+                            getattr(ev, "raw_quote", "") or "",
+                            getattr(ev, "action", "") or "",
+                            getattr(ev, "tech", "") or "",
+                        ]))[:200],
+                    }
+                    for ev in evs
+                ]
+            ev_rows = []
+            for ev in ev_cache[cache_key]:
+                ho = _hits(ev["原文"], old_sigs)
+                hn = _hits(ev["原文"], new_sigs)
+                if ho or hn:
+                    ev_rows.append({**ev, "旧锚命中": ho, "新锚命中": hn})
+            row["证据（新旧锚有命中的）"] = ev_rows
+            row["证据命中数"] = {
+                "旧锚有命中的证据块": len({e["ev_code"] for e in ev_rows if e["旧锚命中"]}),
+                "新锚有命中的证据块": len({e["ev_code"] for e in ev_rows if e["新锚命中"]}),
+            }
+        deep[f"{g}|{rc}"] = row
 
     out = {
         "old_dir": str(old_dir), "new_dir": str(new_dir),
         "翻转总数": len(flips),
         "分类": dict(cnt),
         "挂靠标签单变": tag_changed,
-        "重放偏差组数": replay_bad,
         "flips": flips,
         "深查": deep,
     }
