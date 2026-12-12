@@ -1,148 +1,66 @@
-# Task 1 报告：抽出锚定表，命中信号改并集口径
+# Task 1 报告：信号覆盖层（overrides 机制）
 
-**Status:** DONE_WITH_CONCERNS（实现完成，300 条测试全绿；有 1 处对 brief 的偏离，详见「与 brief 的偏离」）
+**Status: DONE_WITH_CONCERNS**（实现完成，全绿；一处必要偏离 brief 实现片段，见「偏离说明」）
+**Commit: `51e0990` feat(词表): 信号覆盖层——按标签名整体替换派生信号（波1 Task1）**
 
----
+## Files Changed
 
-## 一、实现内容
+- 新建 `backend/tests/test_vocab_signal_overrides.py` — 4 个用例（逐字照抄 brief）
+- 修改 `backend/app/data/build_vocabulary.py` — `derive_all_signals` 之后新增 `DEFAULT_OVERRIDES_PATH` / `load_signal_overrides` / `apply_signal_overrides`；`main()` 里接在泛用信号清理块之后、写 SQL 之前
+- 新建 `backend/app/data/tag_signal_overrides.json` — 内容 `{}`
 
-### 1. 新建 `backend/app/services/anchors.py`
+## TDD Evidence
 
-把原先内联在 `judging.py` 里的锚定表计算整体搬出来，成为**唯一一份**锚定表实现：
-
-- `ROLE_RANK` / `DEFAULT_ANCHOR_ORDER` —— 常量迁走
-- `AcceptedEvidence` —— 带 `hit_signals` 的证据容器，`signal_count` 是**这条证据**命中的信号数
-- `AnchorFacts` —— 锚定表的全部输入（命中信号、角色、时效、量化、规模）
-- `select_best(accepted, anchor_order=None)` —— 按锚点顺序挑最优证据
-- `compute_anchors(requirement, accepted, role)` —— 算锚点事实
-- `apply_anchor_table(facts, required_signals_hit=2)` —— 落 (state, score)
-- `scale_meets(requirement, evidences)` —— 从 `judging._scale_meets` 迁来
-
-### 2. 修改 `backend/app/services/judging.py`
-
-- `DEFAULT_ANCHOR_ORDER` 的定义删掉，改为 `from app.services.anchors import DEFAULT_ANCHOR_ORDER`。
-  **保留这条 import**，`app/services/stability.py` 仍然从 `app.services.judging` 导入它，导入路径不变，`stability.py` 一行未改（已实测 `stability` 与 `judging` 拿到的是同一个 tuple）。
-- `judge_requirement` 重写：内联的排序/统计/落档逻辑全部换成 `select_best` → `compute_anchors` → `apply_anchor_table` 三步；「简历未证明」分支抽成 `_unproven_outcome`。
-- `_build_reason` 签名精简为 `(state, score, role, hit_count)` —— 删掉 `best` / `has_quant` / `scale_ok` 三个**在函数体里根本没被用到**的参数。
-- 新增 `compose_reason(state, score, role, hit_count, model_reasoning="", rejected_count=0)` —— 公开函数，纯计算路径与（将来的）模型路径共用；模型路径把 `model_reasoning` 拼在锚定表摘要前面。
-- `_build_missing` → **`build_missing`**（公开）。跨模块 import 一个下划线开头的私有名不合适，且 linter 会报。
-- `_scale_meets` 删除（迁到 `anchors.scale_meets`）；**`_scale_meets_any` 保留**（`judge_gate` 在用）。
-
-### 3. 修改 `backend/tests/test_judging.py`
-
-在 `class TestMatching` 之后加 `class TestUnionSignalCount`，两条回归断言把并集口径钉死。
-
-### 4. 新建 `backend/tests/test_anchors.py`
-
-18 条，逐档锁住锚定表：`TestUnionSignalCount`（3）+ `TestApplyAnchorTable`（12）+ `TestSelectBest`（3）。
-
----
-
-## 二、口径变更：并集 vs 最大值
-
-`hit_signal_count` 从「各证据命中数的**最大值**」改成「所有被采纳证据命中信号的**并集大小**」。
-
-理由：一条证据命中信号 A、另一条命中信号 B，这是「命中了 **2** 项信号」。取最大值会算成 1，把满足判成部分满足 —— 白扣一档。
-
-实现位置：`anchors.compute_anchors` 里逐条 `accepted` 收集 `hit_signals`，去重保序。
-
-**兼容性核实**：现有断言里只有 `test_cited_ev_capped_at_five` 用了多条证据（8 条同 quote，每条命中 Java + Spring = 2 项），最大口径与并集口径都算 2，**不改动任何既有断言**。所以补了两条专门的回归断言。
-
----
-
-## 三、测试与 TDD 证据
-
-### RED（实现前）
+**RED**（实现前）:
 
 ```
-$ cd backend && .venv/Scripts/python.exe -m pytest tests/test_anchors.py -q
-tests\test_anchors.py:17: in <module>
-    from app.services.anchors import (  # noqa: E402
-E   ModuleNotFoundError: No module named 'app.services.anchors'
-1 error in 2.08s
+$ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/test_vocab_signal_overrides.py -q
+ImportError: cannot import name 'apply_signal_overrides' from 'app.data.build_vocabulary'
+1 error in 0.64s
 ```
 
-**为什么这个失败是预期的**：测试文件先写好，`anchors.py` 还不存在，导入必然失败 —— 这正是「模块尚未创建」的正确红灯。
+与 brief Step 2 预期的失败完全一致。
 
-### GREEN（实现后）
-
-```
-$ cd backend && .venv/Scripts/python.exe -m pytest tests/test_anchors.py -q
-..................                                                       [100%]
-18 passed, 1 warning in 12.16s
-```
+**GREEN**（实现后，focused）:
 
 ```
-$ cd backend && .venv/Scripts/python.exe -m pytest tests/test_judging.py tests/test_anchors.py -q
-........................................................                 [100%]
-56 passed, 1 warning in 21.05s
+$ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest tests/test_vocab_signal_overrides.py -q
+....   [100%]
+4 passed in 0.14s
 ```
 
-### 全量
+**全量**:
 
 ```
-$ cd backend && .venv/Scripts/python.exe -m pytest tests/ -q
-300 passed, 1 warning in 28.46s
+$ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe -m pytest -q
+824 passed, 6 warnings in 14.97s
 ```
 
-**300 = 基线 280 + test_anchors.py 18 条 + test_judging.py 2 条**，与 brief 预期一致。
+零失败，基线持平（DB 依赖的 test_fill_embeddings 用例在套件里，均过）。唯一的 warning 是环境自带的 `pytest_asyncio` 弃用提示，非本次引入。
 
-测试输出干净：唯一的 warning 是环境自带的 `pytest_asyncio` 弃用提示与 `pydantic` 的 `PydanticDeprecatedSince20`，改动前后完全相同，不是本次引入的。
+## 前置确认（brief Step 1 要求的核对）
 
----
+- `backend/app/models/tag.py:12-27`：字段为 `standard_name` / `tag_desc` / `required_signals`（JSON 数组）/ `negative_signals` / `family_id` / `canonical_id`，与覆盖层「按标签标准名整体替换 required_signals」的语义对得上。
+- `build_vocabulary.py` 的行 dict 键是 `id` / `name` / `desc`（`clean_rows` 分配确定 id），与测试 `_rows()` 的假行一致。
+- `typing` 的 `Dict` / `List` / `Tuple` 已在既有 import 块（第 28 行），未加新 import。
 
-## 四、与 brief 的偏离（一处，已核实是 brief 自身的矛盾）
+## 偏离说明（唯一一处，必要）
 
-**brief 的 Step 7 断言 `assert out.score == 5` 与 brief 自己的五档锚定表冲突。**
+**Brief 里 `apply_signal_overrides` 的实现片段只写 `signals_by_id[tid] = list(sigs)`，没有清洗；但 brief 自己的测试 3（`test_override_signals_are_cleaned`：输入 `["Python", "", "Python", "  "]` 断言输出 `["Python"]`，注释明写「去空、去重、strip」）要求在 `apply_signal_overrides` 里清洗。** 逐字照抄片段则测试 3 必挂，Step 4 的「4 passed」无法达成——brief 自身矛盾，测试是规格，实现向测试对齐。
 
-brief 的 `apply_anchor_table` 写得很清楚：
+做法：在 `apply_signal_overrides` 里内联了与 `load_signal_overrides` 相同的清洗循环（strip、`s or ""` 兜底、保序去重、清完为空则不替换该标签）；`load_signal_overrides` 保持逐字未动。真实流程里 `load_signal_overrides` 已先把清洗后为空的条目丢掉，所以 `if cleaned:` 这道闸在真实路径不触发，只在直接调用（如测试 3）时兜底。
 
-> | 5 | 主导 + 命中≥2 + 近3年 + **有量化或规模达标** |
+## Self-Review
 
-而 brief 给的 fixture 里两条证据都没有 `result_quant`，`rubric` 也是空的（无 `min_scale`），`scale` 也是 `None` —— 三个通向 s=5 的条件一个都不满足。实测结果是 `("满足", 4)`：
+- **完整性**：4 个用例全在；`main()` 接入（`derive_all_signals` 之后、`os.makedirs`/写 SQL 之前）；空覆盖 JSON 已建。✓
+- **命名/接口**：`apply_signal_overrides` / `load_signal_overrides` / `DEFAULT_OVERRIDES_PATH` 与 brief Interfaces 一字不差，返回 `(覆盖后的 dict, unknown 列表)`，后续 Task 可依赖。✓
+- **纪律**：没多建任何东西（无 CLI 参数、无 schema 校验、无多余日志）。✓
+- **测试质量**：4 例分别覆盖「整体替换且未覆盖项不动」「未知名进 unknown 且不生效」「清洗」「文件读写往返」，全是真实行为断言。✓
+- **接线有效性**：`apply_signal_overrides` 原地改 `signals_by_id`，`main()` 后续 `build_vocabulary_sql(rows, signals_by_id)` 自然拿到覆盖后的信号——brief 的接线片段在这一点上自洽。✓
+- **Git 纪律**：显式路径 stage（只 3 个文件）；提交前 secret-grep 无输出（exit 1）；工作树里 `.superpowers/` 与 `exp/` 的他人改动未被卷入；`.env` 未读未碰。✓
 
-```
-$ .venv/Scripts/python.exe -c "...judge_requirement(req,[a,b])..."
-count 2 state 满足 score 4
-```
+## 给后续 Task 的备注
 
-s=4 才是符合 brief 自己那张表的结果（主导 + 命中 2 项 + 近 3 年，但无量化/规模不达标）。
-
-**处理方式**：没有把断言改成 4（那会削弱断言强度），而是**给 fixture 补上 `quant`** —— 让证据真正满足 brief 表格里的 s=5 条件。这样断言 `score == 5` 保持原样、逐字未改，且测试真正验证的是「并集口径把命中数从 1 提到 2，从而满足/5 分」这条主线。docstring 里补了一行说明为什么带量化。
-
-**没有为了迁就实现去改任何一条既有断言** —— `test_judging.py` 原有 38 条断言全部未动。
-
----
-
-## 五、变更文件
-
-| 文件 | 类型 | 说明 |
-|---|---|---|
-| `backend/app/services/anchors.py` | 新建 | 五档锚定表的唯一实现（~250 行） |
-| `backend/tests/test_anchors.py` | 新建 | 18 条锚定表断言 |
-| `backend/app/services/judging.py` | 修改 | `DEFAULT_ANCHOR_ORDER` 迁走、`judge_requirement` 重写、`_scale_meets` 迁走、`_build_reason` 精简、新增 `compose_reason`、`_build_missing` → `build_missing` |
-| `backend/tests/test_judging.py` | 修改 | 新增 `TestUnionSignalCount`（2 条） |
-
-**提交**：`a03637d refactor(判定): 抽出五档锚定表，命中信号数改并集口径`（commit message 用 brief 给的原文）
-
-仓库里还有一批与本任务无关的改动（`.gitignore`、`frontend/e2e/`、`backend/exp/` 等，是别的任务留下的），**没有**被 add 进这次提交。
-
----
-
-## 六、自查发现（已修）
-
-1. **`_numeric_values` 被误删** —— 第一次改 `judging.py` 时，删除 `_scale_meets` 的 Edit 把相邻的 `_NUM` / `_numeric_values` 一起吞了（`_scale_meets_any` 还在用它）。自查 diff 时发现，已补回。
-2. **`anchors.py` 的 `ROLE_RANK` 标注了 `Dict[str, int]`** —— brief 的代码块里没标，但 brief 的 Interfaces 段标了。`Dict` import 只有在有标注时才用得上，不标就是 unused import。按 Interfaces 段标注。
-3. **`judging.py` 模块 docstring 里那张五档表**保留（它是判定的规范说明），但加了一句指向 `anchors.py` 的说明 —— 避免读者以为实现还在这个文件里。
-4. **`DEFAULT_ANCHOR_ORDER` 的 re-export** 加了 `# noqa: F401` 注释说明用途。
-
----
-
-## 七、遗留关注点
-
-1. **`_unproven_outcome` 带了 `search_trace`** —— brief 明确要求（「简历未证明」恰恰是用户最需要看轨迹的状态）。commit message 里也写了这条「顺手修掉」。已核实 `test_prd_acceptance.py` 的检索轨迹断言仍然通过。
-2. **`stability.py` 未改** —— 它从 `app.services.judging` 导入 `DEFAULT_ANCHOR_ORDER`，靠 re-export 保持路径不变。等 Task 4–7 的模型路径落地后，`stability.py` 可能需要改成直接从 `anchors` 导入（更直白），但那不在本任务范围内。
-3. **`compose_reason` 的 `rejected_count` 分支目前无调用方** —— 纯计算路径走不到（无证据时直接 `_unproven_outcome`）。它是给 Task 4–7 的模型路径预留的接口，按 brief 实现，未擅自简化。
-4. **`anchors.py` 从 `app.services.evidence` / `app.services.structuring` import** —— 两者都只用到类型标注，没有循环导入风险（`evidence` 不 import `anchors`）。
-
-**没有遗留的已知缺陷。**
+- 覆盖文件键是**标签标准名**；`main()` 真实跑时行 id 是 int，测试用 str id——`apply_signal_overrides` 对键类型无假设，两条路都通。
+- 清洗后为空的覆盖条目会被静默丢弃（`load_signal_overrides` 与 `apply_signal_overrides` 行为一致），即「想把某标签信号清成空数组」目前做不到——若波 1 后续 Task 有此需求，需另行约定。
+- 本文件原先是旧计划（锚定表重构，commit `a03637d`）的 Task 1 报告，已按新计划的指示覆盖。

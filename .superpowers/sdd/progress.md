@@ -1480,3 +1480,50 @@ PRD §性能与成本：「若模型调用次数超预算，按以下阶梯降�
 ⇒ ⇒ **向量表补满之后，门槛 2 的数一点没变、基线一点没动** ✓ ✓
 ⇒ ⇒ 再次印证：**生产不读向量** ⇒ 补表只是把数据备好，**不改变任何判定** ✓ ✓
 ⇒ ⇒ ⚠️ **这正是「补表安全」的最强证据** ✓ ✓（不是推理，是同口径重测）✓ ✓。
+波1 SDD 执行账本（基线 74732d8）
+Task 1: complete (commits 74732d8..51e0990, review clean)
+  Minor 备忘（终审triage）: ①空清洗覆盖被静默丢弃（无法清空标签信号）②覆盖JSON非字符串值裸 AttributeError ③注解 Dict[str,List[str]] 与 int 键不符（运行时安全）
+Task 2: complete (commits 51e0990..e43adb8, review clean)
+  Minor 备忘（终审triage）: vocabulary.py:378 search() docstring 信号公式腐烂（0.60+0.1×命中数 vs 实际公式）——既有问题，离改行近
+Task 3: complete (commits e43adb8..34b6b6d, review clean)
+  Minor 备忘（终审triage）: ①llm 模块级导入是 app.services 既有设计（零调用约束按"不实例化不调用"口径成立）②CJK 正则字面范围/文档串 ✓✓ 装饰——无行动
+  数据事实: 毒榜 96 标签；前4=产品运营/运营设计/绩效管理/OA办公自动化；草案在 exp/packs/信号重写草案_波1.json
+Task 4 基线四数（B1开）: 未证明 633 / 挂不上 95 / 出分组 19 / 对外PRD 0.368 / 矩阵PRD 0.520(26/50)
+Task 4: BLOCKED-ON-DECISION（真探针实测：未证明 633→636 触发回滚判据 ⇒ 整批已回滚、未提交；对外PRD 0.368→0.421、矩阵PRD 0.520→0.540 双升、出分组 19→19、v2 零假证明）
+  结构性诊断: 8 个标签的毒源在同义词/标签名路径（覆盖层碰不到）⇒「未证明必须下降」对诚实批次结构性不可达
+  未跟踪文件: exp/packs/信号重写_第一批_认不认清单.md（旧→新表 + 30 条翻转归类）；报告 .superpowers/sdd/task-4-report.md
+Task 4: complete (commits 6205705..30d8d10, review clean; 判据修订 6205705 先行入库)
+  Minor 备忘（终审triage）: 清单文档 4 处——污染计数 6 应为 7/8；翻转归类叙述 15/9/6 与数据 17/9/4 不符；模拟器差异 ~2 条未解释；大小写改写未注明
+  新基线（批次2起）: 未证明 636 / 挂不上 100 / 出分组 19 / 对外PRD 0.421 / 矩阵PRD 0.540(27/50)
+  波2新目标（Task4 清单）: 984/951 排序、863「方法论」同义词过宽
+
+== 断点存档（断网暂停）==
+详见 .superpowers/sdd/WAVE1_CHECKPOINT.md；Task 5 实现者已停靠（其续作说明 .superpowers/sdd/task-5-resume-note.md），工作树中间态故意保留：overrides 16 键未提交未灌库，DB=批次1状态。
+Task 5: complete (commits 30d8d10..0f5d8d8 含审查修复 0f5d8d8, re-review clean)
+  Minor 备忘（终审triage）: ①build 打印 覆盖标签数 按键数计（修复后实际改 17 行，Kafka 同名两行）②「消息队列」信号与 35/36 邻域共享（零假证明但列 watch）③task-4-brief.md 是旧阶段残留简报，归档修正
+  结构发现: 模拟器跨标签重挂预测与真探针不符（四数同、翻转行不同）⇒ 重挂类预测以后只作参考
+  新基线（批次3起）: 未证明 637 / 挂不上 100 / 出分组 19 / 对外PRD 0.474(9/19，Task9 勘误：原文误写 10/19) / 矩阵PRD 0.560(28/50)
+Task 6: complete (commits 0f5d8d8..88bda83, review clean)
+  Minor 备忘（终审triage）: ①观察表枚举不全（tag8 共享词分布式锁/持久化/缓存策略 的邻域未列全，均现状非新增）②ranked[4] 用户运营 未处理的预说明缺一行（毒源=同义词「运营」，覆盖层不可及，批次1清单:89 有据）
+  新基线（Task7起）: 未证明 635 / 挂不上 100 / 出分组 19 / 对外PRD 0.474 / 矩阵PRD 0.560
+  波2 新议题: 纯协作需求→工具型标签 错位家族（434→618 重挂暴露，毒源名称/同义词层泛用词）
+Task 7: complete (commits 88bda83..9b7b615, review clean; 3b 分支=规则侧不上, 默认保持 1)
+  Minor 备忘（终审triage）: ①flip_audit 索引 m2 无键集护栏（实际不可触发）②PER_ITEM_MODEL_JUDGING 设后未恢复（进程退出无影响）③--skip-validate 绕过校验门的 footgun
+  结论: 阈值2 一致率表面上涨(矩阵0.640)=幸存者偏差(出分组18、掉组恰不一致)——翻 2 要等名称/同义词毒源清掉后再测
+Task 8: complete (commits 9b7b615..b654671, review **Approved**; DONE_WITH_CONCERNS——验收判据 ≥6/8 实测 **1/8 = FAIL**，按约定未补批)  归因桶(审查者全 8 条核过, explore 快照对当前 DB 逐位复现): 翻正1(R02 判对锚错, 靠批2吸收词「后端」) / 种子泛词·24外 4(流程@780·协作@618·流量分析@402·web@2) / 名称同义词层 3(使用@694·沟通@680 synonym·数据库@263 name 并列抢跑) / 信号层可修 **0** / 误报 **0**
+  波2 直接抓手(证据实测命中实锤): R24→#48 `GitLab CI` / R07hr→#1059 `员工关系` / R05→#7 `mysql` —— 正确候选在场, 输给排序抢跑/同义词/名称层
+  新结构发现(建议升级波2口径议题, 要拍板): 8 条 family_id 全空 ⇒ 检索首步全表 1346 ⇒ 跨族毒标签天然入围
+  Minor 备忘（终审triage）: ①M1 交付文档「命中mysql」并列 #7/#52 实测仅 #7（两字修正, 折进 Task9）②M2 task-8-brief Step2「不足⇒补批」滞后于控制器口径 ③M3 交付文档 R07 消歧弱(报告 R07hr 更清) ④M4 脚本「U2全认」静态打印会过期
+判据修订: B 类 ≥6/8 作废、移交波2（主理人拍板 2026-12-13「认 1/8」; commit 85cf590: spec §2.3 第1条 + plan Task8/9 节修订）
+Task 9: complete (commits 85cf590..09835a3 + b4fdb2c 测试基线, review **Approved** 无需修)
+  交付: 交付状态 §7 四数对比总表(6行含commit)+两条结论; 缺陷清单 §1.6 波1修掉与否(B类8/A类8/D类3 逐条)+§7 波2靶子区(3+4/984·951/863/434→618/family_id 全空要拍板); 全量 pytest 829 passed / 0 failed
+  勘误: 台账 Task 5 行「对外PRD 0.474(10/19)」不自洽(9/19=0.474) ⇒ 本行已改 9/19, 交付文档已注勘误
+
+== 波 2 执行账本（计划 docs/superpowers/plans/2026-12-13-v32-wave2-年限验真.md；主理人 2026-12-13 授权约 20h 自治，判断按推荐选项，完成才发收尾语）==
+Wave2 Task 1: complete (commit 4ab5c96, review **Approved** 双判定)
+  边界实测: 「8年经验」(无「以上」)→None ✓ 通道形状边界成立; 十/二十复合数 ✓; 至少 N 年 / N+年 ✓; 变异 2 条全咬
+  Minor 备忘（终审triage）: ①「3-5年以上」→5（区间+以上被切出上界，灰形状）②「两三年以上」→None（模糊措辞静默不触发，建议后续记观察项）
+Wave2 Task 2: complete (commit a4a7726, review **Approved** 双判定)
+  边界实测 8/8: 单段同年→1、含端点、倒序合并、e<s 钳单年、work_sources 切换、missing_ratio 分母、空列表→1.0、字符串年份容错
+  ⚠️ 变异①发现: 相邻+1容差对 union_years **数值恒等**（拆 3+2=5 = 合 5）——容差只影响 intervals 形状不影响分数；建议补 intervals 断言（Minor）
+  Minor 备忘（终审triage）: ①相邻用例缺 intervals 断言 ②计划 Task2 Interfaces 列的 related_union_years 无实现（计划侧不一致）⇒ **Task3 实现者需自建该函数或等价物** ③测试文件中部 import 纯风格
