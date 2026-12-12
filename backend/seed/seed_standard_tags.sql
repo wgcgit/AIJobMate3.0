@@ -322,7 +322,7 @@ INSERT INTO `standard_ability_tags` (`level1_category`, `level2_domain`, `standa
 ('专业技术能力', '软件测试', 'LoadRunner性能测试', 'LoadRunner企业级性能测试、VuGen脚本、Controller场景、Analysis分析', 'secondary', 1),
 ('专业技术能力', '软件测试', 'Locust性能测试', 'Locust Python分布式压测、事件驱动、代码化脚本、Web监控面板', 'secondary', 1),
 ('专业技术能力', '软件测试', 'Grafana监控面板', 'Grafana性能监控、指标可视化、Prometheus数据源、告警配置', 'secondary', 1),
-('专业技术能力', '软件测试', '测试报告编写', '测试计划、测试用例、测试报告、缺陷报告、质量评估、风险总结', 'core', 1);
+('专业技术能力', '软件测试', '测试报告编写', '测试计划、测试报告、缺陷报告、质量评估、风险总结', 'core', 1);
 
 -- Batch 7: 50 rows
 INSERT INTO `standard_ability_tags` (`level1_category`, `level2_domain`, `standard_name`, `tag_desc`, `default_priority`, `enable`) VALUES

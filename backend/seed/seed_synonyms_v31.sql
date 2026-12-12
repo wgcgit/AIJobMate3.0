@@ -1,5 +1,5 @@
 -- V3.1 同义词种子
--- 共 3566 条
+-- 共 3565 条
 -- 直接写 tag_id，不靠 standard_name 反查 —— 消除 V2.0 的「插 0 行 / 插多行」两种失败模式
 
 SET NAMES utf8mb4;
@@ -831,7 +831,6 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (298, 'locust性�
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (299, 'grafana');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (299, 'prometheus');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (300, '测试计划');
-INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (300, '测试用例');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (300, '测试报告');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (300, '缺陷报告');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (300, '质量评估');
@@ -3576,4 +3575,4 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1346, '不空谈
 
 SET FOREIGN_KEY_CHECKS = 1;
 
-SELECT '3566 synonyms seeded' AS status;
+SELECT '3565 synonyms seeded' AS status;
