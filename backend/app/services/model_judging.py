@@ -71,6 +71,7 @@ from app.services.judging import (
     matcher_hit_signals,
     match_evidence,
     sanitize_model_reasoning,
+    year_channel_attempt,
 )
 from app.services.llm import LLMClient
 from app.services.scoring import STATE_SCORE_RANGE
@@ -935,6 +936,22 @@ def judge_requirement_with_model(
     accepted, rejected, dropped = validate_citations(
         model, candidates.all, requirement)
 
+    # ---- 年限验真通道（波 2 Task 3 补单）----
+    #
+    # 与纯计算路径**同一份**接线（`judging.year_channel_attempt`）：
+    # 同一开关（`YEAR_VERIFY_ENABLED`）、同一守卫、同一轨迹键
+    # （`search_trace["year_verify"]`）、同一份 `verdict_from_years`
+    # ⇒ **同一份候选证据 ⇒ 两条路径给出同一个接管结论**（不变量，测试钉住）。
+    # 挂点前提也与纯计算路径一致：严格命中为空 ⇒ 不尝试（两边都落「简历未证明」）。
+    # 模型调用照常发生：证据校验与推理照旧留痕（轨迹）；
+    # 接管时 state/score/reason/missing/引用 由年限裁决说了算
+    # —— 口径 ③ 的同一逻辑再走一步：模型本就不决定分数，
+    # 现在连「锚定表按信号蹭出来的档位」也让位给年限裁决，两条路径同权。
+    year_verdict = (
+        year_channel_attempt(requirement, candidates.all)
+        if candidates.strict else None
+    )
+
     # ⚠️ **口径 ③（主理人 2026-12-02 拍板）** ✓ ✓ ——
     # **命中数与档位一律按「候选集」算** ✓ ✓：
     # 模型只写证据与推理，**不决定分数** ✓ ✓。
@@ -954,9 +971,20 @@ def judge_requirement_with_model(
     # ⇒ 真正的「简历未证明」= **严格命中为空** ✓ ✓
     # ⇒ **模型路径与纯计算路径的状态与分数现在逐位相同** ✓ ✓。
     if candidates.strict:
+        # 现行档位照算 —— 接管时它的 hit_count / role 只作观测（轨迹同源），
+        # state/score 由年限裁决说了算（与纯计算路径同权）。
         state, score, hit_count, role, _facts = compute_tier_from_matched(
             requirement, candidates.strict, required_signals_hit, anchor_order)
-        if accepted:
+        if year_verdict is not None:
+            yb = year_verdict["year_verify_basis"]
+            state, score = year_verdict["state"], year_verdict["score"]
+            hits_basis = (
+                f"年限验真通道接管：工作经历合计（日历年覆盖）"
+                f"{yb['union_years']} 年（相关 {yb['related_years']} 年，"
+                f"要求 {yb['n']} 年）；严格命中 {len(candidates.strict)} 条、"
+                f"命中 {hit_count} 项信号仅作观测"
+            )
+        elif accepted:
             hits_basis = (
                 f"档位按候选集算（严格命中 {len(candidates.strict)} 条），"
                 f"命中 {hit_count} 项信号；模型采纳 {len(accepted)} 条证据"
@@ -978,7 +1006,12 @@ def judge_requirement_with_model(
     # 口径 ③ 之后分数吃的是**候选集**，引用也得是**候选集**
     # —— 否则报告里「命中了 E14」与分数的依据对不上 ✓ ✗。
     # 纯计算路径取的是同一批（`match_evidence` 的前 5 条）✓ ✓。
-    cited = [m.evidence.ev_code for m in candidates.strict[:5]]
+    if year_verdict is not None:
+        # 接管 ⇒ 引用跟年限证据走（dated 工作块，候选序，≤5）
+        # —— 与纯计算路径同一份结论，两边不许多造一种引用口径。
+        cited = list(year_verdict.get("cited_ev") or [])
+    else:
+        cited = [m.evidence.ev_code for m in candidates.strict[:5]]
 
     # **模型自由文本要过禁词守卫才能进报告。**
     # 模型路径把外部模型的文字直接放进用户可见的 `reason`，
@@ -1078,12 +1111,15 @@ def judge_requirement_with_model(
     if diff["note"]:
         trace["judging_note"] = diff["note"]
 
-    outcome = JudgementOutcome(
-        req_code=requirement.req_code,
-        state=state,
-        score=score,
-        cited_ev=cited,
-        reason=compose_reason(
+    if year_verdict is not None:
+        # 接管 ⇒ reason/missing 用年限真依据 —— **与纯计算路径逐字相同**
+        # （结论一致这条不变量覆盖文案）。模型的推理不拼进来：
+        # 拼进来两条路径的接管文案就分叉了；模型的话照旧留在轨迹
+        # （`model_reasoning` 键），观测不丢。
+        final_reason = year_verdict["reason"]
+        final_missing = year_verdict["missing_points"]
+    else:
+        final_reason = compose_reason(
             state, score, role, hit_count,
             model_reasoning=safe_reasoning,
             # **两个数分开给**：被采纳的候选数与被否决的候选数。
@@ -1093,12 +1129,20 @@ def judge_requirement_with_model(
             # （有被采纳的证据时不说 —— Task 12 修复轮 M1）。
             rejected_count=max(len(candidates.all) - len(accepted), 0),
             accepted_count=len(accepted),
-        ),
-        missing=build_missing(
+        )
+        final_missing = build_missing(
             requirement, state, score, hit_count, role,
             rejected_count=max(len(candidates.all) - len(accepted), 0),
             accepted_count=len(accepted),
-        ),
+        )
+
+    outcome = JudgementOutcome(
+        req_code=requirement.req_code,
+        state=state,
+        score=score,
+        cited_ev=cited,
+        reason=final_reason,
+        missing=final_missing,
         hit_signal_count=hit_count,
         search_trace=trace,
         conflict=bool(requirement.conflict),

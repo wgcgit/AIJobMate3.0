@@ -194,3 +194,207 @@ def test_switch_on_keeps_gate_verdict(monkeypatch):
     assert row and row["took_over"] is True
     assert out.state == "满足"                    # 年限通道的裁决
     assert out.gate_state == "通过"               # 门槛独立判定，不受影响
+
+
+# ================================================================ 波 2 Task 3 补单
+# 模型路径的对称接入 —— 同一份 year_channel_attempt，同一个接管结论。
+
+
+from app.services.judging import (  # noqa: E402
+    build_candidates,
+    build_missing,
+    compose_reason,
+    compute_tier_from_matched,
+    sanitize_model_reasoning,
+)
+from app.services.llm import CallMeter  # noqa: E402
+from app.services.model_judging import (  # noqa: E402
+    judge_requirement_with_model,
+    parse_judge_response,
+    validate_citations,
+)
+
+
+class _StubLLM:
+    """按脚本返回固定输出（test_model_judging.py 同款）。"""
+
+    def __init__(self, payload):
+        self.payload = payload
+        self.calls = 0
+        self.meter = CallMeter(budget=60, warn_at=45)
+
+    def chat_json(self, system, user, schema_hint="", temperature=0.0, timeout=None):
+        self.calls += 1
+        self.meter.record(None)
+        return self.payload
+
+
+def _model_payload(reasoning="简历里主导过 Java 后端服务"):
+    return {
+        "evidence": [
+            {"ev_code": "E01", "counts": True,
+             "hit_signals": ["Java"], "why": "主导过"},
+        ],
+        "reasoning": reasoning,
+        "verdict": "满足", "score": 4,
+    }
+
+
+def _model_reference(req, evs, payload):
+    """模型路径的**现状参照** —— 用未被本波改动的现行组装件逐位重走。"""
+    cands = build_candidates(req, evs)
+    model = parse_judge_response(payload)
+    accepted, _rejected, _dropped = validate_citations(model, cands.all, req)
+    state, score, hit_count, role, _f = compute_tier_from_matched(
+        req, cands.strict, settings.REQUIRED_SIGNALS_HIT)
+    safe, _blocked = sanitize_model_reasoning(model.reasoning)
+    reason = compose_reason(
+        state, score, role, hit_count, model_reasoning=safe,
+        rejected_count=max(len(cands.all) - len(accepted), 0),
+        accepted_count=len(accepted))
+    missing = build_missing(
+        req, state, score, hit_count, role,
+        rejected_count=max(len(cands.all) - len(accepted), 0),
+        accepted_count=len(accepted))
+    return {
+        "state": state, "score": score, "reason": reason, "missing": missing,
+        "cited_ev": [m.evidence.ev_code for m in cands.strict[:5]],
+        "hit_signal_count": hit_count,
+    }
+
+
+def _assert_same(out, ref):
+    assert out.state == ref["state"]
+    assert out.score == ref["score"]
+    assert out.reason == ref["reason"]
+    assert out.missing == ref["missing"]
+    assert out.cited_ev == ref["cited_ev"]
+    assert out.hit_signal_count == ref["hit_signal_count"]
+
+
+def test_model_path_switch_off_bit_identical(monkeypatch):
+    """开关关 ⇒ 模型路径与现状逐位一致，连轨迹行都不写。"""
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", False)
+    req = _req()
+    evs = [
+        _ev("E01", quant="支撑日均 500 万请求"),
+        _ev("E02", quote="Java 后端订单系统", role="参与", start=2020, end=2024),
+    ]
+    payload = _model_payload()
+    out = judge_requirement_with_model(
+        req, build_candidates(req, evs), evs, _StubLLM(payload))
+    _assert_same(out, _model_reference(req, evs, payload))
+    assert not (out.search_trace or {}).get("year_verify")
+
+
+def test_model_path_switch_off_no_years_untouched(monkeypatch):
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", False)
+    req = _req(text="熟悉 Java 后端开发", signals=["Java", "后端"])
+    evs = [_ev("E01")]
+    payload = _model_payload()
+    out = judge_requirement_with_model(
+        req, build_candidates(req, evs), evs, _StubLLM(payload))
+    _assert_same(out, _model_reference(req, evs, payload))
+    assert not (out.search_trace or {}).get("year_verify")
+
+
+def test_model_path_switch_on_takes_over(monkeypatch):
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req()
+    evs = [
+        _ev("E01", quant="支撑日均 500 万请求"),
+        _ev("E02", quote="Java 后端订单系统", role="参与", start=2020, end=2024),
+    ]
+    payload = _model_payload()
+    cands = build_candidates(req, evs)
+    out = judge_requirement_with_model(req, cands, evs, _StubLLM(payload))
+    row = (out.search_trace or {}).get("year_verify")
+    assert row and row["took_over"] is True
+    assert row["n"] == 5 and row["union_years"] == 7
+    assert out.state == "满足" and out.score == 5
+    # 真依据，且**不带**「模型推理：」前缀 —— 两条路径的接管文案逐字一致
+    assert "日历年覆盖" in out.reason and "7 年" in out.reason
+    assert "模型推理：" not in out.reason
+    assert out.cited_ev == ["E01", "E02"]
+    # 命中数仍与现行同源（观测口径不换）
+    assert out.hit_signal_count == \
+        _model_reference(req, evs, payload)["hit_signal_count"]
+    # 模型观测照旧留痕
+    assert out.search_trace.get("model_reasoning") == "简历里主导过 Java 后端服务"
+    assert "年限验真通道接管" in out.search_trace.get("hits_basis", "")
+
+
+def test_model_path_guard_falls_back(monkeypatch):
+    """缺时间数据 ⇒ 模型路径也不接管，判定与现状逐位一致，只多 took_over=False。"""
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req()
+    evs = [
+        _ev("E01", start=None),
+        _ev("E02", quote="Java 后端订单系统", role="参与", start=None),
+    ]
+    payload = _model_payload()
+    cands = build_candidates(req, evs)
+    out = judge_requirement_with_model(req, cands, evs, _StubLLM(payload))
+    _assert_same(out, _model_reference(req, evs, payload))
+    row = (out.search_trace or {}).get("year_verify")
+    assert row and row["took_over"] is False
+    assert row["n"] == 5 and row["blocks_total"] == 2 and row["blocks_dated"] == 0
+
+
+def test_model_path_kills_unrelated_false_satisfy(monkeypatch):
+    """总年限不足且无相关工作经历 ⇒ 模型路径同样杀成「简历未证明」。"""
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req(signals=["后端"], capability=None)
+    evs = [
+        _ev("E01", quote="熟悉后端开发", source="专业技能", start=None),
+        _ev("E02", quote="Java 相关平台开发", role="参与",
+            start=2018, end=2020),
+    ]
+    payload = _model_payload()
+    cands = build_candidates(req, evs)
+    out = judge_requirement_with_model(req, cands, evs, _StubLLM(payload))
+    assert out.state == "简历未证明" and out.score is None
+    assert "不足要求的 5 年" in out.reason
+    row = (out.search_trace or {}).get("year_verify")
+    assert row and row["took_over"] is True
+    assert row["union_years"] == 3 and row["related_years"] == 0
+
+
+def test_two_paths_same_conclusion_on_same_input(monkeypatch):
+    """**不变量**：同一份候选证据 ⇒ 两条路径的接管结论逐位一致。"""
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    evs = [
+        _ev("E01", quant="支撑日均 500 万请求"),
+        _ev("E02", quote="Java 后端订单系统", role="参与", start=2020, end=2024),
+    ]
+    payload = _model_payload()
+    # 各自用全新的 requirement 对象（避免轨迹对象互相污染）
+    pure = judge_requirement(_req(), evs)
+    model = judge_requirement_with_model(
+        _req(), build_candidates(_req(), evs), evs, _StubLLM(payload))
+    # 结论五件套 + 命中数逐位一致
+    assert (pure.state, pure.score) == (model.state, model.score)
+    assert pure.reason == model.reason
+    assert pure.missing == model.missing
+    assert pure.cited_ev == model.cited_ev
+    assert pure.hit_signal_count == model.hit_signal_count
+    # 轨迹的年限行也一致（同一份纯函数算出来的）
+    prow = (pure.search_trace or {}).get("year_verify")
+    mrow = (model.search_trace or {}).get("year_verify")
+    assert prow == mrow and prow["took_over"] is True
+    assert prow["union_years"] == 7 and prow["n"] == 5
+
+
+def test_two_paths_same_conclusion_guard_case(monkeypatch):
+    """守卫退回的不变量：同输入 ⇒ 两条路径都不接管、判定结论一致。"""
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    evs = [_ev("E01", start=None), _ev("E02", start=None, role="参与")]
+    payload = _model_payload()
+    pure = judge_requirement(_req(), evs)
+    model = judge_requirement_with_model(
+        _req(), build_candidates(_req(), evs), evs, _StubLLM(payload))
+    assert (pure.state, pure.score) == (model.state, model.score)
+    assert pure.missing == model.missing
+    prow = (pure.search_trace or {}).get("year_verify")
+    mrow = (model.search_trace or {}).get("year_verify")
+    assert prow == mrow and prow["took_over"] is False
