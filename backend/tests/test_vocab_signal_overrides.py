@@ -32,6 +32,17 @@ def test_override_signals_are_cleaned():
     assert out["13"] == ["Python"]                    # 去空、去重、strip
 
 
+def test_override_hits_every_same_name_tag():
+    """同名标签（如两个「Kafka消息队列」）必须全部套用覆盖集，不能只改最后一条。"""
+    rows = [{"id": "37", "name": "Kafka消息队列", "desc": "使用 Kafka 做消息队列"},
+            {"id": "473", "name": "Kafka消息队列", "desc": "同名的另一条"}]
+    signals = {"37": ["高吞吐消息处理"], "473": ["kafka"]}
+    out, unknown = apply_signal_overrides(signals, rows, {"Kafka消息队列": ["Kafka", "消息队列"]})
+    assert out["37"] == ["Kafka", "消息队列"]
+    assert out["473"] == ["Kafka", "消息队列"]
+    assert unknown == []
+
+
 def test_load_signal_overrides_roundtrip(tmp_path):
     p = tmp_path / "o.json"
     p.write_text(json.dumps({"A": ["a1"]}, ensure_ascii=False), encoding="utf-8")

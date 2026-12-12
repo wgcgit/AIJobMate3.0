@@ -452,12 +452,19 @@ def apply_signal_overrides(
     rows: List[Dict],
     overrides: Dict[str, List[str]],
 ) -> Tuple[Dict[str, List[str]], List[str]]:
-    """按**标签标准名**整体替换派生信号；名字对不上的进 unknown 列表（不崩）。"""
-    name_to_id = {r["name"]: r["id"] for r in rows}
+    """按**标签标准名**整体替换派生信号；名字对不上的进 unknown 列表（不崩）。
+
+    同名标签全部套用同一覆盖集：覆盖语义跟着标准名走，不能因 dict 收敛
+    只改到最后一条（2026-12-12 波1 Task5 修：重名只中最后一个的旧病，
+    两个「Kafka消息队列」里覆盖落到了后一条、草案目标的前一条没改到）。
+    """
+    name_to_ids: Dict[str, List[str]] = {}
+    for r in rows:
+        name_to_ids.setdefault(r["name"], []).append(r["id"])
     unknown: List[str] = []
     for name, sigs in overrides.items():
-        tid = name_to_id.get(name)
-        if tid is None:
+        tids = name_to_ids.get(name)
+        if not tids:
             unknown.append(name)
             continue
         cleaned: List[str] = []
@@ -466,7 +473,8 @@ def apply_signal_overrides(
             if s and s not in cleaned:
                 cleaned.append(s)
         if cleaned:
-            signals_by_id[tid] = cleaned
+            for tid in tids:
+                signals_by_id[tid] = cleaned
     return signals_by_id, unknown
 
 
