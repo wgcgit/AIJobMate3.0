@@ -20,6 +20,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
+from app.core.config import settings
+
 # 同义词查表用的归一化：小写 + 去空格
 _NORMALIZE = re.compile(r"[\s　]+")
 
@@ -472,7 +474,7 @@ class VocabularyIndex:
             if syn_ratio > 0:
                 cands.append((0.50 + 0.45 * syn_ratio, "synonym", top_syn,
                               f"同义词匹配：{top_syn}"))
-            if sig_hits:
+            if len(sig_hits) >= settings.SIGNAL_ALIGNMENT_MIN_HITS:
                 # 信号命中按**条数**累加：命中多条说明证据面宽
                 base = 0.45 + 0.30 * best_sig_ratio + 0.05 * min(len(sig_hits), 3)
                 cands.append((min(0.95, base), "signal", sig_hits[0],

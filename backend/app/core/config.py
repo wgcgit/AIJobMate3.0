@@ -131,6 +131,13 @@ class Settings(BaseSettings):
     # ⇒ 详见 `docs/V3.1-判定层缺陷清单.md` §3.3 / §3.4 / §3.9 ✓ ✓
     EDU_NO_TIME_ANCHOR: bool = True
 
+    # ---- signal 路径挂靠门槛 ✓ ✓ ——
+    # ⚠️ **默认 1 = 与现状逐位一致**（基线不变）✓ ✓
+    # ⇒ 波 1 规则侧：泛用词 1 条命中就挂上标签是「挂错标签」的机制
+    #   （「对产品版本结果负责」靠「结果」挂上「绩效管理」，`exp/vocab_signal_audit.py` 毒标签榜）
+    # ⇒ 翻 2 之前必须先实测（exp/measure_alignment_threshold.py，波 1 Task 7）✓ ✓
+    SIGNAL_ALIGNMENT_MIN_HITS: int = 1
+
     # ---- 分档（PRD §上线门槛第 1 条 + §参数表的档位分位）✓ ✓
     #
     # ⚠️ **开关默认关着** ✓ ✓ ——
