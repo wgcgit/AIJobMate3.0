@@ -555,15 +555,18 @@ class TestNormalizedOverlapInProductionPath:
         assert out.score == 2
 
     def test_tag13_the_identity_item_is_no_longer_double_counted(self):
-        """[13] +「熟练使用 Python 开发高并发后端服务」：
+        """[13] +「熟练使用 Python 与 pandas 完成数据处理」：
         旧口径 3 项（两条细项 + 身份加成），修好后 **2 项** ——
         身份项不再被同一个词顶出来。
 
         仍是「满足/4」：命中的是**两条不同的 `required_signals`**
-        （`Python` 与 `后端服务`），按 PRD §三态判定
+        （`Python` 与 `pandas`），按 PRD §三态判定
         「命中 `required_signals` ≥ 2 条」就是「满足」。
-        """
-        out = self._run(13, "Python后端开发", "熟练使用 Python 开发高并发后端服务")
+
+        （波1 Task4 起 tag13 信号重写：原证据里的「后端服务」作为 U2
+        实锤毒信号已移出词表，本用例证据改用仍在词表内的 `pandas`，
+        钉住的行为——两条不同细项 = 满足/4、身份项不重复计数——不变。）"""
+        out = self._run(13, "Python后端开发", "熟练使用 Python 与 pandas 完成数据处理")
         assert out.hit_signal_count == 2
         assert out.state == "满足"
         assert out.score == 4
