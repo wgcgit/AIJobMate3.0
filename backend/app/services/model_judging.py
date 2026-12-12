@@ -803,6 +803,7 @@ def reconcile(
     canonical_state: str,
     canonical_score: Optional[int],
     discrepancy: str = "",
+    authority: str = "锚定表",
 ) -> Dict:
     """对账：模型说的与锚定表算的对不上时，采信锚定表。
 
@@ -812,6 +813,11 @@ def reconcile(
     它与「模型说的分数与锚定表算的不一致」是两回事：
     前者是模型自己前后打架，后者是模型与规则不一致。
     两者都记进同一份对账记录，但分开写，看的人能分清。
+
+    `authority` 是「不一致时采信了谁」的名字（波 2 Task 3 补单/修复轮）：
+    默认「锚定表」；年限通道接管时传「年限验真通道裁决」——
+    那一刻 canonical 不再是锚定表的档位，轨迹里说「已采信锚定表」
+    就是假话（与 hits_basis 的「年限验真通道接管」自相矛盾）。
     """
     allowed = STATE_SCORE_RANGE.get(model.verdict, set())
     score_valid = model.score in allowed
@@ -825,8 +831,8 @@ def reconcile(
     note = ""
     if not agreed:
         note = (
-            f"模型判断「{model.verdict}／{model.score} 分」与锚定表算出的"
-            f"「{canonical_state}／{canonical_score} 分」不一致，已采信锚定表"
+            f"模型判断「{model.verdict}／{model.score} 分」与{authority}给出的"
+            f"「{canonical_state}／{canonical_score} 分」不一致，已采信{authority}"
         )
     if discrepancy:
         note = f"{note}；{discrepancy}" if note else discrepancy
@@ -1000,7 +1006,12 @@ def judge_requirement_with_model(
         state, score, hit_count, role = "简历未证明", None, 0, ""
         hits_basis = "等价检索没有找到候选证据，命中数按 0 项计"
 
-    diff = reconcile(model, state, score, discrepancy)
+    diff = reconcile(
+        model, state, score, discrepancy,
+        # 接管时 canonical 已不是锚定表的档位 —— 对账的话必须说真话
+        # （波 2 Task 3 修复轮 Minor②：与 hits_basis 同一句话风）。
+        authority=("年限验真通道裁决" if year_verdict is not None else "锚定表"),
+    )
 
     # ⚠️ **引用跟分数走** ✓ ✓ ——
     # 口径 ③ 之后分数吃的是**候选集**，引用也得是**候选集**

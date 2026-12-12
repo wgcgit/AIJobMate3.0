@@ -1,5 +1,53 @@
-"""parse_min_years：从要求文本抽「N 年以上」的 N。抽不到返回 None。"""
-from app.services.year_verify import parse_min_years
+"""year_verify 单元测试（波 2 Task 1–3）
+
+- `parse_min_years`：从要求文本抽「N 年以上」的 N，抽不到返回 None
+- `aggregate_work_years`：工作经历块的并集年限（跨段重叠去重）
+- `related_union_years` / `year_channel_probe` / `verdict_from_years`：
+  年限通道的相关并集、观测行与裁决（五类各 ≥2 例）
+"""
+from dataclasses import dataclass
+from typing import Dict, Optional
+
+import pytest
+
+from app.services.year_verify import (  # noqa: F401
+    aggregate_work_years,
+    parse_min_years,
+    related_union_years,
+    verdict_from_years,
+    year_channel_probe,
+)
+
+
+@dataclass
+class FakeBlock:
+    """聚合器与通道共用的块 —— 只带它们读的字段（鸭子类型兼容 EvidenceBlock）。"""
+    source: str = ""
+    time_range: Optional[Dict] = None
+    ev_code: str = ""
+    role: Optional[str] = None
+    result_quant: Optional[str] = None
+    scale: Optional[Dict] = None
+
+
+def _blk(source, start=None, end=None):
+    tr = {"start_year": start, "end_year": end} if start is not None else None
+    return FakeBlock(source=source, time_range=tr)
+
+
+def _ev(source="工作经历", start=None, end=None, code="", role=None, quant=None):
+    tr = {"start_year": start, "end_year": end} if start is not None else None
+    return FakeBlock(source=source, time_range=tr, ev_code=code,
+                     role=role, result_quant=quant)
+
+
+def _verdict(text, blocks, flags=None):
+    if flags is None:
+        flags = [False] * len(blocks)
+    return verdict_from_years(text, blocks, flags, role_of=lambda b: b.role)
+
+
+# ---------------------------------------------------------------- parse_min_years
 
 
 def test_arabic_years_above():
@@ -26,22 +74,7 @@ def test_one_year_counts():
     assert parse_min_years("1年以上实习经验优先") == 1
 
 
-"""aggregate_work_years：工作经历块的并集年限（跨段重叠去重）。"""
-from dataclasses import dataclass
-from typing import Dict, Optional
-
-from app.services.year_verify import aggregate_work_years
-
-
-@dataclass
-class FakeBlock:
-    source: str = ""
-    time_range: Optional[Dict] = None
-
-
-def _blk(source, start=None, end=None):
-    tr = {"start_year": start, "end_year": end} if start is not None else None
-    return FakeBlock(source=source, time_range=tr)
+# ---------------------------------------------------------------- aggregate_work_years
 
 
 def test_overlapping_spans_merge():
@@ -85,43 +118,9 @@ def test_empty_population_missing_ratio_is_one():
     assert r["missing_ratio"] == 1.0 and r["union_years"] == 0
 
 
-# ================================================================ 波 2 Task 3
-# verdict_from_years：年限通道的裁决（五类各 ≥2 例）+
-# related_union_years / year_channel_probe。
-
-
-from app.services.year_verify import (  # noqa: E402
-    related_union_years,
-    verdict_from_years,
-    year_channel_probe,
-)
-import pytest  # noqa: E402
-
-
-@dataclass
-class FakeEv:
-    """通道裁决用的块 —— 只带通道读的字段（鸭子类型兼容 EvidenceBlock）。"""
-    source: str = ""
-    time_range: Optional[Dict] = None
-    ev_code: str = ""
-    role: Optional[str] = None
-    result_quant: Optional[str] = None
-    scale: Optional[Dict] = None
-
-
-def _ev(source="工作经历", start=None, end=None, code="", role=None, quant=None):
-    tr = {"start_year": start, "end_year": end} if start is not None else None
-    return FakeEv(source=source, time_range=tr, ev_code=code,
-                  role=role, result_quant=quant)
-
-
-def _verdict(text, blocks, flags=None):
-    if flags is None:
-        flags = [False] * len(blocks)
-    return verdict_from_years(text, blocks, flags, role_of=lambda b: b.role)
-
-
-# ---- 一、年限充足（≥2 例）
+# ---------------------------------------------------------------- 年限通道裁决
+# 五类各 ≥2 例：年限充足 / 不足附差值 / 缺数据守卫 / 跨段重叠并集 /
+# 相关年限 60% 过滤与完全不沾。
 
 
 class TestVerdictSatisfied:
@@ -169,9 +168,6 @@ class TestVerdictSatisfied:
         assert v["score"] == 4                      # 人群里的主导照样算角色
 
 
-# ---- 二、不足附差值（≥2 例）
-
-
 class TestVerdictPartialWithGap:
     def test_partial_two_with_gap(self):
         """U<N 且相关年限 ≥ 六成线 ⇒ 部分满足 s=2，reason 附差值。"""
@@ -194,9 +190,6 @@ class TestVerdictPartialWithGap:
         assert "仅 2 年" in v["reason"]
 
 
-# ---- 三、缺数据守卫退回现状（≥2 例）
-
-
 class TestVerdictGuardFallsBack:
     def test_none_without_work_blocks(self):
         blocks = [_ev(source="项目经验", start=2018, end=2024, code="E10")]
@@ -210,6 +203,25 @@ class TestVerdictGuardFallsBack:
         ]
         assert _verdict("3 年以上经验", blocks) is None
 
+    def test_missing_ratio_inside_band_still_takes_over(self):
+        """missing_ratio ∈ (0.05, 0.5] 通道**照常接管**。
+
+        波 2 Task 3 修复轮补的钉子：审查者把守卫阈值 0.5 突变成 0.05
+        后 46 条通道用例全绿 —— 说明这条带里没有退回/接管的任何断言。
+        3 块里 1 块无日期（ratio=1/3≈0.33 ≤ 0.5）⇒ 不退回，照常裁决。
+        """
+        blocks = [
+            _ev(start=2018, end=2024, code="E11a", role="主导",
+                quant="支撑日均 500 万请求"),
+            _ev(start=2020, end=2024, code="E11b", role="参与"),
+            _ev(code="E11c"),                       # 无时间（ratio=1/3）
+        ]
+        v = _verdict("5 年以上经验", blocks, flags=[True, True, False])
+        assert v is not None                        # 阈值 0.05 会把这里杀成 None
+        assert v["state"] == "满足"
+        assert v["year_verify_basis"]["blocks_total"] == 3
+        assert v["year_verify_basis"]["blocks_dated"] == 2
+
     def test_none_for_non_channel_text(self):
         blocks = [_ev(start=2018, end=2024, code="E14")]
         assert _verdict("熟悉 Kafka 消息队列", blocks, flags=[True]) is None
@@ -218,9 +230,6 @@ class TestVerdictGuardFallsBack:
         """全场旁观 —— 锚定表没有旁观的满足行，通道不发明新规则。"""
         blocks = [_ev(start=2018, end=2024, code="E15", role="旁观")]
         assert _verdict("3 年以上经验", blocks, flags=[True]) is None
-
-
-# ---- 四、跨段重叠并集（≥2 例）
 
 
 class TestVerdictSpanUnion:
@@ -246,9 +255,6 @@ class TestVerdictSpanUnion:
         assert "差 2 年" in v["reason"]
 
 
-# ---- 五、相关年限 60% 过滤与完全不沾（≥2 例）
-
-
 class TestVerdictRelatedFilter:
     def test_downgraded_when_related_below_sixty_percent(self):
         """U≥N 但 0 < R < 六成线 ⇒ 在总年限档位上降一档。"""
@@ -263,6 +269,21 @@ class TestVerdictRelatedFilter:
         assert v["score"] == 3                      # 主导 4 → 降一档
         assert "降一档" in v["reason"]
         assert v["year_verify_basis"]["downgraded"] is True
+
+    def test_cross_tier_downgrade_lands_on_partial_two(self):
+        """跨档钉住（修复轮 Minor③）：满足档 3 → 部分满足 2 的降档路径。"""
+        blocks = [
+            _ev(start=2018, end=2024, code="E20a", role="参与"),
+            _ev(start=2023, end=2024, code="E20b", role="参与"),
+        ]
+        # N=5（T=3）：U=7 ≥ 5，相关仅 2023–2024 ⇒ R=2 < 3；
+        # 角色取相关块最高者 = 参与 ⇒ 基档 3（满足）⇒ 降一档 = 2（部分满足）
+        v = _verdict("5 年以上经验", blocks, flags=[False, True])
+        assert v is not None
+        assert v["state"] == "部分满足"
+        assert v["score"] == 2
+        assert v["year_verify_basis"]["downgraded"] is True
+        assert "降一档" in v["reason"]
 
     def test_not_downgraded_at_exact_threshold(self):
         """R 恰好到线（R == ceil(0.6N)）不降档。"""
@@ -291,7 +312,8 @@ class TestVerdictRelatedFilter:
             assert banned not in v["reason"]
 
 
-# ---- related_union_years（计划 Task 2 Interfaces 列了、Task 2 没建的等价物）
+# ---------------------------------------------------------------- related_union_years
+# （计划 Task 2 Interfaces 列了、Task 2 没建的等价物）
 
 
 def test_related_union_years_is_same_style_union():
@@ -306,7 +328,7 @@ def test_related_union_years_is_same_style_union():
     assert related_union_years([]) == 0
 
 
-# ---- year_channel_probe：观测行（轨迹第 7 条的键）
+# ---------------------------------------------------------------- year_channel_probe
 
 
 def test_probe_row_shape_and_numbers():

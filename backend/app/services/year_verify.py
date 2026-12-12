@@ -126,10 +126,12 @@ def _related_threshold(n: int) -> int:
     return (6 * n + 9) // 10
 
 
-# 角色优先级 —— 与 `anchors.ROLE_RANK` 同一张表（主导 > 参与 > 旁观）。
-# ⚠️ 这里**故意不 import anchors**：本模块保持零服务依赖（纯函数），
-# 三个角色的次序是 PRD §三态判定的固定语义，不随锚定表改版漂。
-_ROLE_RANK: Dict[str, int] = {"主导": 3, "参与": 2, "旁观": 1}
+# 角色优先级 —— **从 anchors 导入同一张表**（波 2 Task 3 修复轮 Minor④）：
+# 以前在这里抄过一份副本，审查指出抄两份就会漂（锚定表改角色序时
+# 通道跟不上）⇒ 删副本、认 anchors.ROLE_RANK 这一份为单源。
+# ⚠️ anchors 不是 judging —— 本模块「不 import judging」的纯函数纪律不变
+# （anchors 只带 PRD 固定语义的数据表与纯计算，无判定逻辑）。
+from app.services.anchors import ROLE_RANK  # noqa: E402
 
 
 def _max_role(blocks, role_of) -> str:
@@ -138,7 +140,7 @@ def _max_role(blocks, role_of) -> str:
     best_rank = 0
     for b in blocks:
         role = role_of(b)
-        rank = _ROLE_RANK.get(role or "参与", 2)
+        rank = ROLE_RANK.get(role or "参与", 2)
         if rank > best_rank:
             best, best_rank = (role or "参与"), rank
     return best or "参与"

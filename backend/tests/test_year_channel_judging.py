@@ -13,11 +13,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from app.core.config import settings  # noqa: E402
 from app.services.evidence import EvidenceBlock  # noqa: E402
 from app.services.judging import (  # noqa: E402
+    build_candidates,
     build_missing,
     compose_reason,
     compute_tier_from_matched,
     judge_requirement,
     match_evidence,
+    sanitize_model_reasoning,
+)
+from app.services.llm import CallMeter  # noqa: E402
+from app.services.model_judging import (  # noqa: E402
+    judge_requirement_with_model,
+    parse_judge_response,
+    validate_citations,
 )
 from app.services.structuring import StructuredRequirement  # noqa: E402
 
@@ -149,6 +157,50 @@ def test_switch_on_guard_falls_back_but_leaves_trace(monkeypatch):
     assert row["n"] == 5 and row["blocks_total"] == 2 and row["blocks_dated"] == 0
 
 
+def test_switch_on_ratio_two_thirds_falls_back(monkeypatch):
+    """3 块里 2 块无日期（missing_ratio=2/3 > 0.5）⇒ 不接管，走现状口径。
+
+    波 2 Task 3 修复轮：审查者把守卫阈值 0.5 突变成 0.05 后全部用例仍绿
+    ⇒ 守卫带里没有断言。这条钉住 >0.5 一侧的**接线行为**；
+    带内（≤0.5 照常接管）由下一条钉 —— 那条才是突变的捕获器。
+    """
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req()
+    evs = [
+        _ev("E01", quant="支撑日均 500 万请求"),
+        _ev("E02", quote="Java 后端订单系统", role="参与", start=None),
+        _ev("E03", quote="Java 后端网关", role="参与", start=None),
+    ]
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", False)
+    ref = _reference_outcome(req, evs)
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    out = judge_requirement(req, evs)
+    _assert_same(out, ref)                      # 现状口径原样
+    row = (out.search_trace or {}).get("year_verify")
+    assert row and row["took_over"] is False
+    assert row["blocks_total"] == 3 and row["blocks_dated"] == 1
+
+
+def test_switch_on_ratio_one_third_still_takes_over(monkeypatch):
+    """missing_ratio=1/3 ∈ (0.05, 0.5] ⇒ 照常接管（守卫带**带内**侧的钉子）。
+
+    ⚠️ 这条是 0.5→0.05 突变的**捕获器**：阈值被放松成 0.05 时，
+    1/3 > 0.05 会被错误退回，本条当场红。
+    """
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req()
+    evs = [
+        _ev("E01", quant="支撑日均 500 万请求"),
+        _ev("E02", quote="Java 后端订单系统", role="参与", start=2020, end=2024),
+        _ev("E03", quote="Java 后端网关", role="参与", start=None),  # ratio=1/3
+    ]
+    out = judge_requirement(req, evs)
+    row = (out.search_trace or {}).get("year_verify")
+    assert row and row["took_over"] is True
+    assert row["blocks_total"] == 3 and row["blocks_dated"] == 2
+    assert out.state == "满足"                  # U=7 ≥ 5，R=7，年限说了算
+
+
 def test_switch_on_kills_unrelated_false_satisfy(monkeypatch):
     """总年限不足且没有相关工作经历 ⇒ 杀成「简历未证明」（现状是部分满足/2）。"""
     monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
@@ -198,21 +250,6 @@ def test_switch_on_keeps_gate_verdict(monkeypatch):
 
 # ================================================================ 波 2 Task 3 补单
 # 模型路径的对称接入 —— 同一份 year_channel_attempt，同一个接管结论。
-
-
-from app.services.judging import (  # noqa: E402
-    build_candidates,
-    build_missing,
-    compose_reason,
-    compute_tier_from_matched,
-    sanitize_model_reasoning,
-)
-from app.services.llm import CallMeter  # noqa: E402
-from app.services.model_judging import (  # noqa: E402
-    judge_requirement_with_model,
-    parse_judge_response,
-    validate_citations,
-)
 
 
 class _StubLLM:
@@ -322,6 +359,28 @@ def test_model_path_switch_on_takes_over(monkeypatch):
     # 模型观测照旧留痕
     assert out.search_trace.get("model_reasoning") == "简历里主导过 Java 后端服务"
     assert "年限验真通道接管" in out.search_trace.get("hits_basis", "")
+
+
+def test_model_path_judging_note_credits_year_channel(monkeypatch):
+    """接管 + 模型与裁决不一致 ⇒ judging_note 说「已采信年限验真通道裁决」。
+
+    波 2 Task 3 修复轮 Minor②：接管时 canonical 已不是锚定表的档位，
+    对账的话若还写「已采信锚定表」，与 hits_basis 的「年限验真通道接管」
+    自相矛盾。模型说 4 分、年限裁决 5 分 ⇒ note 必然触发，正好钉措辞。
+    """
+    monkeypatch.setattr(settings, "YEAR_VERIFY_ENABLED", True)
+    req = _req()
+    evs = [
+        _ev("E01", quant="支撑日均 500 万请求"),
+        _ev("E02", quote="Java 后端订单系统", role="参与", start=2020, end=2024),
+    ]
+    payload = _model_payload()                  # verdict=满足 score=4，裁决是满足/5
+    cands = build_candidates(req, evs)
+    out = judge_requirement_with_model(req, cands, evs, _StubLLM(payload))
+    note = out.search_trace.get("judging_note", "")
+    assert "已采信年限验真通道裁决" in note
+    assert "已采信锚定表" not in note
+    assert out.search_trace.get("hits_basis", "").startswith("年限验真通道接管")
 
 
 def test_model_path_guard_falls_back(monkeypatch):
