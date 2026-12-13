@@ -1661,6 +1661,11 @@ Wave25 Task 4（M5 + 收官 + 推远端）: **complete**（commit 591edac，推�
 == V3.2 正确性内容批（2026-12-13 深夜，主理人授权「继续做等你拍板的事」）==
 拍板七件: 执行 3（A 时间带 / B R16 / C 词表内容）、立项 2（R05 covered_ratio 立项卡 α、family_id 族先验立项卡 β）、不开 1（with_vectors 留采纳路径：先离线探针实测收益再并入下一次基线事件）；刻度重校**不在本批**；文档 docs/V3.2-拍板执行-20261213.md + docs/superpowers/plans/2026-12-13-v32-正确性内容批.md
 差距块（下一章 B，规格+计划已成文 docs/superpowers/specs|plans/2026-12-13-v32-能力差距*）: 排在本批 A/B/C 全落地之后
+G1 后端: complete（commit **80d2207**）——gap_analysis.py 纯函数五类分类+P1–P4+排序键+前3/hidden_count；schemas GapItem/GapBlock+ReportResponse.gaps=None 兼容旧快照；build_report_response 一处接线零新增查询；**70 条新测试**（含隔离断言：全 app 树仅装配处一处引用，scoring/judging/anchors/alignment/vocabulary 零 import）；探针复核四数 1215/1125 挂上(92.6%)/90/663/17 与终态逐位一致、50 组现状分与改前基线逐位相同（零模型调用）
+G2 前端: complete（commit **0935dbd**）——Report.vue 区块五（亮点后/未解析前）前三卡片+折叠面板+空块 v-if+focusQuote 复用；vitest **72 passed**、vue-tsc 0；ask 原样展示逐字断言钉死「前端不改写反问句」红线
+G1+G2 联合评审: Needs fixes（2 MUST）→ **修复落地 465c745**：①evidence_hint 收敛单一 ev_code 形状（G1 曾尾随 str(end)、G2 曾给 number 形状+死分支——并行实现拼接错位，仲裁=单一形状年份归 ask 文案，两侧+规格三处同步改）；②(旁观,s=1) 无 hit 键折回误出「角色旁观」→ 改不出项（真成因=命中=0，与带键时口径一致）；后端 72/前端 72/tsc 0 复验绿。MAY-FIX 记账：隔离 canary 阴性对照未随提交（防护本身有效）、G2 声明基线 65/28→ 实为 64/27（终点 72/35 真实）、Report.vue 两段模板近似重复（卫生项不阻塞）
+  勘误: 会话起始 gitStatus 快照的 288dcc0「建档引导」线与「前端 292」**不在本仓**（git cat-file fatal、全史零命中、HEAD=179 提交）——属另一工作线仓库的记账，与本仓 vitest 口径无关
+  附带收尾: label_tool 生成器用例子进程显式 utf-8 环境（**d009d5f**）——修掉「随调用方 locale 漂成假失败」的预存环境问题（G1 全量跑曾撞上），带/不带 PYTHONIOENCODING 双环境实测绿
 Task A（时间带 PRD 对齐）: complete（commit **610b200** + 评审 MUST-FIX **c61f3a3**，未推）
   评审: Needs fixes（1 MUST：混合池 s=2 用例缺失）→ 修复落地 c61f3a3 ⇒ **Approved**（评审者实测复核 pytest 940；其余 7 核查点全过——边界恰两处、锚定表次序严格还原 PRD、软素质分支等价声明属实、夹具 7 文件逐处手算诚实、measure_wave3 注释属实、无越界改动）
   修法: evidence.py 两处边界 3→5（detect L129 / _enrich L172）——**all_before_5y 值追上名字**；anchors 软素质分支保留并注明与一般路径算术等价、回滚语义改整提交 revert；config.py 注释同步；measure_wave3_candidates.py 双处头注（候选 B 预期翻转 0，逻辑零改动）
