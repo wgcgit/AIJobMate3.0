@@ -1680,6 +1680,12 @@ with_vectors 探针（醒前清单 #5）: complete（commit **65b8546**，未推
   门: 充值后一条命令补完 True 臂（--with-vectors --vector-sample /d/tmp/aijm_vec_sample.json，≈28 次 embedding 请求）⇒ 届时按判据拍「并入基线事件 / 永久搁置」
   pytest 全量 **1052 passed**（含刻度代理并发新用例）
   ⚠️ 归属注记: **bc6611e** 顺手带进了刻度代理在飞的 caliber_probe.py 留痕 hunk（level_of/weight_of 13 行，自包含无害）——刻度代理后续提交不含该块；共享树纪律：刻度代理落地前控制器不再提交 backend/** 路径
+刻度重校离线分析（醒前清单 #4）: complete（commit **0a92d91** 穷举脚本 + **42aa4b5** 配置旗+11 单测，未推→随尾包推）——**判定：达标路径存在 ✓（29/154 变体上限 ≥0.75）**
+  基线复现: 四锚逐位全中（17/28-50/0.720/ρ0.741 vs 合并正本）；数据源 --fast 重跑探针（taskC_runs 是空壳不可用），备份 /d/tmp/aijm_caliber_scale_backup，权威产物 D:/tmp/aijm_caliber_scale/（含全变体表 JSON）；全程零 chat 调用
+  机制: 权重族/贡献曲线族单独顶 0.740 推不过；**覆盖合成 S×(γ+(1−γ)C) 唯一单族过线**（按覆盖度重排分数序非平移，ρ 同步上 0.78–0.84）；state 一字未碰（663/90 对一切聚合变体不动）
+  实现: `SCALE_RECAL_VARIANT`（config 默认 None=现制逐位不变）+ scoring.SCALE_RECAL_PRESETS 三预设 + analysis/persistence 接线 + 未知旗名抛错；11 条单测（None≡现制严格逐位）；旗下端到端探针 50/50 与离线重算逐位一致
+  ⚠️ 口径勘误（钉进决策包）: 「矩阵 0.620/对外 0.588」= vs r2，判决三数 = vs 合并正本；**vs r2 基线上限本身 0.760**——标注口径选择在基线就翻转判决 ⇒ 一律用合并正本
+  **控制器裁决**: **今晚不翻生产默认**（γ=0.75 最优线四档折三档 / γ=0.1 有 6 失配待审计 / 分数轴缩尺=PRD 条款级变更 / 按既定「一次重认」原则应与立项卡 α/β 同窗）——推荐 γ=0.1（前置=6 失配组证据审计），决策包 `backend/exp/packs/刻度重校采纳决策包_20261214.md` 留主理人拍板；旗默认 None 生产零变化已 1052 测试钉死
 Task A（时间带 PRD 对齐）: complete（commit **610b200** + 评审 MUST-FIX **c61f3a3**，未推）
   评审: Needs fixes（1 MUST：混合池 s=2 用例缺失）→ 修复落地 c61f3a3 ⇒ **Approved**（评审者实测复核 pytest 940；其余 7 核查点全过——边界恰两处、锚定表次序严格还原 PRD、软素质分支等价声明属实、夹具 7 文件逐处手算诚实、measure_wave3 注释属实、无越界改动）
   修法: evidence.py 两处边界 3→5（detect L129 / _enrich L172）——**all_before_5y 值追上名字**；anchors 软素质分支保留并注明与一般路径算术等价、回滚语义改整提交 revert；config.py 注释同步；measure_wave3_candidates.py 双处头注（候选 B 预期翻转 0，逻辑零改动）
