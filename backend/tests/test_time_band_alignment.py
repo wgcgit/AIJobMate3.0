@@ -140,6 +140,17 @@ class TestAnchorTable35BandRevives:
         assert facts.is_stale is True
         assert apply_anchor_table(facts) == ("部分满足", 1)
 
+    def test_mixed_3to5_band_and_before5y_no_recent_lands_s2(self):
+        """混合池（带 + 5 年外，无 recent）⇒ 非全体 stale ⇒ any_3_to_5 ⇒ s=2
+        （修前旧 3 年边界下全体旗 True 被抢进 s=1 —— 预期翻转类，钉死；
+        PRD s=1 要求「全部」证据来自 5 年前，混合池不满足该条件）。"""
+        facts = compute_anchors(_req(), [_acc("E01", 2022), _acc("E02", 2019)],
+                                "主导")
+        assert facts.is_stale is False
+        assert facts.any_3_to_5 is True
+        assert facts.is_recent is False
+        assert apply_anchor_table(facts) == ("部分满足", 2)
+
     def test_mixed_recent_and_3to5_keeps_satisfied_band(self):
         """混合（有 recent 有 3–5y）⇒ recent_ok ⇒ 满足档照旧（4，无量化）。"""
         facts = compute_anchors(_req(), [_acc("E01", 2025), _acc("E02", 2022)],
