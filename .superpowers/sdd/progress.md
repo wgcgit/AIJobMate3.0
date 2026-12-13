@@ -1661,9 +1661,24 @@ Wave25 Task 4（M5 + 收官 + 推远端）: **complete**（commit 591edac，推�
 == V3.2 正确性内容批（2026-12-13 深夜，主理人授权「继续做等你拍板的事」）==
 拍板七件: 执行 3（A 时间带 / B R16 / C 词表内容）、立项 2（R05 covered_ratio 立项卡 α、family_id 族先验立项卡 β）、不开 1（with_vectors 留采纳路径：先离线探针实测收益再并入下一次基线事件）；刻度重校**不在本批**；文档 docs/V3.2-拍板执行-20261213.md + docs/superpowers/plans/2026-12-13-v32-正确性内容批.md
 差距块（下一章 B，规格+计划已成文 docs/superpowers/specs|plans/2026-12-13-v32-能力差距*）: 排在本批 A/B/C 全落地之后
-Task A（时间带 PRD 对齐）: complete（commit **610b200**，未推；评审进行中）
+Task A（时间带 PRD 对齐）: complete（commit **610b200** + 评审 MUST-FIX **c61f3a3**，未推）
+  评审: Needs fixes（1 MUST：混合池 s=2 用例缺失）→ 修复落地 c61f3a3 ⇒ **Approved**（评审者实测复核 pytest 940；其余 7 核查点全过——边界恰两处、锚定表次序严格还原 PRD、软素质分支等价声明属实、夹具 7 文件逐处手算诚实、measure_wave3 注释属实、无越界改动）
   修法: evidence.py 两处边界 3→5（detect L129 / _enrich L172）——**all_before_5y 值追上名字**；anchors 软素质分支保留并注明与一般路径算术等价、回滚语义改整提交 revert；config.py 注释同步；measure_wave3_candidates.py 双处头注（候选 B 预期翻转 0，逻辑零改动）
   测试: 新增 test_time_band_alignment.py 9 条（旗边界真 5 年 + 锚定表 s=2 死格复活/全 5 年前 s=1/混合照满足）；夹具卫生扫 7 文件（「not recent」间接推导→显式 end_year；test_model_judging E09 旧夹具旗值/年份矛盾顺手修、断言无变化）；全量 **940 passed / 0 failed**（931+9）
   测量: 四数逐位不动 660/95/16/0.625/**0.620**；flip_audit_wave2 逐条 1215 要求**翻转 0 条**（锚定集恰好没有「非软素质类整池 3–5 年带」池子；s=2 复活对所有类生效已由单测钉死）；波 3 已采纳 2 翻转保持（数据分析_04 R25 / 市场营销_02 R11 部分满足/2）；人工重锚 ρ 0.707/上限 0.700 不变；判据全过 ⇒ **采纳**
   产物: 探针备份 D:/tmp/aijm_caliber_taskA_backup、翻转审计 D:/tmp/taskA_flip_audit.json（不进仓库）
   ⚠️ 预存缺陷上报（→ Task A2）: detect_time_range 的 `_YEAR.findall` 正则带捕获组 (19|20) ⇒ findall 返回捕获串——多年份 quote 走回退路径时 start/end=19/20 恒错、单年份回退 end=now_year ⇒ recent_3y 假近期；仅模型未给 time_range 的兜底路径生效，新旧语义在该路径同值，不影响本批任何测量；修法 = finditer 取 m.group(0)，单独成修独立测量
+Task A2（findall 捕获组修复）: complete（commit **348ac78**，未推；控制器自审通过——一行正则 + 5 条 TDD 用例 + 注释，单年份回退按设计保留并注明）
+  修法: `_YEAR` 改非捕获组 `(?:19|20)\d{2}`（护住全部 findall/search 调用点；全库仅 detect_time_range 一处使用，year_verify 的 _MIN_YEARS 是不同符号）
+  测试: TestDetectTimeRangeQuoteFallback 5 条（多年份真年 / 19xx+20xx 整年与旗 / 至今 / 单年份=设计钉住 / 1998 不折 19），先红后绿；全量 **959 passed**（= 941 + A2 的 5 + **并行 Task B 未提交的 13 条** test_retrieval_query.py，非 A2 产出）
+  测量: **归 A2 位移结构性为零**——探针路径不调 detect_time_range（input_cache 原样回 EvidenceBlock），且 1203 条缓存证据中 tr=None 的 389 条无一含多年份；翻转 0 如实声明
+Task B（R16 对齐层修法）: complete（commit **44fea25**，未推；评审进行中）
+  事实链: 结构化缓存 jd_08 R16 capability="设计工具使用" 丢 Figma/Sketch token（只存 substitutes/text）→ 检索串 `capability or text` 够不着证据、族内唯一候选 #826 AI辅助设计（泛词子串 0.70 假锚、信号零重叠）→ 未证明；正确锚 #769 设计协作工具（信号含 Figma+Sketch）；**修在检索层，红线未触发**（结构化提示词未动、缓存全命中、探针零调用）
+  修法: `vocabulary.retrieval_query(capability,text)`——capability 丢 text 的具名拉丁词项时整串回退 text（回退后与「无 capability」分支同形状，不引入第三种查询形状）；alignment.py 与 judging.build_candidates 两消费点同源换用；13 条单测 test_retrieval_query.py
+  爆炸半径: 11 条要求/6 个 JD 触发（figma/sketch、mysql、redis、ci/cd、pandas、react/vue、webpack/vite、html/css、react native、python/java、sop——同款丢词）；状态/分数变化 23（**升级 10 全真证据抽验过** / **降级 13 逐条核到简历原文全是错锚假证明拆除**）+ 仅挂靠变化 27
+  四数: 660→**663**（+7 诚实杀 −4 翻正）/ 95 不变 / 出分组 16→**17**（+后端_01 R05 翻正放行，human 优秀=产品 优秀 相符）/ 对外 0.625→0.588（分母+1，命中恒 10）/ **矩阵 0.620 不变**
+  门槛相关: **B 类 4/8→7/8**（验收门 ≥6/8 过；新增翻正 = R16 本尊、后端_01 R05、电商_01 R24）；波 3 两翻转保持；pytest **959 passed**
+  人工重锚: 矩阵 ρ 0.707→**0.741**（仍达标）、可达上限 0.700→**0.720**（<0.75 刻度缺口性质不变）、PRD 线一致率 28/50 不变；对外 ρ 0.404、命中恒 8 分母 17
+  **裁决（控制器，主理人授权内）**: ⑦-1 对外分位线下降 = **采纳 + 判据补「分母归因放行」条款**（波 2.5 毒分退场先例同款）——原 16 可比组零降级；净零命中 = +1 真一致（后端_01）−1 刻度过冲（电商_03 R08 真证据 +2.8 越线，human 良好 vs 产品优秀 = 已钉死的刻度缺口现象非判错）；revert 等于保 3 条真假证明。醒报告置顶请主理人追认。⑦-2 **gate2 跑批超支 1215 次判定调用如实入账**（gate2 不强制 PER_ITEM_MODEL_JUDGING=False 的脚枪；测量未损——逐组分数字节级一致证明两路径同判）；护栏待补。⑦-3 R20 小程序半覆盖 = Task C 验收项（「跨端开发」标签落地应回满）。B 类剩 1 条待查名。
+  工件: 翻转审计 D:/tmp/taskB_flip_audit.json（50 = 27 挂靠 + 13 降 + 10 升）
+  （A2 污染注收口：A2-only 四数 = 基线逐位不变已证；全批干净增量复测 = 批末 Task D，待 C 落地后跑）
