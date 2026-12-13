@@ -1665,7 +1665,14 @@ G1 后端: complete（commit **80d2207**）——gap_analysis.py 纯函数五类
 G2 前端: complete（commit **0935dbd**）——Report.vue 区块五（亮点后/未解析前）前三卡片+折叠面板+空块 v-if+focusQuote 复用；vitest **72 passed**、vue-tsc 0；ask 原样展示逐字断言钉死「前端不改写反问句」红线
 G1+G2 联合评审: Needs fixes（2 MUST）→ **修复落地 465c745**：①evidence_hint 收敛单一 ev_code 形状（G1 曾尾随 str(end)、G2 曾给 number 形状+死分支——并行实现拼接错位，仲裁=单一形状年份归 ask 文案，两侧+规格三处同步改）；②(旁观,s=1) 无 hit 键折回误出「角色旁观」→ 改不出项（真成因=命中=0，与带键时口径一致）；后端 72/前端 72/tsc 0 复验绿。MAY-FIX 记账：隔离 canary 阴性对照未随提交（防护本身有效）、G2 声明基线 65/28→ 实为 64/27（终点 72/35 真实）、Report.vue 两段模板近似重复（卫生项不阻塞）
   勘误: 会话起始 gitStatus 快照的 288dcc0「建档引导」线与「前端 292」**不在本仓**（git cat-file fatal、全史零命中、HEAD=179 提交）——属另一工作线仓库的记账，与本仓 vitest 口径无关
+  附带收尾: label_tool 生成器用例显式 utf-8 环境（**d009d5f**）
   附带收尾: label_tool 生成器用例子进程显式 utf-8 环境（**d009d5f**）——修掉「随调用方 locale 漂成假失败」的预存环境问题（G1 全量跑曾撞上），带/不带 PYTHONIOENCODING 双环境实测绿
+G3 真机走查: complete（**零模型调用**——历史报告现算 gaps 与生产同一装配路径；Edge+本机 Playwright headless 1440×1000；8000 被另一会话 IPAssistant V3 占用 ⇒ 后端起 8010/前端 3000，收尾进程全杀、8000 外部进程未动）
+  走查对象 report 15（跨族波 JD，20 判定行，gaps 13 hidden 10，P1–P4 俱全）+ report 30（唯一判定=门槛项 ⇒ items=[] 整块不渲染真机确认）+ 全库 36 报告生产 build_gaps 离线扫描
+  8 点清单全过: 块位置（证据矩阵→亮点→差距）/前三=3/类别分色与 P1–P4 验色（四色全现身）/13 条 ask 逐字条件句/抽核 2 条与矩阵呼应（R03 must 未证明⇒P1、R01 s=4 缺量化⇒P4 引用恰好 E01/E06）/门槛与满分排除实证/折叠 10 条/引用点击全矩阵 E01 六行同亮 quote-focus/分数与库值逐位一致（纯展示不动四数）
+  发现并已修: **plus（加分项）被防御折叠成 core⇒P2** 压过真 core P3 项（R18/19/20 Kafka/高并发/秒杀实证）→ 修复 452ec43（plus 与 nice 同级 P3，规格+实现+测试三处，75 测试绿）
+  观察项（留主理人）: 时效/旁观/年限三类全库无真实样本（分色仅测试覆盖）；引用聚焦不自动滚动+同 ev_code 多行同亮（现实现即如此）
+  截图 7 张 D:/tmp/g3_shots/（不进仓库）；走查脚本与产物 D:/tmp（g3_walk.mjs/g3_walk_result.json）
 Task A（时间带 PRD 对齐）: complete（commit **610b200** + 评审 MUST-FIX **c61f3a3**，未推）
   评审: Needs fixes（1 MUST：混合池 s=2 用例缺失）→ 修复落地 c61f3a3 ⇒ **Approved**（评审者实测复核 pytest 940；其余 7 核查点全过——边界恰两处、锚定表次序严格还原 PRD、软素质分支等价声明属实、夹具 7 文件逐处手算诚实、measure_wave3 注释属实、无越界改动）
   修法: evidence.py 两处边界 3→5（detect L129 / _enrich L172）——**all_before_5y 值追上名字**；anchors 软素质分支保留并注明与一般路径算术等价、回滚语义改整提交 revert；config.py 注释同步；measure_wave3_candidates.py 双处头注（候选 B 预期翻转 0，逻辑零改动）
