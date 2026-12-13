@@ -110,6 +110,16 @@ class Settings(BaseSettings):
     COVERAGE_FLOOR: float = 0.60
     MUST_WEIGHT_FLOOR: float = 0.40
 
+    # ---- 分数刻度重校变体旗（V3.2 离线穷举的采纳候选）⚠️ **默认 None = 现制逐位不变** ——
+    #
+    # 出处：`exp/scale_recal_experiment.py`（2026-12-14，50 组锚定集 / 1215 条要求全穷举，
+    #   判定层 state/s_i 一字不动，只动聚合的乘子/曲线/覆盖合成层）。
+    # 背景：门槛 1 人工判决「ρ 0.741 达标、档位一致率可达上限 0.720 < 0.75 不达标」
+    #   ⇒ 刻度缺口钉死；本旗是穷举出来的达标路径（可达上限 ≥0.75 的聚合口径变体）。
+    # ⚠️ **采纳裁决留控制器/主理人**——旗开着会改所有分数 ⇒ 基线重认。
+    # 合法取值见 `scoring.SCALE_RECAL_PRESETS`；None/未知外的名字会直接抛错（不静默）。
+    SCALE_RECAL_VARIANT: str | None = None
+
     # 词表检索：岗位族优先信号数
     REQUIRED_SIGNALS_HIT: int = 2
 

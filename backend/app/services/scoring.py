@@ -51,6 +51,54 @@ COVERAGE_FLOOR = 0.60        # 覆盖度护栏
 # s 五档锚定表：贡献系数 = (s - 1) / 4
 SCORE_CONTRIBUTION = {5: 1.00, 4: 0.75, 3: 0.50, 2: 0.25, 1: 0.00}
 
+# ---------------------------------------------------------------- 刻度重校变体旗
+#
+# ⚠️ **默认 None = 现制逐位不变** ✓✓ —— 本表是「分数刻度重校」离线穷举
+# （`exp/scale_recal_experiment.py`，2026-12-14，50 组锚定集 / 1215 条要求，
+# 判定层 state/s_i 一字不动、只动聚合的乘子/曲线/覆盖合成层）筛出的**达标变体**：
+# 门槛 1 人工判决「可达上限 0.720 < 0.75」的缺口，存在聚合口径变体能补上。
+#
+# ⚠️ **采纳裁决留控制器/主理人** ✓✓ —— 旗开着会改所有分数 ⇒ 基线重认。
+# 每个预设在离线穷举里的实测（矩阵口径 / 对照 anchor50_human 合并正本）：
+# | 预设                | 公式                     | 可达上限 | ρ     | 冻结PRD矩阵 | 对外@冻结PRD |
+# | coverage_product    | S×C                      | 0.780   | 0.843 | 28/50(持平) | 7/17(降 ⚠️) |
+# | coverage_blend_010  | S×(0.10+0.90·C)          | 0.780   | 0.838 | 29/50(升)   | 8/17(持平,换组) |
+# | coverage_blend_075  | S×(0.75+0.25·C)          | 0.760   | 0.785 | 33/50(升)   | 9/17(升) |
+SCALE_RECAL_PRESETS: dict = {
+    "coverage_product": {"gamma": 0.0},
+    "coverage_blend_010": {"gamma": 0.10},
+    "coverage_blend_075": {"gamma": 0.75},
+}
+
+
+def resolve_scale_recal(name: Optional[str]) -> Optional[dict]:
+    """旗名 ⇒ 变体参数；None ⇒ None（现制）。未知名字直接抛错（不静默）。"""
+    if name is None:
+        return None
+    if name not in SCALE_RECAL_PRESETS:
+        raise ValueError(
+            f"未知 SCALE_RECAL_VARIANT：{name!r}，合法取值："
+            f"{sorted(SCALE_RECAL_PRESETS)}"
+        )
+    return SCALE_RECAL_PRESETS[name]
+
+
+def _recal_weight(level: str, weight: float, spec: dict) -> float:
+    """变体的权重乘子层（level 乘子 / 平方主导化）。None 预设不含此层。"""
+    wmode = spec.get("wmode", "linear")
+    if wmode == "sq_all":
+        w = weight * weight
+    elif wmode == "sq_must":
+        w = weight * weight if level == "must" else weight
+    else:
+        w = weight
+    k1, k2 = spec.get("k1", 1.0), spec.get("k2", 1.0)
+    if level == "must":
+        w *= k1
+    elif level in ("nice", "plus"):
+        w *= k2
+    return w
+
 # state 与 score 的一一对应，落库校验器强制
 STATE_SCORE_RANGE = {
     "满足": {3, 4, 5},
@@ -272,6 +320,7 @@ def aggregate(
     weights: List[float],
     levels: List[str],
     coverage_floor: float = COVERAGE_FLOOR,
+    scale_recal_variant: Optional[str] = None,
 ) -> AggregateResult:
     """聚合：覆盖度 C 与加权分 S。
 
@@ -291,7 +340,26 @@ def aggregate(
 
     ⚠️ 分母是**全量权重**（`total_weight`），分母不许动 ——
     未提及项的权重照样在分母里，它压的是覆盖度。
+
+    ⚠️ **刻度重校变体旗**（`scale_recal_variant`）——
+    默认 `None` = 现制公式**逐位不变**（上面的硬约束一条不动）✓✓。
+    旗名对应 `SCALE_RECAL_PRESETS` 里的预设，按三层依次生效：
+    ① 权重乘子层（level 乘子 / 平方主导化，作用在**归一化+地板之后**的权重上，
+       覆盖度随之按变体权重重算）；
+    ② J 口径层（`s1_excl`：s=1 的项逐出 J，覆盖度与分子分母一起动）；
+    ③ 贡献曲线 + 覆盖合成层（c(s) 查变体表；S_final = S×(γ+(1−γ)·C)）。
+    未知旗名直接抛错（不静默）。
     """
+    spec = resolve_scale_recal(scale_recal_variant)
+    if spec is not None and (
+        spec.get("wmode", "linear") != "linear"
+        or spec.get("k1", 1.0) != 1.0
+        or spec.get("k2", 1.0) != 1.0
+    ):
+        # ① 权重乘子层：作用在生产权重（归一化 + must 地板压缩后）上，
+        #    覆盖度随之按变体权重重算（与离线穷举 `recompute` 同一顺序）✓✓
+        weights = [_recal_weight(lv, w, spec) for lv, w in zip(levels, weights)]
+
     total_weight = sum(weights)
     if total_weight <= 0 or not results:
         return AggregateResult(
@@ -304,6 +372,8 @@ def aggregate(
     judged_idx = [
         i for i, r in enumerate(results)
         if r.state != "简历未证明" and not _is_unmentioned_gate(r)
+        and not (spec is not None and spec.get("s1_excl")
+                 and r.score == 1)
     ]
     judged_weight = sum(weights[i] for i in judged_idx)
 
@@ -333,17 +403,30 @@ def aggregate(
     # S
     score = None
     if judged_weight > 0:
+        # 贡献曲线：现制 = SCORE_CONTRIBUTION（与 (s−1)/4 逐位相同 ✓✓）；
+        # 变体 = 同一张表按预设覆盖 c4/c3/c2/c1。
+        curve = dict(SCORE_CONTRIBUTION)
+        if spec is not None:
+            curve.update({
+                4: spec.get("c4", 0.75), 3: spec.get("c3", 0.50),
+                2: spec.get("c2", 0.25), 1: spec.get("c1", 0.00),
+            })
         acc = 0.0
         for i in judged_idx:
             s = results[i].score
             if s is None:
                 continue
-            acc += weights[i] * ((s - 1) / 4.0)
+            acc += weights[i] * curve[s]
         raw_score = 100.0 * acc / judged_weight
         # PRD §聚合与护栏第 2 条：覆盖度低于 0.60 时不出分数与分档，只给已判定项的矩阵。
         # 分数仍然算出来（用于日志与内部核对），但不对外输出。
         if coverage >= coverage_floor:
-            score = raw_score
+            if spec is not None and spec.get("gamma", 1.0) != 1.0:
+                # ③ 覆盖合成层：S_final = S × (γ + (1−γ)·C)
+                gamma = spec["gamma"]
+                score = raw_score * (gamma + (1.0 - gamma) * coverage)
+            else:
+                score = raw_score
 
     return AggregateResult(
         score=score,

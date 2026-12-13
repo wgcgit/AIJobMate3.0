@@ -538,7 +538,8 @@ def run_analysis(
                 )
                 for r, w, j in zip(requirements, weights, judgements)
             ]
-            a = aggregate(jr, weights, levels, coverage_floor=settings.COVERAGE_FLOOR)
+            a = aggregate(jr, weights, levels, coverage_floor=settings.COVERAGE_FLOOR,
+                          scale_recal_variant=settings.SCALE_RECAL_VARIANT)
             return a.score if a.score is not None else 0.0
 
         sampled_codes = select_sampled_codes(requirements, weights)
@@ -689,7 +690,8 @@ def run_analysis(
         for r, w, j in zip(requirements, weights, judgements)
     ]
     with _stage_timer(result.stage_timings, "aggregating"):
-        agg = aggregate(jresults, weights, levels, coverage_floor=settings.COVERAGE_FLOOR)
+        agg = aggregate(jresults, weights, levels, coverage_floor=settings.COVERAGE_FLOOR,
+                        scale_recal_variant=settings.SCALE_RECAL_VARIANT)
         result.aggregate = agg
         result.band = assign_band(agg.score, band_thresholds or {}, band_enabled)
         result.band_enabled = band_enabled and agg.score is not None

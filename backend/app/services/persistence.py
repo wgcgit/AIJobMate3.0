@@ -421,7 +421,8 @@ def recompute_aggregate(
             is_gate=r.gate_rule is not None,
         ))
 
-    agg = aggregate(jresults, weights, levels, coverage_floor=settings.COVERAGE_FLOOR)
+    agg = aggregate(jresults, weights, levels, coverage_floor=settings.COVERAGE_FLOOR,
+                    scale_recal_variant=settings.SCALE_RECAL_VARIANT)
 
     # 写回要求项的实际权重
     for r, w in zip(reqs, weights):
