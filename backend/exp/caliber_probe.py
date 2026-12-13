@@ -111,6 +111,60 @@ ONLY = set(filter(None, (os.environ.get("AIJM_PROBE_ONLY") or "").split(",")))
 #: ⇒ ⇒ **名单从哪来？⇒ 数据驱动** ⇒ 由「实际挂错了的要求」的检索轨迹反推 ✓ ✓
 GENERIC_FILE = os.environ.get("AIJM_PROBE_GENERIC", "")
 
+#: ⚠️ **with_vectors 采纳路径探针** ✓ ✓（docs/V3.2-拍板执行-20261213.md §二·附）
+#:
+#: `--with-vectors` ⇒ 词表索引**带向量载入**（`load_index(with_vectors=True)`）
+#: + 样本查询（`--vector-sample` 指定的 JSON）逐条算 embedding
+#: ⇒ 向量分支（cosine 候选）在这批查询的挂靠竞争里激活。
+#:
+#: ⚠️ **默认关（False）= 逐位现制** ✓ ✓ —— 不带旗时连 `make_vector_search`
+#: 都不会被调到，词表也照旧 `with_vectors=False` 载入 ⇒ 产物与 C 终态逐位一致 ✓ ✓
+#:
+#: ⚠️ **成本口径** ✓ ✓ —— 全量 = 每条检索查询一次 embedding（锚定集 50 组
+#: ≈225 个唯一查询 > 200 ⇒ 按采纳路径纪律走**抽样方案**：样本由
+#: `exp/build_vector_sample.py` 离线构建）。每条查询 = **1 次 HTTP 请求、
+#: 单批 1 条 ≤ 10 条/请求** ✓ ✓；chat 模型调用恒为 0（上游吃 model_input_cache）✓ ✓。
+WITH_VECTORS = False
+VECTOR_SAMPLE_FILE = ""
+
+
+def embed_sample_queries(llm, queries, stats):
+    """样本查询 → 向量表（with_vectors 变体专用）。
+
+    - 每条查询一次 `llm.embed`（= 1 次 HTTP 请求，单批 1 条 ≤ 10 条/请求 ✓）；
+    - 失败的那条**不进表** ⇒ 该查询退回现制（vector=None）⇒ 降级可见不静默 ✓。
+    """
+    from app.services.llm import EmbeddingUnavailable
+    vec_map = {}
+    for q in queries:
+        stats["embedding_请求"] += 1
+        try:
+            vec_map[q] = llm.embed(q)
+        except EmbeddingUnavailable as e:
+            stats["embedding_失败"] += 1
+            print(f"  ⚠️ embedding 失败（该查询退回现制 vector=None）："
+                  f"{q[:40]}…：{e}", flush=True)
+    return vec_map
+
+
+def make_vector_search(index, vec_map, stats):
+    """给索引**实例**包一层 search：按查询串喂样本向量（with_vectors 变体专用）。
+
+    - 样本里的查询 ⇒ `vector=` 余弦候选参与打分（向量分支激活）；
+    - 样本外的查询 ⇒ `vector=None` ⇒ 与现制**逐位一致**；
+    - 只包这一个实例，`VocabularyIndex` 类与生产代码一行不动 ✓ ✓。
+    """
+    orig = index.search
+
+    def search(query, family=None, top_k=8, **kw):
+        if "vector" not in kw:
+            kw["vector"] = vec_map.get(query)
+        if kw.get("vector") is not None:
+            stats["带向量的检索查询"] += 1
+        return orig(query, family=family, top_k=top_k, **kw)
+
+    return search
+
 
 def _resolve(manifest_dir: Path, path: str) -> str:
     p = Path(path)
@@ -385,7 +439,8 @@ class _Probe:
         return agg.score
 
 
-def main() -> int:
+def build_arg_parser() -> argparse.ArgumentParser:
+    """探针的参数面 —— 抽出来给单测锁默认值（默认 = 逐位现制）✓ ✓"""
     ap = argparse.ArgumentParser(description="口径 ①（未对齐分支偏松）的量级探针")
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--limit", type=int, default=0)
@@ -398,9 +453,26 @@ def main() -> int:
         help="结果目录（默认 = 系统临时目录下的 aijm_caliber）✓ ✓ "
              "—— ⚠️ **不许写死盘符** ✓ ✓（repo_hygiene 那条用例盯着）✓",
     )
+    ap.add_argument(
+        "--with-vectors", action="store_true",
+        help="with_vectors 采纳路径探针：词表带向量载入 + 样本查询算 embedding，"
+             "向量分支（cosine 候选）参与挂靠竞争。**默认关 = 逐位现制**",
+    )
+    ap.add_argument(
+        "--vector-sample", default="",
+        help="样本查询 JSON（exp/build_vector_sample.py 的产物，含 queries 键）；"
+             "--with-vectors 时必填",
+    )
+    return ap
+
+
+def main() -> int:
+    ap = build_arg_parser()
     args = ap.parse_args()
-    global FAST
+    global FAST, WITH_VECTORS, VECTOR_SAMPLE_FILE
     FAST = args.fast
+    WITH_VECTORS = args.with_vectors
+    VECTOR_SAMPLE_FILE = args.vector_sample
     out_dir = Path(args.out_dir) if args.out_dir else (
         Path(tempfile.gettempdir()) / "aijm_caliber"
     )
@@ -413,9 +485,24 @@ def main() -> int:
     inputs = manifest["inputs"][: args.limit] if args.limit else manifest["inputs"]
 
     db = SessionLocal()
+    vec_stats: Dict[str, int] = {
+        "embedding_请求": 0, "embedding_失败": 0, "带向量的检索查询": 0,
+    }
     try:
         user = db.query(User).filter(User.username == "admin").first()
-        index = load_index(db, with_vectors=False)
+        index = load_index(db, with_vectors=WITH_VECTORS)
+        if WITH_VECTORS:
+            if not VECTOR_SAMPLE_FILE:
+                print("--with-vectors 需要 --vector-sample（样本查询 JSON）")
+                return 2
+            _sample = json.loads(_read(VECTOR_SAMPLE_FILE))
+            _queries = sorted({_q for _q in (_sample.get("queries") or []) if _q})
+            from app.services.llm import LLMClient as _VecLLM
+            _vec_map = embed_sample_queries(_VecLLM(), _queries, vec_stats)
+            index.search = make_vector_search(index, _vec_map, vec_stats)
+            print(f"with_vectors=True：词表向量 {sum(1 for e in index.entries if e.vector)} 条；"
+                  f"样本查询 {len(_queries)} 条，embedding 成功 {len(_vec_map)} / "
+                  f"失败 {vec_stats['embedding_失败']}（失败 ⇒ 该查询退回现制）", flush=True)
         if GENERIC_FILE:
             # ⇒ ⇒ **(i)：把黑名单里的信号从词表里剔掉** ✓ ✓
             with open(GENERIC_FILE, encoding="utf-8") as f:
@@ -601,6 +688,10 @@ def main() -> int:
         )
 
     out = {"rows": rows, "skipped": skipped}
+    if WITH_VECTORS:
+        # ⚠️ 向量统计**只在变体跑**里写 ⇒ 默认跑的产物逐字节不变 ✓ ✓
+        out["with_vectors"] = True
+        out["向量统计"] = dict(vec_stats)
     out_path = out_dir / "aijm_caliber_probe.json"
     out_path.write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
     un_path = out_dir / "aijm_caliber_unaligned.json"
@@ -662,7 +753,11 @@ def main() -> int:
     print(f"换 (h)（**学历/专业类不适用时效锚点**）会改状态/分数的：{tot_ch} 条"
           f"（{tot_ch / max(tot_req,1) * 100:.1f}%）　出分组数 {scored_h}/50"
           f"（现状 {scored_now}/50）")
-    print(f"总模型调用：{sum(r['调用'] or 0 for r in rows)}")
+    print(f"总模型调用：{sum(r['调用'] or 0 for r in rows)}（chat 档；探针吃缓存应恒 0）")
+    if WITH_VECTORS:
+        print(f"with_vectors：embedding 请求 {vec_stats['embedding_请求']} 次"
+              f"（失败 {vec_stats['embedding_失败']}，单批 1 条 ≤ 10 条/请求）"
+              f"　带向量的检索 {vec_stats['带向量的检索查询']} 次")
     print(f"汇总已写入 {out_path}")
     print(f"挂不上的那批的明细已写入 {un_path}")
     print(f"「简历未证明」那批的明细已写入 {up_path}")
