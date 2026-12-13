@@ -88,9 +88,10 @@ def _assert_same(out, ref):
 # ---- 开关语义
 
 
-def test_year_verify_disabled_by_default():
-    """默认关（波 2 Task 3 只接线）。Task 4 实测 PASS 翻 True 时要同步改本条。"""
-    assert settings.YEAR_VERIFY_ENABLED is False
+def test_year_verify_enabled_by_default():
+    """默认开（波 2.5 T4.7 采纳：主理人拍板毒分退场判性 + 判据条款修订）。
+    回滚 = 关本开关，代码留档。开关关的逐位一致测试不受影响（显式传 False）。"""
+    assert settings.YEAR_VERIFY_ENABLED is True
 
 
 def test_switch_off_is_bit_identical_with_reference(monkeypatch):
