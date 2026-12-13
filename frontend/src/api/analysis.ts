@@ -168,7 +168,7 @@ export interface GapItem {
   /** 补料反问 —— 后端模板生成，前端原样展示，不改写 */
   ask: string
   /** 引用的 ev_code 列表；时效类给证据最后年份（end_year） */
-  evidence_hint: string[] | number
+  evidence_hint: string[]
   weight: number
 }
 

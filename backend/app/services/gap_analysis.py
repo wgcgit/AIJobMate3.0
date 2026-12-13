@@ -182,8 +182,10 @@ def _classify_partial(req_code, text, weight, level, cited, trace,
             # 规格 §3 模板：「{text} 的证据停在 {end_year} 年。如果近 3 年内…」
             ask=(f"{text} 的证据停在 {end} 年。如果近 3 年内还在用，"
                  "请补最近一次使用的场景与结果。"),
-            # 「evidence_hint = ev_code 列表或 end_year」—— 时效类尾随 end_year。
-            evidence_hint=_ev_codes(cited) + [str(end)],
+            # 「evidence_hint 恒为 ev_code 列表」（2026-12-14 联合评审仲裁收敛为单一
+            # 形状）—— 时效类年份由 ask 文案承载（「…的证据停在 {end} 年」），
+            # 不再往 hint 里塞数字尾巴（前端会把它当可点引用渲染错）。
+            evidence_hint=_ev_codes(cited),
             weight=weight,
         )
 
@@ -202,7 +204,12 @@ def _classify_partial(req_code, text, weight, level, cited, trace,
 
     # 命中数未知（纯计算路径 / 旧快照的轨迹里没有这个键）——
     # 按 (role, score) 折回最近的类（模块 docstring「命中数从哪来」）。
-    if role == "旁观":
+    # ⚠️ 折回口径（2026-12-14 联合评审 MUST-FIX 2 修正）：s=1 的唯一非时效
+    # 成因是**命中=0**（其余 s=1 成因都要求带旧日期证据 ⇒ 早被时效类截走），
+    # 而「命中=0 不出项」是规格 §3 字面 —— 所以 (旁观, s=1) 折回 **None**，
+    # 不许出「角色旁观」（旁观类要求命中≥2，与带 hit 键时的处理一致，
+    # 不然同一行有无轨迹键结论翻转）。
+    if role == "旁观" and score == 2:
         return _bystander(req_code, text, weight, level, cited)
     if score == 2:
         return _half_proven(req_code, text, weight, level, cited)

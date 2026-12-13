@@ -250,9 +250,6 @@
                 @click="focusQuote(code)"
               >{{ code }}</span>
             </template>
-            <span v-else-if="gapEndYear(gap.evidence_hint) !== null" class="gap-time">
-              证据截至 {{ gapEndYear(gap.evidence_hint) }} 年
-            </span>
           </div>
         </div>
 
@@ -281,9 +278,6 @@
                     @click="focusQuote(code)"
                   >{{ code }}</span>
                 </template>
-                <span v-else-if="gapEndYear(gap.evidence_hint) !== null" class="gap-time">
-                  证据截至 {{ gapEndYear(gap.evidence_hint) }} 年
-                </span>
               </div>
             </div>
           </n-collapse-item>
@@ -581,15 +575,11 @@ function gapSeverityTagType(severity: string): 'error' | 'warning' | 'info' | 'd
   return 'default' // P4
 }
 
-// evidence_hint 是「ev_code 列表或 end_year」二选一（规格 §5）：
-// 列表 → 渲染可点引用，点击复用证据矩阵的聚焦逻辑（focusQuote）；
-// 数字 → 渲染「证据截至 xx 年」（时效类）。
-function gapEvCodes(hint: string[] | number): string[] {
-  return Array.isArray(hint) ? hint : []
-}
-
-function gapEndYear(hint: string[] | number): number | null {
-  return typeof hint === 'number' ? hint : null
+// evidence_hint 恒为 ev_code 列表（2026-12-14 联合评审仲裁收敛为单一形状；
+// 规格 §5）—— 渲染可点引用，点击复用证据矩阵的聚焦逻辑（focusQuote）。
+// 时效类的年份由后端 ask 文案承载（「…的证据停在 xx 年」），不再有数字形状。
+function gapEvCodes(hint: string[]): string[] {
+  return hint
 }
 
 // ---------------------------------------------------------------- 权重调整

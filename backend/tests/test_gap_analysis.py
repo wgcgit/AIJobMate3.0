@@ -478,11 +478,13 @@ class TestGapItemShape:
                  cited_evidence=[_ev(code="E03", end_year=2025)])
         assert g.evidence_hint == ["E03"]
 
-    def test_stale_hint_appends_end_year(self):
-        """「evidence_hint(引用的 ev_code 列表或 end_year)」—— 时效类尾随 end_year。"""
+    def test_stale_hint_is_ev_codes_only_year_in_ask(self):
+        """evidence_hint 恒为 ev_code 列表（2026-12-14 联合评审 MUST-FIX 1：
+        收敛单一形状，前端按可点引用渲染）；时效年份由 ask 文案承载。"""
         g = _one(state="部分满足", score=1,
                  cited_evidence=[_ev(code="E02", end_year=2019)])
-        assert g.evidence_hint == ["E02", "2019"]
+        assert g.evidence_hint == ["E02"]
+        assert "2019" in g.ask
 
     def test_item_carries_weight_and_text(self):
         g = _one(state="简历未证明", score=None, weight=0.25, text="熟悉 K8s")
@@ -533,6 +535,24 @@ class TestLegacyShapeRows:
                               cited_evidence=[], search_trace="not-a-dict")
         block = build_gaps([row])
         assert block.items[0].category == "核心栈缺证"
+
+    def test_bystander_s1_without_hit_key_yields_nothing(self):
+        """折回口径（2026-12-14 联合评审 MUST-FIX 2）：无 hit 键时
+        (旁观, s=1) 的真成因是命中=0（其余 s=1 成因都要求带旧日期证据，
+        早被时效类截走）⇒「命中=0 不出项」⇒ 不许翻转成「角色旁观」——
+        同一行有无轨迹键结论必须一致。"""
+        g = _one(state="部分满足", score=1,
+                 cited_evidence=[_ev(code="E01")],  # 无时间信息 ⇒ 不落时效类
+                 search_trace={"query": "x"})  # 无 hit_signal_count 键
+        assert g is None
+
+    def test_bystander_s2_without_hit_key_still_bystander(self):
+        """对照：无 hit 键的 (旁观, s=2) 保持「角色旁观」（锚定表 s=2 旁观支）。"""
+        g = _one(state="部分满足", score=2,
+                 cited_evidence=[_ev(code="E01", role="旁观")],
+                 search_trace={"query": "x"})
+        assert g is not None
+        assert g.category == "角色旁观"
 
 
 # ---------------------------------------------------------------- 报告装配接线

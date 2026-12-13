@@ -592,7 +592,7 @@ function makeGaps() {
         severity: 'P2',
         text: '熟悉 Scala',
         ask: '熟悉 Scala 的证据停在 2019 年。如果近 3 年内还在用，请补最近一次使用的场景与结果。',
-        evidence_hint: 2019,
+        evidence_hint: ['E02'],
         weight: 0.3
       },
       {
@@ -711,10 +711,14 @@ describe('能力差距块（V3.2 区块五）', () => {
     expect(focused[0].text()).toContain('使用 Java 开发订单系统')
   })
 
-  it('end_year 形式的引用要展示年份', async () => {
+  it('时效条目的年份在 ask 文案里（hint 恒为 ev_code 列表，2026-12-14 仲裁）', async () => {
     const report = makeReport({ gaps: makeGaps() })
     const wrapper = await mountReport(report)
 
-    expect(wrapper.text()).toContain('证据截至 2019 年')
+    // evidence_hint 不再有数字形状——年份由后端 ask 承载，原样展示：
+    expect(wrapper.text()).toContain('熟悉 Scala 的证据停在 2019 年')
+    // 且 hint 里的 E02 照常渲染为可点引用：
+    const evChip = wrapper.findAll('.gap-top .gap-ev').find(w => w.text() === 'E02')
+    expect(evChip).toBeTruthy()
   })
 })
