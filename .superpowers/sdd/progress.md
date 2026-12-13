@@ -1657,3 +1657,13 @@ Wave25 Task 4（M5 + 收官 + 推远端）: **complete**（commit 591edac，推�
   ⚠️ 脚本口径注: anchor_metrics §① 的 0.200 系 DEFAULT_THRESHOLDS 无不匹配兜底键（<40 记一般）；生产语义=0.500，历史 0.263 同用该口径——已写进交付状态 §7
   入档三文档: 交付状态 §7 追加「波 2.5 + 波 3 终态」（四数总表 e242dac/a285018/ff75bb2 + 条款修订放行注：对外分母 19→16 毒分退场如实记，矩阵 50 组分母不变才是干净线）；缺陷清单 §7 两行去向改 V3.2 + 波 2.5 终核账块（两把钥匙=已落地采纳 a285018、波 3=已落地 ff75bb2）；待办 §10 第 1 件改已采纳上线、§11 第 1 件改已落地口径 B，新增 §12 终态清点七件（R16/R05立项/family_id/with_vectors/all_before_5y/挂不上+5 软技能候选/#238 兼任 R20 锚）+ 门槛 1 人工标注仍缺
   全量 pytest **931 passed / 0 failed**；报告 .superpowers/sdd/wave25-task-4-report.md
+
+== V3.2 正确性内容批（2026-12-13 深夜，主理人授权「继续做等你拍板的事」）==
+拍板七件: 执行 3（A 时间带 / B R16 / C 词表内容）、立项 2（R05 covered_ratio 立项卡 α、family_id 族先验立项卡 β）、不开 1（with_vectors 留采纳路径：先离线探针实测收益再并入下一次基线事件）；刻度重校**不在本批**；文档 docs/V3.2-拍板执行-20261213.md + docs/superpowers/plans/2026-12-13-v32-正确性内容批.md
+差距块（下一章 B，规格+计划已成文 docs/superpowers/specs|plans/2026-12-13-v32-能力差距*）: 排在本批 A/B/C 全落地之后
+Task A（时间带 PRD 对齐）: complete（commit **610b200**，未推；评审进行中）
+  修法: evidence.py 两处边界 3→5（detect L129 / _enrich L172）——**all_before_5y 值追上名字**；anchors 软素质分支保留并注明与一般路径算术等价、回滚语义改整提交 revert；config.py 注释同步；measure_wave3_candidates.py 双处头注（候选 B 预期翻转 0，逻辑零改动）
+  测试: 新增 test_time_band_alignment.py 9 条（旗边界真 5 年 + 锚定表 s=2 死格复活/全 5 年前 s=1/混合照满足）；夹具卫生扫 7 文件（「not recent」间接推导→显式 end_year；test_model_judging E09 旧夹具旗值/年份矛盾顺手修、断言无变化）；全量 **940 passed / 0 failed**（931+9）
+  测量: 四数逐位不动 660/95/16/0.625/**0.620**；flip_audit_wave2 逐条 1215 要求**翻转 0 条**（锚定集恰好没有「非软素质类整池 3–5 年带」池子；s=2 复活对所有类生效已由单测钉死）；波 3 已采纳 2 翻转保持（数据分析_04 R25 / 市场营销_02 R11 部分满足/2）；人工重锚 ρ 0.707/上限 0.700 不变；判据全过 ⇒ **采纳**
+  产物: 探针备份 D:/tmp/aijm_caliber_taskA_backup、翻转审计 D:/tmp/taskA_flip_audit.json（不进仓库）
+  ⚠️ 预存缺陷上报（→ Task A2）: detect_time_range 的 `_YEAR.findall` 正则带捕获组 (19|20) ⇒ findall 返回捕获串——多年份 quote 走回退路径时 start/end=19/20 恒错、单年份回退 end=now_year ⇒ recent_3y 假近期；仅模型未给 time_range 的兜底路径生效，新旧语义在该路径同值，不影响本批任何测量；修法 = finditer 取 m.group(0)，单独成修独立测量
