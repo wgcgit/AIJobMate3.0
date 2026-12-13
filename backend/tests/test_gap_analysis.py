@@ -307,14 +307,15 @@ class TestSeverityByLevel:
     """规格 §4 表逐行：P1<P2<P3<P4。"""
 
     @pytest.mark.parametrize("level,expected", [
-        ("must", "P1"), ("core", "P2"), ("nice", "P3"),
+        ("must", "P1"), ("core", "P2"), ("nice", "P3"), ("plus", "P3"),
     ])
     def test_unproven_ladder(self, level, expected):
+        """plus（加分项）与 nice 同级（2026-12-14 G3 走查裁定——不得按 core 折叠抬急）。"""
         g = _one(level=level, state="简历未证明", score=None)
         assert g.severity == expected
 
     @pytest.mark.parametrize("level,expected", [
-        ("must", "P1"), ("core", "P2"), ("nice", "P3"),
+        ("must", "P1"), ("core", "P2"), ("nice", "P3"), ("plus", "P3"),
     ])
     def test_year_category_shares_the_unproven_ladder(self, level, expected):
         """「年限门槛未达按其级别走与核心栈缺证相同的级，不单独抬急」（§4）。"""
@@ -322,7 +323,7 @@ class TestSeverityByLevel:
         assert g.severity == expected
 
     @pytest.mark.parametrize("level,expected", [
-        ("must", "P2"), ("core", "P3"), ("nice", "P3"),
+        ("must", "P2"), ("core", "P3"), ("nice", "P3"), ("plus", "P3"),
     ])
     def test_partial_family_ladder(self, level, expected):
         """时效/半证/旁观一族：must P2、core P3、nice P3。"""

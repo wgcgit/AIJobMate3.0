@@ -73,14 +73,17 @@ _CATEGORY_YEARS = "年限门槛未达"
 # ---- severity 阶梯（规格 §4 表）----
 # 核心栈缺证有两档：「未证明」变体走未证明阶梯，「半证」变体走部分档阶梯；
 # 年限门槛未达「按其级别走与核心栈缺证相同的级，不单独抬急」（§4 括注）。
-_SEV_UNPROVEN = {"must": "P1", "core": "P2", "nice": "P3"}
-_SEV_YEARS = {"must": "P1", "core": "P2", "nice": "P3"}
+# ⚠️ plus（加分项）与 nice 同级（2026-12-14 G3 真机走查裁定）：JD 结构化里
+# plus 是「加了更好」的第四档，语义≈nice——此前防御折叠成 core 把加分项
+# 未证明抬成 P2（report 15 的 R18/19/20 Kafka/高并发/秒杀压过真 core P3 项）。
+_SEV_UNPROVEN = {"must": "P1", "core": "P2", "nice": "P3", "plus": "P3"}
+_SEV_YEARS = {"must": "P1", "core": "P2", "nice": "P3", "plus": "P3"}
 # 时效 / 半证 / 旁观一族：must P2、core P3、nice P3。
-_SEV_PARTIAL = {"must": "P2", "core": "P3", "nice": "P3"}
+_SEV_PARTIAL = {"must": "P2", "core": "P3", "nice": "P3", "plus": "P3"}
 # 缺量化：任何级别都 P4（§4）。
 _SEV_QUANT = "P4"
 
-_LEVELS = ("must", "core", "nice")
+_LEVELS = ("must", "core", "nice", "plus")
 
 
 def build_gaps(judgement_items, now_year: Optional[int] = None) -> GapBlock:
