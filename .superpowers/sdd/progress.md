@@ -1679,6 +1679,7 @@ with_vectors 探针（醒前清单 #5）: complete（commit **65b8546**，未推
   结构性事实（如实标注非实测）: 开向量 ⇒ 挂不上 90 条机械性全体变挂上（cosine>0 即候选）= 全量对齐重认爆炸半径；595 条精确并列 290 条 1.000 翻不动、~230 条 0.55–0.85 带可重排；min_score=0.30 是死代码（池过滤实为 ≥0.0）采纳时须一并决策；#1347/#1348 无向量行会被系统性压分，采纳前须 fill_tag_embeddings --limit 2
   门: 充值后一条命令补完 True 臂（--with-vectors --vector-sample /d/tmp/aijm_vec_sample.json，≈28 次 embedding 请求）⇒ 届时按判据拍「并入基线事件 / 永久搁置」
   pytest 全量 **1052 passed**（含刻度代理并发新用例）
+  ⚠️ 归属注记: **bc6611e** 顺手带进了刻度代理在飞的 caliber_probe.py 留痕 hunk（level_of/weight_of 13 行，自包含无害）——刻度代理后续提交不含该块；共享树纪律：刻度代理落地前控制器不再提交 backend/** 路径
 Task A（时间带 PRD 对齐）: complete（commit **610b200** + 评审 MUST-FIX **c61f3a3**，未推）
   评审: Needs fixes（1 MUST：混合池 s=2 用例缺失）→ 修复落地 c61f3a3 ⇒ **Approved**（评审者实测复核 pytest 940；其余 7 核查点全过——边界恰两处、锚定表次序严格还原 PRD、软素质分支等价声明属实、夹具 7 文件逐处手算诚实、measure_wave3 注释属实、无越界改动）
   修法: evidence.py 两处边界 3→5（detect L129 / _enrich L172）——**all_before_5y 值追上名字**；anchors 软素质分支保留并注明与一般路径算术等价、回滚语义改整提交 revert；config.py 注释同步；measure_wave3_candidates.py 双处头注（候选 B 预期翻转 0，逻辑零改动）
