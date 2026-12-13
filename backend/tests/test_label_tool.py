@@ -80,8 +80,12 @@ class TestGenerator:
         py = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
         cmd = [sys.executable if not os.path.exists(py) else py, GEN,
                "--out", out_path]
+        # 子进程也要 utf-8 —— 管道 stdout 在 Windows 默认走本地 cp936，
+        # 父侧 encoding="utf-8" 解码就会撞 UnicodeDecodeError（随调用环境漂的
+        # 假失败，2026-12-14 收尾修：编码显式钉死在环境里，不靠外部变量）。
+        env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1")
         r = subprocess.run(cmd, capture_output=True, text=True, cwd=ROOT,
-                           encoding="utf-8", timeout=300)
+                           encoding="utf-8", timeout=300, env=env)
         assert r.returncode == 0, r.stderr[-800:]
         return r.stdout
 
