@@ -56,7 +56,11 @@ _TIME_RANGE = re.compile(
     r"|(20\d{2})\s*年"
 )
 
-_YEAR = re.compile(r"(19|20)\d{2}")
+# 年份 —— **非捕获组**（Task A2，2026-12-13）：
+# 旧写法 `(19|20)\d{2}` 的捕获组会让 `findall` 只回捕获串 "19"/"20"
+# 而不是整匹配 ⇒ `detect_time_range` 回退路径上多年份 quote 的
+# start/end 恒为 19/20 ⇒ end 恒 < 2021 ⇒ all_before_5y 假 True ⇒ s=1 假杀。
+_YEAR = re.compile(r"(?:19|20)\d{2}")
 
 
 @dataclass
@@ -121,6 +125,8 @@ def detect_time_range(text: str, now_year: int = 2026) -> Optional[Dict]:
     if not years:
         return None
     start_year = min(years)
+    # 单年份「自 X 年起」⇒ end=now_year（「自 X 年起=至今」语义）——
+    # 既有设计选择，Task A2（2026-12-13）不改。
     end_year = max(years) if len(years) > 1 else now_year
     recent_3y = end_year >= now_year - 3
     # 「全部来自 5 年前」= **真 5 年边界**（Task A，2026-12-13）——

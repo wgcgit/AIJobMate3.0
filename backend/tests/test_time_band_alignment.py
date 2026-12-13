@@ -36,6 +36,7 @@ from app.services.anchors import (  # noqa: E402
 from app.services.evidence import (  # noqa: E402
     EvidenceBlock,
     _enrich_time_range,
+    detect_time_range,
 )
 from app.services.structuring import StructuredRequirement  # noqa: E402
 
@@ -74,10 +75,8 @@ class TestEvidenceFlagBoundary:
 
     ⚠️ 用例走 `_enrich_time_range`（模型给了 start/end 的生产主路径 ——
     anchors 吃的就是它补齐的旗）。
-    `detect_time_range`（纯 quote 回退路径）**没在这里直测**：
-    它有一个预存缺陷（`_YEAR.findall` 带捕获组 ⇒ 多年份 quote 的
-    start/end 恒为 19/20），已上报、不在 Task A 范围
-    （且该路径上 20 < 2021 与 20 < 2023 同值，Task A 边界改动对它零影响）。
+    `detect_time_range`（纯 quote 回退路径）的直接用例见下方
+    `TestDetectTimeRangeQuoteFallback`（Task A2 修 `_YEAR` 捕获组缺陷后补上）。
     """
 
     def _enrich(self, start, end):
@@ -164,3 +163,60 @@ class TestAnchorTable35BandRevives:
         """命中 1 + 3–5 年带 ⇒ s=2（any_3_to_5 分支先于 n==1 分支，次序不动）。"""
         facts = compute_anchors(_req(), [_acc("E01", 2022)], "主导")
         assert apply_anchor_table(facts) == ("部分满足", 2)
+
+
+class TestDetectTimeRangeQuoteFallback:
+    """Task A2 —— `_YEAR` 捕获组缺陷：quote 回退路径的「假年」
+
+    修前 `_YEAR = (19|20)\\d{2}` 带捕获组 ⇒ `findall` 回的是**捕获串**
+    "19"/"20" 而不是整匹配 ⇒ `detect_time_range`（模型没给 time_range 时的
+    回退路径）上：
+    - 含 ≥2 个年份的 quote：years=[19,20,…] ⇒ start/end 恒 19/20
+      ⇒ end 恒 < 2021 ⇒ all_before_5y=True ⇒ is_stale ⇒ **s=1 假杀**；
+    - 单年份 quote：len(years)==1 ⇒ end 回退 now_year ⇒ **假近期**（但那个
+      回退本身是「自 X 年起=至今」的既有设计选择，见下方单年份用例）。
+    修法 = 正则加**非捕获组** `(?:19|20)`（同时保护今后任何 findall/search
+    调用点取到整匹配）；年份数值正确性在本类逐钉。
+    """
+
+    def test_multi_year_quote_gets_real_years(self):
+        """「2015.03 - 2019.06」⇒ start=2015 / end=2019（修前恒 19/20）。"""
+        tr = detect_time_range("2015.03 - 2019.06 负责订单系统", now_year=NOW)
+        assert tr is not None
+        assert tr["start_year"] == 2015
+        assert tr["end_year"] == 2019
+
+    def test_mixed_19xx_20xx_gets_whole_years_and_true_flags(self):
+        """「1999 - 2024」⇒ start=1999 / end=2024，旗按真年算
+        （修前 19/20 ⇒ 恒判「全部来自 5 年前」⇒ is_stale 假杀进 s=1）。"""
+        tr = detect_time_range("1999 - 2024 负责核心交易系统", now_year=NOW)
+        assert tr is not None
+        assert tr["start_year"] == 1999
+        assert tr["end_year"] == 2024
+        assert tr["all_before_5y"] is False
+        assert tr["recent_3y"] is True
+
+    def test_range_with_zhijin_ends_at_now(self):
+        """「2018 - 至今」⇒ end=now_year（至今语义，年份取到 2018 不是 20）。"""
+        tr = detect_time_range("2018 - 至今 负责支付网关", now_year=NOW)
+        assert tr is not None
+        assert tr["start_year"] == 2018
+        assert tr["end_year"] == NOW
+        assert tr["recent_3y"] is True
+
+    def test_single_year_quote_falls_back_to_now_year_by_design(self):
+        """单年份「自 2018 年起」⇒ end=now_year（「自 X 年起=至今」语义）——
+        **既有设计选择，Task A2 不改**；本钉只钉「start 是 2018 不是 20」
+        与该回退行为本身。"""
+        tr = detect_time_range("自 2018 年起负责 Java 服务", now_year=NOW)
+        assert tr is not None
+        assert tr["start_year"] == 2018
+        assert tr["end_year"] == NOW
+        assert tr["recent_3y"] is True
+
+    def test_19xx_year_is_parsed_whole(self):
+        """19xx 年份取整（1998 不是 19）：单年份 ⇒ end 回退 now_year（设计选择）。"""
+        tr = detect_time_range("1998 年出生", now_year=NOW)
+        assert tr is not None
+        assert tr["start_year"] == 1998
+        assert tr["end_year"] == NOW
