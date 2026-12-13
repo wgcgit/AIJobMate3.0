@@ -560,3 +560,161 @@ describe('过程记录（拦截与降级）', () => {
     expect(text).not.toContain('阶段耗时')
   })
 })
+
+// ---------------------------------------------------------------- 能力差距（V3.2 区块五）
+
+/**
+ * V3.2「能力差距与补料建议」块 —— 规格见
+ * docs/superpowers/specs/2026-12-13-v32-能力差距报告块-design.md §5。
+ *
+ * ⚠️ ask 是后端模板生成的补料反问（条件句），**前端原样展示，不改写**
+ * —— 这里用逐字匹配钉住这条红线。
+ * 分类 / 严重度 / 排序都由后端算好，前端只渲染：
+ * 前三条卡片 + 其余进折叠面板 + 空块不渲染。
+ */
+
+/** 造一组差距 —— 5 条：前 3 条出卡片，后 2 条进折叠面板（hidden_count=2） */
+function makeGaps() {
+  return {
+    items: [
+      {
+        req_code: 'R02',
+        category: '核心栈缺证',
+        severity: 'P1',
+        text: '必须有 Kubernetes 经验',
+        ask: '这份 JD 要求 必须有 Kubernetes 经验。如果简历里确实做过，请在对应经历里补一段：用了什么、什么角色、什么结果。',
+        evidence_hint: [],
+        weight: 0.5
+      },
+      {
+        req_code: 'R03',
+        category: '时效过期',
+        severity: 'P2',
+        text: '熟悉 Scala',
+        ask: '熟悉 Scala 的证据停在 2019 年。如果近 3 年内还在用，请补最近一次使用的场景与结果。',
+        evidence_hint: 2019,
+        weight: 0.3
+      },
+      {
+        req_code: 'R04',
+        category: '角色旁观',
+        severity: 'P3',
+        text: '主导过微服务拆分',
+        ask: '这条要求看到你参与过某项目。如果你其实是主导或深度参与，请补上你的具体职责与产出。',
+        evidence_hint: ['E01'],
+        weight: 0.2
+      },
+      {
+        req_code: 'R05',
+        category: '缺量化',
+        severity: 'P4',
+        text: '熟悉 Java 后端开发',
+        ask: '这条已经算满足。若有 QPS、转化率或规模数字，补一句量化结果，这条能到满分。',
+        evidence_hint: ['E01'],
+        weight: 0.3
+      },
+      {
+        req_code: 'R06',
+        category: '年限门槛未达',
+        severity: 'P2',
+        text: '5 年以上后端经验',
+        ask: 'JD 要求 5 年相关经验，简历可确认的相关时长为 3 年。如有更早的相关经历未写出，请补充起止年份。',
+        evidence_hint: [],
+        weight: 0.5
+      }
+    ],
+    hidden_count: 2
+  }
+}
+
+describe('能力差距块（V3.2 区块五）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('应该渲染前三条差距卡片，其余进折叠面板', async () => {
+    const report = makeReport({ gaps: makeGaps() })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    expect(text).toContain('能力差距与补料建议')
+    // 前三条：卡片数量钉死为 3（排序由后端定，前端按 items 顺序取前三）
+    expect(wrapper.findAll('.gap-top').length).toBe(3)
+    expect(text).toContain('核心栈缺证')
+    expect(text).toContain('时效过期')
+    expect(text).toContain('角色旁观')
+    expect(text).toContain('P1')
+    // 折叠面板里恰好是剩下的 2 条
+    expect(wrapper.findAll('.gaps-collapse .gap-item').length).toBe(2)
+  })
+
+  it('反问句要原样展示，前端不许改写', async () => {
+    const report = makeReport({ gaps: makeGaps() })
+    const wrapper = await mountReport(report)
+
+    // 逐字匹配 —— 前端一旦改写文案，这个断言就红
+    expect(wrapper.text()).toContain(
+      '这份 JD 要求 必须有 Kubernetes 经验。如果简历里确实做过，请在对应经历里补一段：用了什么、什么角色、什么结果。'
+    )
+  })
+
+  it('折叠面板标题要写清 hidden_count', async () => {
+    const report = makeReport({ gaps: makeGaps() })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('其余 2 条差距')
+  })
+
+  it('恰好三条时不出现折叠面板', async () => {
+    const gaps = makeGaps()
+    gaps.items = gaps.items.slice(0, 3)
+    gaps.hidden_count = 0
+    const report = makeReport({ gaps })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.findAll('.gaps-collapse').length).toBe(0)
+    expect(wrapper.text()).not.toContain('其余')
+  })
+
+  it('差距为空时整块不渲染', async () => {
+    const report = makeReport({ gaps: { items: [], hidden_count: 0 } })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).not.toContain('能力差距与补料建议')
+  })
+
+  it('旧快照没有 gaps 字段时不渲染也不报错', async () => {
+    // G1 约定：旧快照 gaps=None —— 前端兼容 null / undefined 两种
+    const report = makeReport({ gaps: null })
+    const wrapper = await mountReport(report)
+    expect(wrapper.text()).not.toContain('能力差距与补料建议')
+
+    const report2 = makeReport()
+    delete (report2 as any).gaps
+    const wrapper2 = await mountReport(report2)
+    expect(wrapper2.text()).not.toContain('能力差距与补料建议')
+  })
+
+  it('ev_code 引用要展示，点击后证据矩阵里对应原文要聚焦', async () => {
+    // R04 的 evidence_hint 指到 E01；矩阵里 R01 引用的正是 E01
+    const report = makeReport({ gaps: makeGaps() })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.findAll('.quote-focus').length).toBe(0)
+
+    const evChip = wrapper.findAll('.gap-top .gap-ev').find(w => w.text() === 'E01')
+    expect(evChip).toBeTruthy()
+    await evChip!.trigger('click')
+
+    const focused = wrapper.findAll('.quote-focus')
+    expect(focused.length).toBe(1)
+    expect(focused[0].text()).toContain('使用 Java 开发订单系统')
+  })
+
+  it('end_year 形式的引用要展示年份', async () => {
+    const report = makeReport({ gaps: makeGaps() })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).toContain('证据截至 2019 年')
+  })
+})

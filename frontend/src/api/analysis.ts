@@ -151,6 +151,33 @@ export interface HighlightItem {
   quote?: string | null
 }
 
+// ------------------------------------------------- 能力差距（V3.2 §5）
+
+/** 差距五类 —— 与规格 §3 / 后端 gap_analysis.py 的分类逐字一致 */
+export type GapCategory = '核心栈缺证' | '时效过期' | '角色旁观' | '缺量化' | '年限门槛未达'
+
+/** 严重度：数字小 = 更急（P1 最急），排序键见规格 §4 */
+export type GapSeverity = 'P1' | 'P2' | 'P3' | 'P4'
+
+export interface GapItem {
+  req_code: string
+  category: GapCategory
+  severity: GapSeverity
+  /** JD 要求原文 */
+  text: string
+  /** 补料反问 —— 后端模板生成，前端原样展示，不改写 */
+  ask: string
+  /** 引用的 ev_code 列表；时效类给证据最后年份（end_year） */
+  evidence_hint: string[] | number
+  weight: number
+}
+
+export interface GapBlock {
+  items: GapItem[]
+  /** 折叠面板收起的条数（items 前 3 条之外的其余条数） */
+  hidden_count: number
+}
+
 export interface StabilityReport {
   low: boolean
   range: number
@@ -175,6 +202,11 @@ export interface ReportResponse {
   gate_items: GateItem[]
   judgements: JudgementItem[]
   highlights: HighlightItem[]
+  /**
+   * 能力差距与补料建议（V3.2 区块五）。
+   * 旧快照没有这个字段 ⇒ null，整块不渲染。
+   */
+  gaps?: GapBlock | null
   stability?: StabilityReport | null
   high_cost: boolean
   degraded: boolean

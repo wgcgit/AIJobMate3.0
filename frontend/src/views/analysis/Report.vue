@@ -220,6 +220,76 @@
         </div>
       </n-card>
 
+      <!-- ============ 区块五：能力差距与补料建议（V3.2） ============ -->
+      <!--
+        位置在亮点之后 —— PRD 要求先亮点压焦虑，再谈差距；
+        未解析段落之前。items 为空 ⇒ 整块不渲染（与亮点同款 v-if）。
+        ⚠️ ask 是后端模板生成的补料反问（条件句），**前端原样展示，不改写**；
+        这一块只指出「要补哪类信息」，不给简历改写文案。
+      -->
+      <n-card v-if="report.gaps?.items.length" title="能力差距与补料建议" :bordered="false" class="block">
+        <p class="block-hint">
+          这几条是判定认为还差信息的地方，按轻重缓急排序 —— 前三条最该先补。
+          每条给一个补料反问：条件成立就补上对应信息，不成立就忽略。
+        </p>
+        <div v-for="gap in topGaps" :key="gap.req_code" class="gap-item gap-top">
+          <div class="gap-head">
+            <n-tag size="small" :type="gapCategoryTagType(gap.category)" round>{{ gap.category }}</n-tag>
+            <n-tag size="small" :type="gapSeverityTagType(gap.severity)" round>{{ gap.severity }}</n-tag>
+            <span class="gap-text">{{ gap.text }}</span>
+          </div>
+          <blockquote class="quote-body gap-ask">{{ gap.ask }}</blockquote>
+          <div class="gap-hint">
+            <template v-if="gapEvCodes(gap.evidence_hint).length">
+              <span>相关引用：</span>
+              <span
+                v-for="code in gapEvCodes(gap.evidence_hint)"
+                :key="code"
+                class="gap-ev"
+                :class="{ 'gap-ev-focus': focusedQuote === code }"
+                @click="focusQuote(code)"
+              >{{ code }}</span>
+            </template>
+            <span v-else-if="gapEndYear(gap.evidence_hint) !== null" class="gap-time">
+              证据截至 {{ gapEndYear(gap.evidence_hint) }} 年
+            </span>
+          </div>
+        </div>
+
+        <n-collapse
+          v-if="(report.gaps.hidden_count || 0) > 0"
+          class="gaps-collapse"
+          :default-expanded-names="[]"
+          accordion
+        >
+          <n-collapse-item :title="`其余 ${report.gaps.hidden_count} 条差距`" name="more-gaps">
+            <div v-for="gap in restGaps" :key="gap.req_code" class="gap-item">
+              <div class="gap-head">
+                <n-tag size="small" :type="gapCategoryTagType(gap.category)" round>{{ gap.category }}</n-tag>
+                <n-tag size="small" :type="gapSeverityTagType(gap.severity)" round>{{ gap.severity }}</n-tag>
+                <span class="gap-text">{{ gap.text }}</span>
+              </div>
+              <blockquote class="quote-body gap-ask">{{ gap.ask }}</blockquote>
+              <div class="gap-hint">
+                <template v-if="gapEvCodes(gap.evidence_hint).length">
+                  <span>相关引用：</span>
+                  <span
+                    v-for="code in gapEvCodes(gap.evidence_hint)"
+                    :key="code"
+                    class="gap-ev"
+                    :class="{ 'gap-ev-focus': focusedQuote === code }"
+                    @click="focusQuote(code)"
+                  >{{ code }}</span>
+                </template>
+                <span v-else-if="gapEndYear(gap.evidence_hint) !== null" class="gap-time">
+                  证据截至 {{ gapEndYear(gap.evidence_hint) }} 年
+                </span>
+              </div>
+            </div>
+          </n-collapse-item>
+        </n-collapse>
+      </n-card>
+
       <!-- 未解析段落 -->
       <n-card v-if="report.unparsed_note" title="未解析的段落" :bordered="false" class="block">
         <n-alert type="warning" :bordered="false">{{ report.unparsed_note }}</n-alert>
@@ -486,6 +556,40 @@ function levelLabel(level: string): string {
 
 function focusQuote(evCode: string) {
   focusedQuote.value = focusedQuote.value === evCode ? '' : evCode
+}
+
+// ---------------------------------------------------------------- 能力差距（V3.2）
+
+// 差距块是纯展示：分类、分级、排序都由后端 gap_analysis 算好（规格 §3/§4），
+// 前端只负责选色。类别 tag 五类各有其色；严重度 tag 沿 P1（红）→ P4（灰）
+// 递减 —— P1 要一眼看出最急。
+const topGaps = computed(() => (report.value?.gaps?.items || []).slice(0, 3))
+
+const restGaps = computed(() => (report.value?.gaps?.items || []).slice(3))
+
+function gapCategoryTagType(category: string): 'error' | 'warning' | 'info' | 'default' {
+  if (category === '核心栈缺证') return 'error'
+  if (category === '时效过期' || category === '年限门槛未达') return 'warning'
+  if (category === '角色旁观') return 'info'
+  return 'default' // 缺量化（提升项 —— 灰色，定位是「提升」不是「缺陷」）
+}
+
+function gapSeverityTagType(severity: string): 'error' | 'warning' | 'info' | 'default' {
+  if (severity === 'P1') return 'error'
+  if (severity === 'P2') return 'warning'
+  if (severity === 'P3') return 'info'
+  return 'default' // P4
+}
+
+// evidence_hint 是「ev_code 列表或 end_year」二选一（规格 §5）：
+// 列表 → 渲染可点引用，点击复用证据矩阵的聚焦逻辑（focusQuote）；
+// 数字 → 渲染「证据截至 xx 年」（时效类）。
+function gapEvCodes(hint: string[] | number): string[] {
+  return Array.isArray(hint) ? hint : []
+}
+
+function gapEndYear(hint: string[] | number): number | null {
+  return typeof hint === 'number' ? hint : null
 }
 
 // ---------------------------------------------------------------- 权重调整
@@ -881,6 +985,72 @@ async function sendFeedback() {
 .highlight-text {
   font-weight: 500;
   margin-bottom: 6px;
+}
+
+/* 能力差距（V3.2）—— 沿用 block/quote/tag 视觉语言：
+   行距与亮点一致，反问句套 quote-body，引用小片 hover 高亮与 .quote 同款 */
+.gap-item {
+  padding: 12px 0;
+  border-bottom: 1px solid #F1F5F9;
+}
+
+.gap-item:last-child {
+  border-bottom: none;
+}
+
+.gap-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gap-text {
+  font-weight: 500;
+  color: #1E293B;
+}
+
+.gap-ask {
+  margin-top: 8px;
+}
+
+.gap-hint {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: #94A3B8;
+}
+
+.gap-ev {
+  cursor: pointer;
+  padding: 1px 8px;
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  font-size: 11px;
+  color: #475569;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.gap-ev:hover,
+.gap-ev-focus {
+  border-color: #3B82F6;
+  background: #EFF6FF;
+  color: #2563EB;
+}
+
+.gap-time {
+  font-size: 12px;
+  color: #94A3B8;
+}
+
+/* 折叠面板与上一条的边框衔接：面板里的行不再画底边线 */
+.gaps-collapse .gap-item {
+  border-bottom: none;
+  padding: 8px 0;
 }
 
 .err {
