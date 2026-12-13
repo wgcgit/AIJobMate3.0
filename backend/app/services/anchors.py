@@ -78,6 +78,8 @@ mysql数据库」四种身份写法 —— 一起数就是 9 项独立命中，
 否则「词表有没有 seed，出来的分数不一样」这件事没人查得到。
 """
 
+import json
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -174,6 +176,95 @@ def is_edu_like_requirement(requirement: StructuredRequirement) -> bool:
     """
     text = f"{requirement.text or ''} {requirement.capability or ''}"
     return any(k in text for k in EDU_LIKE_KEYWORDS)
+
+
+# ----------------------------------------------------------------
+# 软素质类「近期」窗口（波 3 口径 B，2026-12-13 主理人拍板）
+# ----------------------------------------------------------------
+
+#: 「now」的锚年 —— **与 `evidence.detect_time_range` / `_enrich_time_range`
+#: 的生产默认（now_year=2026）同款** ✓ ✓。
+#: 时效旗是抽取时按这个锚年算的，重算 `is_stale` 必须用同一个锚年，
+#: 否则旗与重算结果会漂（提取时 2026、判定时 2027 ⇒ 边界移动一年）⚠️
+_STALE_NOW_YEAR = 2026
+
+#: 软素质标签清单（决策包 §4 规则 (a) 的落地载体）。
+#: **判定层不许查库**（分组从对齐阶段带下来）⇒ 识别只能吃
+#: 随要求带下来的标签名 × 这份静态清单；词表变了 ⇒ 重跑
+#: `exp/generate_soft_skill_tags.py` 再生成（`--check` 报漂移）。
+SOFT_SKILL_TAGS_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "data", "soft_skill_tags.json",
+)
+
+
+def load_soft_skill_tag_names(path: str = SOFT_SKILL_TAGS_PATH) -> frozenset:
+    """读软素质标签清单（唯一名集合）。
+
+    ⚠️ **文件缺失 / 损坏 / 清单为空 = 启动即炸，不许静默当空清单** ✓✗ ——
+    静默的后果是「软素质窗口整个消失但没人知道」：
+    分数悄悄变回旧口径，排障的人对着开关值 5 想不通为什么没生效 ⚠️
+    """
+    if not os.path.exists(path):
+        raise RuntimeError(
+            f"软素质标签清单缺失：{path} —— "
+            f"请运行 exp/generate_soft_skill_tags.py 再生成（波 3 口径 B 的识别清单）"
+        )
+    try:
+        with open(path, encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"软素质标签清单不可读（{path}）：{exc}") from exc
+    names = doc.get("names") if isinstance(doc, dict) else None
+    if not isinstance(names, list) or not names:
+        raise RuntimeError(
+            f"软素质标签清单损坏（names 缺失或为空）：{path} —— "
+            f"请运行 exp/generate_soft_skill_tags.py 再生成"
+        )
+    cleaned = {str(n).strip() for n in names if str(n).strip()}
+    if not cleaned:
+        raise RuntimeError(f"软素质标签清单损坏（names 全空）：{path}")
+    return frozenset(cleaned)
+
+
+SOFT_SKILL_TAG_NAMES: frozenset = load_soft_skill_tag_names()
+
+
+def best_alignment_tag_name(requirement: StructuredRequirement) -> Optional[str]:
+    """随要求带下来的检索轨迹里取「挂上的那个标签」的标准名（判定层不查库）。
+
+    与 `alignment.align_requirements` 的「挂上」同口径：
+    top 候选存在且分数 > 0 才算挂上（`vocabulary._score_pool` 只会给出正分候选，
+    这里再防一道手工构造的轨迹）。没挂上返回 None。
+    """
+    trace = requirement.search_trace or {}
+    if not isinstance(trace, dict):
+        return None
+    cands = trace.get("candidates")
+    if not isinstance(cands, list) or not cands:
+        return None
+    best = cands[0]
+    if not isinstance(best, dict):
+        return None
+    score = best.get("score")
+    if not isinstance(score, (int, float)) or isinstance(score, bool) or score <= 0:
+        return None
+    name = str(best.get("tag_name") or "").strip()
+    return name or None
+
+
+def is_soft_skill_requirement(requirement: StructuredRequirement) -> bool:
+    """这条要求是不是「软素质类」（决策包 §4 识别规则 (a)：标签侧）✓ ✓。
+
+    判据：对齐标签的标准名 ∈ 软素质标签清单（62 条 / 37 唯一名），
+    **再用生产的 `is_edu_like_requirement` 防误伤** ——
+    实证：「计算机相关专业」（学历门槛）会错挂到「职业素养」标签
+    （50 组内 10 处）；那是学历类（B1 已管），不进软素质窗口 ✓ ✓
+    """
+    if is_edu_like_requirement(requirement):
+        return False
+    name = best_alignment_tag_name(requirement)
+    return bool(name) and name in SOFT_SKILL_TAG_NAMES
 
 
 @dataclass
@@ -440,6 +531,35 @@ def compute_anchors(
         any_3_to_5 = False
         is_stale = False
         has_time_info = False
+
+    # ---- 软素质类「近期」窗口 3→5 年（波 3 口径 B）✓ ✓ ----
+    # ✅ **默认 5**（2026-12-13 主理人拍板，决策包
+    #    `exp/packs/波3_软素质口径候选_20261213.md` 候选 B）✓ ✓
+    #
+    # ⚠️ **现状的口径缝**：`all_before_5y` 旗的实际边界是 **3 年**
+    # （`evidence._enrich_time_range`：`all_before_5y = end < now - 3`）
+    # ⇒ ⇒ 整池证据在 3–5 年带的要求被上面 `is_stale` 的旗算**抢进 s=1**，
+    #    PRD 表「3–5 年前 → s=2」那格对这种池子是死的 ⚠️
+    # ⇒ 口径 B：**只对软素质类**按真 5 年边界重算 `is_stale`
+    #   （end < now-5 才算「全部来自 5 年前」）；
+    #   `is_recent` / `any_3_to_5` **一律不动** ⇒ n≥2 主导不会因此跳满足档 ✓ ✓
+    # ⇒ 识别 = 标签侧规则（`is_soft_skill_requirement`，含学历类防误伤）✓ ✓
+    # ⇒ 实测（50 组锚定集）：翻 2 条（全升 1→2），四数零变化 ✓ ✓
+    # ⇒ **回滚 = `SOFT_SKILL_STALE_WINDOW_YEARS` 调回 3**：
+    #   本段短路，逐位回波 3 之前 ✓ ✓
+    _soft_window = settings.SOFT_SKILL_STALE_WINDOW_YEARS
+    if _soft_window != 3 and is_soft_skill_requirement(requirement):
+        flags_5y: List[bool] = []
+        for item in accepted:
+            tr = item.evidence.time_range or {}
+            if not tr:
+                flags_5y.append(False)  # 「不知道」≠「很久以前」（与现状同款）
+                continue
+            end = tr.get("end_year")
+            flags_5y.append(
+                isinstance(end, int) and end < _STALE_NOW_YEAR - _soft_window
+            )
+        is_stale = bool(accepted) and all(flags_5y)
 
     # **计数口径留痕** —— 有分组还是退回旧口径，写进检索轨迹。
     # 两条判定路径都走 `compute_anchors`，所以痕迹只写一次，不会漂。
