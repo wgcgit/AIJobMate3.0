@@ -66,6 +66,27 @@ def test_plain_range_is_not_channel_shape():
     assert parse_min_years("3-5 年经验") is None
 
 
+def test_range_with_above_takes_lower_bound():
+    """抽取灰形状裁定（波 2.5 Task 1，主理人推荐口径）：「N-M 年以上」是
+    通道形状，**取下界 N**（保守 —— 不按上界抬高门槛，2026-12-13 前
+    正则落在「M 年以上」上抽到上界，等于替 JD 加码）。"""
+    assert parse_min_years("3-5年以上") == 3
+    assert parse_min_years("具备 3-5 年以上经验") == 3
+    assert parse_min_years("2-3年及以上") == 2
+
+
+def test_plain_range_without_above_stays_none():
+    """区间不带「以上」依旧不是通道形状（既有钉子不动）。"""
+    assert parse_min_years("3-5 年经验") is None
+    assert parse_min_years("2-3年后端经验") is None
+
+
+def test_obscure_chinese_number_stays_none():
+    """「两三年以上」维持 None（波 2.5 Task 1 观察项：模糊数词「两三」
+    现口径抽不出整数就不接管，宁缺勿滥；要动它属新口径决策）。"""
+    assert parse_min_years("两三年以上") is None
+
+
 def test_no_years_returns_none():
     assert parse_min_years("熟悉 Kafka 消息队列") is None
 

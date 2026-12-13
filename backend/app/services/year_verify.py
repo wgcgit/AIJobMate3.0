@@ -29,6 +29,13 @@ _MIN_YEARS = re.compile(
     r"(?P<n3>\d+)\s*\+\s*年"
 )
 
+# 抽取灰形状（波 2.5 Task 1 裁定）：「N-M 年以上 / N-M 年及以上」是通道形状，
+# **取下界 N**（保守 —— 旧正则落在「M 年以上」上抽到上界，等于替 JD 抬门槛）。
+# 不带「以上/及以上」的裸区间（「3-5 年经验」）依旧不是通道形状（波 2 Task 1 钉子不动）。
+_RANGE_MIN_YEARS = re.compile(
+    r"(?P<lo>\d+)\s*[-–—~]\s*\d+\s*年\s*(?:以上|及以上)"
+)
+
 
 def _cn_to_int(s: str) -> int:
     if s.isdigit():
@@ -43,9 +50,17 @@ def _cn_to_int(s: str) -> int:
 
 
 def parse_min_years(text: str) -> Optional[int]:
-    """从要求文本抽「N 年以上」的 N；抽不到或 N<1 返回 None。"""
+    """从要求文本抽「N 年以上」的 N；抽不到或 N<1 返回 None。
+
+    「N-M 年以上」区间取下界 N（波 2.5 Task 1 灰形状裁定）；
+    裸区间「3-5 年经验」不是通道形状，返回 None。
+    """
     if not text:
         return None
+    m = _RANGE_MIN_YEARS.search(text)
+    if m:
+        lo = int(m.group("lo"))
+        return lo if lo >= 1 else None
     m = _MIN_YEARS.search(text)
     if not m:
         return None
