@@ -532,21 +532,26 @@ def compute_anchors(
         is_stale = False
         has_time_info = False
 
-    # ---- 软素质类「近期」窗口 3→5 年（波 3 口径 B）✓ ✓ ----
+    # ---- 软素质类「近期」窗口（波 3 口径 B）✓ ✓ ----
     # ✅ **默认 5**（2026-12-13 主理人拍板，决策包
     #    `exp/packs/波3_软素质口径候选_20261213.md` 候选 B）✓ ✓
     #
-    # ⚠️ **现状的口径缝**：`all_before_5y` 旗的实际边界是 **3 年**
-    # （`evidence._enrich_time_range`：`all_before_5y = end < now - 3`）
+    # ✅ **口径缝已由 2026-12-13 Task A 治愈** ✓ ✓ ——
+    # `all_before_5y` 旗**当时**的实边界是 **3 年**
+    # （`evidence._enrich_time_range` 旧实现：`all_before_5y = end < now - 3`）
     # ⇒ ⇒ 整池证据在 3–5 年带的要求被上面 `is_stale` 的旗算**抢进 s=1**，
-    #    PRD 表「3–5 年前 → s=2」那格对这种池子是死的 ⚠️
-    # ⇒ 口径 B：**只对软素质类**按真 5 年边界重算 `is_stale`
-    #   （end < now-5 才算「全部来自 5 年前」）；
-    #   `is_recent` / `any_3_to_5` **一律不动** ⇒ n≥2 主导不会因此跳满足档 ✓ ✓
+    #    PRD 表「3–5 年前 → s=2」那格对这种池子是死的；
+    #    口径 B **只对软素质类**按真 5 年边界重算 `is_stale`，正是当时的补丁 ✓ ✓
+    # ⇒ Task A 把旗改成真 5 年边界（`end < now - 5`）后，
+    #   **本分支与一般路径算术等价**（同锚年 `_STALE_NOW_YEAR`、同边界 5 年、
+    #   同款「没写时间 ≠ 很久以前」）—— 保留只作波 3 的显式留痕；
+    #   `is_recent` / `any_3_to_5` 依旧不动 ⇒ n≥2 主导不会跳满足档 ✓ ✓
     # ⇒ 识别 = 标签侧规则（`is_soft_skill_requirement`，含学历类防误伤）✓ ✓
-    # ⇒ 实测（50 组锚定集）：翻 2 条（全升 1→2），四数零变化 ✓ ✓
-    # ⇒ **回滚 = `SOFT_SKILL_STALE_WINDOW_YEARS` 调回 3**：
-    #   本段短路，逐位回波 3 之前 ✓ ✓
+    # ⇒ 波 3 实测（50 组锚定集）：翻 2 条（全升 1→2），四数零变化 ✓ ✓
+    # ⇒ ⚠️ **回滚语义（Task A 起）= 整提交 revert**，不再是「调回 3」——
+    #   调回 3 只是让 `window != 3` 守卫把本分支短路 ⇒ 所有类走一般路径
+    #   （真 5 年窗）＝「关掉口径 B」，**不等于**波 3 之前的旧行为
+    #   （当时所有类按 3 年边界 stale）✗✗
     _soft_window = settings.SOFT_SKILL_STALE_WINDOW_YEARS
     if _soft_window != 3 and is_soft_skill_requirement(requirement):
         flags_5y: List[bool] = []

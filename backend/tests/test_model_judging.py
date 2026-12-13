@@ -1286,9 +1286,12 @@ class TestJudgeRequirementWithModel:
             ev_code="E09",
             raw_quote="自考本科（非全日制），计算机科学与技术专业",
             source="教育经历",
+            # 夹具从显式 end_year 推导（Task A 语义）：2020 < now-5=2021
+            # ⇒ all_before_5y=True、stale_3_to_5y=False（原夹具旗值与年份矛盾，
+            #   本用例只断门槛，旗值不影响断言 —— 但夹具不许说谎）。
             time_range={"start_year": 2016, "end_year": 2020,
-                        "recent_3y": False, "stale_3_to_5y": True,
-                        "all_before_5y": False},
+                        "recent_3y": False, "stale_3_to_5y": False,
+                        "all_before_5y": True},
             role="主导", action="自考本科", tech="",
             scale=None, result_quant=None,
             span={"start": 0, "end": 10}, confidence="high", verified=1,

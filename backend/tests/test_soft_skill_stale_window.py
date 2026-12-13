@@ -3,8 +3,8 @@
 ## 这组用例在锁什么 ✓ ✓
 
 **一条口径缝**（决策包 `exp/packs/波3_软素质口径候选_20261213.md` §2）：
-`all_before_5y` 这个旗的实际边界是 **3 年**不是 5 年
-（`evidence._enrich_time_range`：`all_before_5y = end < now - 3`）
+`all_before_5y` 这个旗**当时**的实际边界是 **3 年**不是 5 年
+（`evidence._enrich_time_range` 旧实现：`all_before_5y = end < now - 3`）
 ⇒ ⇒ 整池证据都在 3–5 年带的要求会被锚定表第 ① 支（is_stale）**抢进 s=1**，
 PRD 表「3–5 年前 → s=2」那一格对这种池子是**死的** ⚠️
 ⇒ ⇒ 走查（U2）点名「软素质/协作类判得过严」的根因之一 ✓ ✓
@@ -13,6 +13,12 @@ PRD 表「3–5 年前 → s=2」那一格对这种池子是**死的** ⚠️
 **软素质类**按**真 5 年边界**重算 `is_stale`（end < now-5 才算过期）；
 `is_recent` / `any_3_to_5` **一律不动** ⇒ n≥2 主导不会因此跳满足档；
 **非软素质类行为逐位不变**（钉子在此）✓ ✓
+
+**✅ 2026-12-13 Task A 已把旗改成真 5 年边界**（`all_before_5y = end < now-5`，
+见 `tests/test_time_band_alignment.py`）⇒ 口径缝治愈 ⇒ 软素质重算分支与
+一般路径**算术等价**（分支保留作留痕，见 `anchors.compute_anchors` 注释）；
+PRD「3–5 年前 → s=2」那格对**所有类**复活 —— 非软素质类的钉子相应改锁新语义
+（`TestNonSoftUnchanged` 标注「Task A 预期翻转」）✓ ✓
 
 「软素质类」识别 = **标签侧规则**（决策包 §4 规则 (a)）：
 对齐标签标准名 ∈ `app/data/soft_skill_tags.json`（62 条 / 37 唯一名，从词表
@@ -82,7 +88,8 @@ def _req(text="具备跨团队协作能力", tag="跨团队协作", score=0.9,
 
 
 def _ev(code, end_year):
-    """生产 `_enrich_time_range` 形状的时间区间（边界旗按生产公式算）。"""
+    """生产 `_enrich_time_range` 形状的时间区间（边界旗按生产公式算；
+    Task A 语义：`all_before_5y = end < now-5 = 2021`，3–5 年带旗不动）。"""
     if end_year is None:
         tr = None
     else:
@@ -90,7 +97,7 @@ def _ev(code, end_year):
             "start_year": end_year - 2, "end_year": end_year,
             "recent_3y": end_year >= 2023,
             "stale_3_to_5y": 2021 <= end_year < 2023,
-            "all_before_5y": end_year < 2023,
+            "all_before_5y": end_year < 2021,
         }
     return AcceptedEvidence(
         evidence=EvidenceBlock(ev_code=code, raw_quote=code,
@@ -178,20 +185,30 @@ class TestStaleWindow3to5:
 
 
 class TestNonSoftUnchanged:
-    """逐位不变钉子：非软素质类同段证据照旧降档（口径 B 不碰它们）✓ ✓"""
+    """非软素质类同段证据的落档（Task A 修边界后钉**新语义**）✓ ✓
 
-    def test_non_soft_3to5_band_still_stale(self):
-        """⚠️ 现状口径缝在非软素质类照旧：end=2022 的旗语是
-        `stale_3_to_5y=True` **且** `all_before_5y=True`（实边界 3 年），
-        锚定表 `is_stale` 分支先赢 ⇒ s=1 —— 口径 B 不碰它们（逐位钉死）✓ ✓"""
+    ⚠️ **Task A 预期翻转**（2026-12-13）：修前 end=2022 的旗语是
+    `stale_3_to_5y=True` **且** `all_before_5y=True`（实边界 3 年），
+    锚定表 `is_stale` 分支先赢 ⇒ s=1（当时的口径缝）；修后
+    `all_before_5y` 是真 5 年边界 ⇒ 3–5 年带不再被抢进 s=1，
+    `any_3_to_5` 分支接管 ⇒ s=2 —— PRD「命中 ≥2 但使用时间在 3–5 年前
+    → s=2」那格对所有类复活 ✓ ✓
+    （原用例 `test_non_soft_3to5_band_still_stale` 断 s=1，钉的是当时的缝；
+    语义变化见 `docs/superpowers/plans/2026-12-13-v32-正确性内容批.md` Task A。）
+    """
+
+    def test_non_soft_3to5_band_now_lands_s2(self):
+        """**Task A 预期翻转**：end=2022（3–5 年带）⇒ 不 stale ⇒ s=2
+        （修前 s=1 —— 那正是本批要治的缺陷本体）✓ ✓"""
         req = _req(text="负责订单系统后端开发", tag="MySQL数据库开发",
                    signals=["MySQL"])
         facts = compute_anchors(req, [_ev("E01", 2022)], "参与")
-        assert facts.is_stale is True
-        assert facts.any_3_to_5 is True           # 旗在场，但被 is_stale 分支抢先
-        assert apply_anchor_table(facts) == ("部分满足", 1)
+        assert facts.is_stale is False
+        assert facts.any_3_to_5 is True           # 3–5 年带旗接管落档
+        assert apply_anchor_table(facts) == ("部分满足", 2)
 
     def test_non_soft_beyond_5y_still_stale(self):
+        """end < 2021（真 5 年外）照旧过期 → s=1 ✓（修前修后同值）"""
         req = _req(text="负责订单系统后端开发", tag="MySQL数据库开发",
                    signals=["MySQL"])
         facts = compute_anchors(req, [_ev("E01", 2020)], "参与")
@@ -200,13 +217,23 @@ class TestNonSoftUnchanged:
 
 
 class TestRollback:
-    """回滚 = 窗口调回 3 ⇒ 判定短路，逐位回波 3 之前 ✓ ✓"""
+    """⚠️ **回滚语义已改（Task A，2026-12-13）**：真回滚 = **整提交 revert** ✓ ✓
 
-    def test_window_3_restores_legacy(self, monkeypatch):
+    旧注释说「调回 3 = 判定短路，逐位回波 3 之前」——那在**旧旗语义**下成立
+    （当时旗边界就是 3 年，短路 = 全员回到 3 年口径）。Task A 把旗改成
+    真 5 年边界后，调回 3 只是「口径 B 关闭」：分支被 `window != 3` 守卫短路，
+    **所有类**（含软素质）都走一般路径（真 5 年窗）——
+    这**不等于**波 3 之前的旧行为（当时所有类按 3 年边界 stale）✗✗
+    ⇒ 本类钉住：window=3 ⇒ 分支短路、软素质类与一般路径同判。
+    """
+
+    def test_window_3_short_circuits_to_the_general_path(self, monkeypatch):
         monkeypatch.setattr(settings, "SOFT_SKILL_STALE_WINDOW_YEARS", 3)
+        # 分支被 `!= 3` 守卫短路 ⇒ 软素质类也走一般路径：
+        # end 2022（3–5 年带）⇒ 不 stale ⇒ s=2 —— 新一般路径，不是旧 3 年口径
         facts = compute_anchors(_req(), [_ev("E01", 2022)], "参与")
-        assert facts.is_stale is True
-        assert apply_anchor_table(facts) == ("部分满足", 1)
+        assert facts.is_stale is False
+        assert apply_anchor_table(facts) == ("部分满足", 2)
 
 
 class TestLandedList:

@@ -183,8 +183,12 @@ class TestCandidateC:
         facts = _facts(is_stale=False)
         ca_c, _ = make_patches("C", _stub_ca(facts), apply_anchor_table)
         # 命中证据无时间 + 同池旧行（未命中）→ 盖章 False
+        # （旧行夹具给全旗形：end 2019 < now-5=2021 ⇒ all_before_5y=True，
+        #   Task A 语义下从显式 end_year 推导，不留无年份的裸旗）。
         acc = [self._ev("E01", None, True),
-               self._ev("E02", {"all_before_5y": True}, False)]
+               self._ev("E02", {"start_year": 2017, "end_year": 2019,
+                                "recent_3y": False, "stale_3_to_5y": False,
+                                "all_before_5y": True}, False)]
         out = ca_c(None, acc, "参与")
         assert out.w3_hit_has_time is False
         # 命中证据带时间 → 盖章 True

@@ -123,7 +123,10 @@ def detect_time_range(text: str, now_year: int = 2026) -> Optional[Dict]:
     start_year = min(years)
     end_year = max(years) if len(years) > 1 else now_year
     recent_3y = end_year >= now_year - 3
-    stale = end_year < now_year - 3
+    # 「全部来自 5 年前」= **真 5 年边界**（Task A，2026-12-13）——
+    # 旧实现 `< now_year - 3` 名 5 年实 3 年，把整池 3–5 年带的证据
+    # 经 anchors.is_stale 抢进 s=1（PRD「3–5 年前 → s=2」那格因此是死的）。
+    stale = end_year < now_year - 5
     return {
         "start_year": start_year,
         "end_year": end_year,
@@ -166,7 +169,9 @@ def _enrich_time_range(
     merged["end_year"] = end
     merged["recent_3y"] = end >= now_year - 3
     merged["stale_3_to_5y"] = (now_year - 5) <= end < (now_year - 3)
-    merged["all_before_5y"] = end < now_year - 3
+    # 真 5 年边界（Task A，2026-12-13；与 detect_time_range 同款，
+    # 旧实现 `end < now_year - 3` 名 5 年实 3 年）。
+    merged["all_before_5y"] = end < now_year - 5
     return merged
 
 

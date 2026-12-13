@@ -52,8 +52,10 @@ def _ev(
     tr=None,
 ):
     if tr is None:
+        # 旗值从显式 end_year 推导（Task A 语义：all_before_5y = end < now-5=2021）
+        # —— 不再用「not recent」间接推导（end 2025 与「5 年前」无关）。
         tr = {"start_year": 2024, "end_year": 2025, "recent_3y": recent,
-              "stale_3_to_5y": False, "all_before_5y": not recent}
+              "stale_3_to_5y": False, "all_before_5y": False}
     return EvidenceBlock(
         ev_code=code, raw_quote=quote, source="工作经历",
         time_range=tr, role=role, action=action, tech=tech,
@@ -156,6 +158,8 @@ class TestFiveAnchorTable:
 
     def test_s1_no_recent_contact(self):
         """命中 ≤1 且无近期接触 → 1 分。"""
+        # 夹具从显式 end_year 推导：2016 < now-5=2021 ⇒ all_before_5y=True
+        # （Task A 修边界后该推导不变，旧行为下亦然）。
         ev = _ev(quote="使用 Java 开发订单系统", role="主导",
                  tr={"start_year": 2015, "end_year": 2016, "recent_3y": False,
                      "stale_3_to_5y": False, "all_before_5y": True})
@@ -165,6 +169,8 @@ class TestFiveAnchorTable:
 
     def test_s1_all_evidence_before_five_years(self):
         """全部证据来自 5 年前 → 1 分。"""
+        # 夹具从显式 end_year 推导：2016 < now-5=2021 ⇒ all_before_5y=True
+        # （Task A 修边界后该推导不变，旧行为下亦然）。
         ev = _ev(quote="使用 Java 与 Spring Cloud 开发订单系统", role="主导",
                  tr={"start_year": 2015, "end_year": 2016, "recent_3y": False,
                      "stale_3_to_5y": False, "all_before_5y": True})

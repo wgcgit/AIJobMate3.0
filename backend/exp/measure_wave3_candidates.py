@@ -61,6 +61,13 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/measure_wave3_candidates.py 
 ⚠️ 产物默认写在系统临时目录的 `wave3_cand/` 下（不碰 `%TEMP%/aijm_caliber` 正本）；
 正式跑用 `--out-dir` 指到仓库外目录 ✓ ✓。
 ⚠️ 没缓存的组会被跳过（同探针）⇒ 报告明说跳了几组 ✓ ✓（不猜、不补跑 ✓ ✗）。
+
+## ✅ 2026-12-13 Task A 之后的状态 ✓ ✓
+
+`all_before_5y` 旗已改成**真 5 年边界**（`end < now-5`，一般路径全类生效）⇒
+本脚本的候选 B（软素质按真 5 年窗重算 `is_stale`）与生产一般路径
+**算术等价** ⇒ 对基线的预期翻转 **0 条**。脚本原样保留，
+作为「波 3 当时量到什么」的测量留痕（改了逻辑就不是当时量到的东西了）✓ ✓。
 """
 
 from __future__ import annotations
@@ -170,8 +177,8 @@ def make_patches(
     if candidate == "B":
         # **近期窗口 3→5 年**（真窗口版）✓ ✓
         #
-        # ⚠️ **先看清现状的旗语**：`all_before_5y` 的实际语义是「3 年以上前」
-        # （`evidence._enrich_time_range`：`all_before_5y = end < now - 3`）
+        # ⚠️ **当时的旗语**（Task A 之前）：`all_before_5y` 的实际语义是「3 年以上前」
+        # （旧 `evidence._enrich_time_range`：`all_before_5y = end < now - 3`）
         # ⇒ 整池证据都在 3–5 年带的要求会被 `is_stale` 分支**抢先进 s=1**，
         #   PRD 表「3–5 年前 → s=2」那格对这种池子是死的。
         #
@@ -179,6 +186,9 @@ def make_patches(
         # （end < now-5 才算「全部来自 5 年前」）。
         # `is_recent` / `any_3_to_5` **一律不动** ⇒ n≥2 主导不会因此跳满足档
         # （那个放水风险只在候选 A 的射程里）✓ ✓。
+        #
+        # ✅ **2026-12-13 Task A 后**：旗已是真 5 年边界 ⇒ 本补丁与一般路径
+        # 算术等价（预期翻转 0）；保留原实现作测量留痕，见文件头说明 ✓ ✓
         _NOW_YEAR = 2026  # 与 evidence.detect_time_range 的生产默认同款
 
         def ca_b(requirement, accepted, role):

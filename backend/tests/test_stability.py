@@ -46,8 +46,10 @@ def _ev(code="E01", quote="使用 Java 开发订单系统", role="主导", recen
         ev_code=code,
         raw_quote=quote,
         source="工作经历",
+        # 旗值从显式 end_year 推导（Task A 语义：all_before_5y = end < now-5=2021）
+        # —— 不再用「not recent」间接推导（end 2025 与「5 年前」无关）。
         time_range={"start_year": 2024, "end_year": 2025, "recent_3y": recent,
-                    "stale_3_to_5y": False, "all_before_5y": not recent},
+                    "stale_3_to_5y": False, "all_before_5y": False},
         role=role,
         span={"start": 0, "end": 10},
         confidence="high",
