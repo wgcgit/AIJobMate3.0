@@ -135,6 +135,31 @@ class HighlightItem(BaseModel):
     quote: Optional[str] = None
 
 
+class GapItem(BaseModel):
+    """能力差距条目 —— 「最该补的三条」的一行（V3.2 差距块，规格 §5）
+
+    分类判据与反问模板见 `app/services/gap_analysis.py`（纯计算、零模型调用）。
+    """
+
+    req_code: str
+    # 核心栈缺证 / 时效过期 / 角色旁观 / 缺量化 / 年限门槛未达
+    category: str
+    # P1–P4（数字小=更急；must 未证明与年限门槛未达 → P1）
+    severity: str
+    text: str                     # JD 要求原文
+    ask: str                      # 补料反问（一律条件句，不断言用户事实）
+    # 引用的 ev_code 列表；时效过期类在尾部追加 end_year（str）
+    evidence_hint: List[str] = []
+    weight: float
+
+
+class GapBlock(BaseModel):
+    """能力差距块 —— 前 3 条展示，其余 hidden_count 进折叠面板（规格 §4）"""
+
+    items: List[GapItem] = []
+    hidden_count: int = 0
+
+
 class ReportResponse(BaseModel):
     report_id: int
     job_id: int
@@ -149,6 +174,9 @@ class ReportResponse(BaseModel):
     gate_items: List[GateItem] = []
     judgements: List[JudgementItem] = []
     highlights: List[HighlightItem] = []
+    # 能力差距块（V3.2）—— 报告装配时现算（build_report_response），
+    # 默认 None：旧快照 / 不带差距块的构造方不用动（规格 §5）。
+    gaps: Optional[GapBlock] = None
     stability: Optional[Dict[str, Any]] = None
     high_cost: bool = False
     degraded: bool = False

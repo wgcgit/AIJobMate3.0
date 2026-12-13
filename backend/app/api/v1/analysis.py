@@ -26,6 +26,7 @@ from app.core.config import settings
 from app.core.security import get_current_user
 from app.db.database import get_db
 from app.services.deadline import ERROR_CODE_TIMEOUT, AnalysisTimeout
+from app.services.gap_analysis import build_gaps
 from app.models.analysis import (
     Evidence,
     Feedback,
@@ -829,6 +830,13 @@ def build_report_response(
                 req_code=item.req_code, text=item.text, score=item.score, quote=quote,
             ))
 
+    # 能力差距块（V3.2）—— 亮点之后装配（PRD：先亮点压焦虑，再谈差距）。
+    # 纯计算、零模型调用、零新增查询：输入就是上面内存里的 judgement_items，
+    # 对历史快照同样生效（读同一份落库判定现算，无需迁移）。
+    # ⚠️ 差距块是纯展示：只许在这里被调用，不许进任何打分/判定路径
+    # （隔离断言见 tests/test_gap_analysis.py::TestGapModuleIsolation）。
+    gaps = build_gaps(judgement_items)
+
     gate_summary = {"通过": 0, "不通过": 0, "未提及": 0}
     for g in gate_items:
         gate_summary[g.state] = gate_summary.get(g.state, 0) + 1
@@ -870,6 +878,8 @@ def build_report_response(
         gate_items=gate_items,
         judgements=judgement_items,
         highlights=highlights,
+        # 能力差距块（V3.2）—— items 为空时前端整块不渲染（与亮点同款 v-if）。
+        gaps=gaps,
         stability=report.stability,
         high_cost=bool(report.high_cost),
         degraded=bool(report.degraded),
