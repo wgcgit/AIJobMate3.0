@@ -199,6 +199,11 @@ class _Probe:
         self.req_detail: Dict[str, Dict[str, Any]] = {}
         self.last_coverage: Optional[float] = None
         self.last_unproven: int = 0
+        #: ⚠️ **逐要求行的 weight / level 留痕** ✓ ✓（刻度重校离线实验的输入）
+        #: `scale_recal_experiment.py` 要在逐要求行上重算聚合变体 ⇒
+        #: 必须知道生产聚合那次调用真正用的权重与层级（含 must 地板压缩后）✓ ✓
+        self.level_of: Dict[str, Optional[str]] = {}
+        self.weight_of: Dict[str, Optional[float]] = {}
 
     # ---- ① 对齐 ----
     def wrap_align(self, orig):
@@ -393,6 +398,11 @@ class _Probe:
     def wrap_aggregate(self, orig):
         def wrapper(results, weights, levels, *a, **kw):
             self.last_agg_inputs = (results, weights, levels)
+            # ⚠️ **逐要求行的 weight / level 也留痕** ✓ ✓
+            # （`JudgementResult.level/weight` = 生产聚合真正吃进去的那份，
+            #   已含归一化 + must 地板压缩 ⇒ 离线重算变体的唯一合法输入 ✓✓）
+            self.level_of = {r.req_code: r.level for r in results}
+            self.weight_of = {r.req_code: r.weight for r in results}
             return orig(results, weights, levels, *a, **kw)
 
         return wrapper
@@ -583,6 +593,9 @@ def main() -> int:
                 "state": st_sc[0], "score": st_sc[1],
                 "is_gate": probe.is_gate.get(rc, False),
                 "gate_state": probe.gate_state.get(rc),
+                # 生产聚合真正用的层级与权重（归一化 + must 地板压缩后）✓✓
+                "level": probe.level_of.get(rc),
+                "weight": probe.weight_of.get(rc),
             })
             all_reqs.append(det)
         # **「简历未证明」的那批** ⇒ 覆盖度的杀手到底是谁 ✓ ✓

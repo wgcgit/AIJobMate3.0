@@ -1673,6 +1673,12 @@ G3 真机走查: complete（**零模型调用**——历史报告现算 gaps 与
   发现并已修: **plus（加分项）被防御折叠成 core⇒P2** 压过真 core P3 项（R18/19/20 Kafka/高并发/秒杀实证）→ 修复 452ec43（plus 与 nice 同级 P3，规格+实现+测试三处，75 测试绿）
   观察项（留主理人）: 时效/旁观/年限三类全库无真实样本（分色仅测试覆盖）；引用聚焦不自动滚动+同 ev_code 多行同亮（现实现即如此）
   截图 7 张 D:/tmp/g3_shots/（不进仓库）；走查脚本与产物 D:/tmp（g3_walk.mjs/g3_walk_result.json）
+with_vectors 探针（醒前清单 #5）: complete（commit **65b8546**，未推）——**裁决=维持搁置，门留好**
+  False 臂: 全量复跑与 C 终态语义逐位一致（663/90/17/0.588/0.620、翻转 0、B 类 7/8）✓
+  True 臂: **被 MiniMax embedding 1008 余额阻塞**（29 次 HTTP 全拒、零消费；chat 端有余额但 embo-01 端点拒绝——与工作区 12-08 起 embedding 死档一致；key 未读未动）⇒ 收益/损害拿不到实测数，按判据不能翻开关
+  结构性事实（如实标注非实测）: 开向量 ⇒ 挂不上 90 条机械性全体变挂上（cosine>0 即候选）= 全量对齐重认爆炸半径；595 条精确并列 290 条 1.000 翻不动、~230 条 0.55–0.85 带可重排；min_score=0.30 是死代码（池过滤实为 ≥0.0）采纳时须一并决策；#1347/#1348 无向量行会被系统性压分，采纳前须 fill_tag_embeddings --limit 2
+  门: 充值后一条命令补完 True 臂（--with-vectors --vector-sample /d/tmp/aijm_vec_sample.json，≈28 次 embedding 请求）⇒ 届时按判据拍「并入基线事件 / 永久搁置」
+  pytest 全量 **1052 passed**（含刻度代理并发新用例）
 Task A（时间带 PRD 对齐）: complete（commit **610b200** + 评审 MUST-FIX **c61f3a3**，未推）
   评审: Needs fixes（1 MUST：混合池 s=2 用例缺失）→ 修复落地 c61f3a3 ⇒ **Approved**（评审者实测复核 pytest 940；其余 7 核查点全过——边界恰两处、锚定表次序严格还原 PRD、软素质分支等价声明属实、夹具 7 文件逐处手算诚实、measure_wave3 注释属实、无越界改动）
   修法: evidence.py 两处边界 3→5（detect L129 / _enrich L172）——**all_before_5y 值追上名字**；anchors 软素质分支保留并注明与一般路径算术等价、回滚语义改整提交 revert；config.py 注释同步；measure_wave3_candidates.py 双处头注（候选 B 预期翻转 0，逻辑零改动）
