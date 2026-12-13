@@ -1,5 +1,5 @@
 -- V3.1 同义词种子
--- 共 3561 条
+-- 共 3572 条
 -- 直接写 tag_id，不靠 standard_name 反查 —— 消除 V2.0 的「插 0 行 / 插多行」两种失败模式
 
 SET NAMES utf8mb4;
@@ -3568,7 +3568,18 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1346, '真抓实
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1346, '结果说话');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1346, '接地气');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1346, '不空谈');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1347, 'react');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1347, 'native');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1347, 'flutter');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1347, 'uni-app');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1347, 'taro');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1347, '跨端');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1348, '敏感员工沟通');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1348, '员工申诉处理');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1348, '纪律面谈');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1348, '裁员沟通');
+INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1348, '保密沟通');
 
 SET FOREIGN_KEY_CHECKS = 1;
 
-SELECT '3561 synonyms seeded' AS status;
+SELECT '3572 synonyms seeded' AS status;

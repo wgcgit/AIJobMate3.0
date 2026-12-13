@@ -440,7 +440,7 @@ class TestVocabularyLevelOverlapNeverCrossesTheLine:
         ⇒ **本测试守的不变量没变** ✓ ✓：「同一个词不许顶穿成两项命中」✓ ✓。
         """
         tags = _load_vocabulary_seed()
-        assert len(tags) == 1346, "前提：词表种子解析出来了（1346 条）"
+        assert len(tags) == 1348, "前提：词表种子解析出来了（1348 条）"
 
         from app.services.vocabulary import normalize_for_match
 

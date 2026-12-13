@@ -201,10 +201,10 @@ class TestAliasDerivation:
 
 class TestScale:
     def test_entry_count(self, rows):
-        assert len(rows) == 1346
+        assert len(rows) == 1348
 
     def test_unique_name_count(self, rows):
-        assert len({r["name"] for r in rows}) == 1216
+        assert len({r["name"] for r in rows}) == 1218
 
     def test_ids_are_dense_and_unique(self, rows):
         ids = sorted(r["id"] for r in rows)

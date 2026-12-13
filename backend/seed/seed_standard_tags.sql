@@ -1,5 +1,5 @@
 -- 标准能力标签库种子数据
--- 共 1346 条标签
+-- 共 1348 条标签
 
 SET NAMES utf8mb4;
 SET FOREIGN_KEY_CHECKS = 0;
@@ -1433,6 +1433,18 @@ INSERT INTO `standard_ability_tags` (`level1_category`, `level2_domain`, `standa
 ('软技能/通用综合素质', '文化与价值观', '拥抱变化', '适应变化、快速调整、不抗拒变革、敏捷迭代、在变化中找机会', 'secondary', 1),
 ('软技能/通用综合素质', '文化与价值观', '务实踏实', '脚踏实地、不浮躁、真抓实干、结果说话、接地气、不空谈', 'secondary', 1);
 
+-- Batch 28: 2 rows（正确性内容批 Task C，2026-12-13 拍板 §12 #6/#7：
+-- #7 解除 #238 兼任 R20「跨端开发经验」锚——族内补真正的跨端标签行；
+-- #6 给 6c 后诚实脱落的 5 条「能够处理敏感沟通」要求（人力资源 5 组）补软技能域锚。
+-- 描述不挂别族词（tag 104 教训）；信号走覆盖层钉成简历原子，见 tag_signal_overrides.json。
+-- ⚠️ 软技能行命名=「敏感沟通」而非「敏感沟通处理」：名称核心词若含「…沟通处理」，
+-- 会经名称核心词路径（词项「沟通处/通处理」包含命中）以 0.85 抢走 R07「员工沟通处理」
+-- 的锚（现锚 #1059 员工关系管理，判满足/5，B 类翻正项）⇒ 假杀。「敏感沟通」与该查询
+-- 无 3 字以上子串重叠，R07 锚保持不动（离线全量预审实测）。
+INSERT INTO `standard_ability_tags` (`level1_category`, `level2_domain`, `standard_name`, `tag_desc`, `default_priority`, `enable`) VALUES
+('专业技术能力', '前端开发', '跨端开发', '一套代码多端发布、小程序跨端开发、React Native跨端开发、Flutter跨端开发、uni-app跨端开发、Taro跨端开发', 'secondary', 1),
+('专业技术能力', '人力资源', '敏感沟通', '敏感员工沟通、员工申诉处理、纪律面谈、裁员沟通、保密沟通', 'secondary', 1);
+
 SET FOREIGN_KEY_CHECKS = 1;
 
-SELECT 'Seeded 1346 standard ability tags' AS status;
+SELECT 'Seeded 1348 standard ability tags' AS status;
