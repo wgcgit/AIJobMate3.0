@@ -1,5 +1,5 @@
 -- V3.1 同义词种子
--- 共 3564 条
+-- 共 3561 条
 -- 直接写 tag_id，不靠 standard_name 反查 —— 消除 V2.0 的「插 0 行 / 插多行」两种失败模式
 
 SET NAMES utf8mb4;
@@ -2020,7 +2020,6 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (757, 'vi');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (757, 'logo');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (757, '品牌视觉');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (758, 'banner');
-INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (758, '运营');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (759, '电商');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (760, 'hud');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (760, '游戏ui');
@@ -2197,7 +2196,6 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (829, '内容');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (830, '活动');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (831, 'aarrr');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (831, '增长');
-INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (832, '产品');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (833, 'koc');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (833, '社群');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (834, '新媒体');
@@ -2846,7 +2844,6 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1095, '需求诊
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1095, '组织诊断');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1095, '解决方案');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1095, '业务对齐');
-INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1095, '推动落地');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1096, 'hr ssc共享');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1097, '人力资源专家中心');
 INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1097, '政策制定');
@@ -3574,4 +3571,4 @@ INSERT IGNORE INTO `tag_synonyms` (`tag_id`, `synonym`) VALUES (1346, '不空谈
 
 SET FOREIGN_KEY_CHECKS = 1;
 
-SELECT '3564 synonyms seeded' AS status;
+SELECT '3561 synonyms seeded' AS status;

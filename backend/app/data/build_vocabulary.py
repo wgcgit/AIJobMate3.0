@@ -549,6 +549,10 @@ def build_vocabulary_sql(
     return "\n".join(out)
 
 
+# 波 2.5 扩批摘除的毒同义词（(tag_id, synonym) 对；详见 build_synonyms_sql 内注释）
+_SYNONYM_BLOCKLIST: set = {(758, "运营"), (832, "产品"), (1095, "推动落地")}
+
+
 def build_synonyms_sql(rows: List[Dict], extra: Dict[int, List[str]] | None = None) -> Tuple[str, int, Dict[str, List[str]]]:
     """生成同义词 SQL，按 (tag_id, synonym) 显式写入。
 
@@ -572,6 +576,16 @@ def build_synonyms_sql(rows: List[Dict], extra: Dict[int, List[str]] | None = No
         per_tag.setdefault(r["name"], []).extend(clean)
         for s in clean:
             pairs.append((r["id"], s))
+
+    # 波 2.5 扩批摘除的毒同义词（2026-12-13 主理人授权摘行；黑名单化进生成器
+    # 是因为 tests/test_vocab_contamination.py 钉死「重生成 == 提交版」——
+    # 只手工摘种子 SQL 行的话，下次 rebuild 三行复活、一致性测试必红）：
+    # - (758, 运营) 运营设计：数据/营销简历「与产品、运营对策略方向」蹭用户运营门槛 R15；
+    # - (832, 产品) 产品运营：运营简历「配合产品优化签到与任务体系」蹭 B 端产品门槛 R12；
+    # - (1095, 推动落地) HRBP业务伙伴：营销简历「活动落地页优化」经词项 `动落地` 蹭 HR 门槛 R12。
+    # 三行全是派生别名在跨域简历上的蹭词，不伤各标签自身语义；
+    # #125/#235 名下的 `产品` 行（波 1 实测保护毒词）**不在**此黑名单。
+    pairs = [(tid, syn) for tid, syn in pairs if (tid, syn) not in _SYNONYM_BLOCKLIST]
 
     out = [
         "-- V3.1 同义词种子",
