@@ -237,6 +237,46 @@ def signal_matches(query: str, signal: str, terms: Optional[Sequence[str]] = Non
     return False
 
 
+def retrieval_query(capability: Optional[str], text: str) -> str:
+    """对齐与相似召回共用的检索查询串 —— 「capability 或 text」加一条兜底。
+
+    基本规则仍是 `capability or text`：能力名是结构化层提炼出的检索实体，
+    比整句要求原文更聚焦。
+
+    ⚠️ 但结构化改写有一个实测的丢失模式（波 2.5 Task 6b 的 R16 归因，
+    正确性内容批 Task B 修）：**capability 把要求原文里的具名 token
+    （Figma、Redis、React 这类拉丁词产品/工具名）改写没了** ——
+    「熟练使用 Figma 或 Sketch 进行界面设计」被提炼成「设计工具使用」，
+    拿后者去检索，词面上够不着任何以具名做信号的标签
+    （设计协作工具/Figma设计工具），于是挂错锚、判「未证明」。
+
+    ⇒ capability 存在、但 text 里的拉丁词项没有全部保留时，
+    **整串回退到要求原文** —— 原文是信号命中与覆盖率打分的可靠下界。
+
+    三个口径决策：
+
+    - 只看**拉丁词项**：具名 token 都是拉丁词（产品/工具名），
+      结构化改写丢的就是它们；中文差异（「设计工具」vs「界面设计」）
+      是提炼的正常粒度差，交给族内打分，不触发回退。
+      且拉丁词项沿用 `query_terms` 的通用词过滤（web/ui/ai 这类
+      泛词不算「具名」）⇒ capability 只丢了泛词时不回退。
+    - **整串回退**而不是拼接：回退后的查询形状与「无 capability」
+      分支完全一致，不给覆盖率打分引入第三种查询形状。
+    - 只换查询串，检索的其余环节（族粗筛、打分、轨迹）一概不动。
+    """
+    cap = capability or ""
+    txt = text or ""
+    if not cap.strip():
+        return txt
+    if not txt.strip():
+        return cap
+    cap_terms = {t for t in query_terms(cap) if t.isascii()}
+    txt_terms = {t for t in query_terms(txt) if t.isascii()}
+    if txt_terms and not txt_terms.issubset(cap_terms):
+        return txt
+    return cap
+
+
 # ---------------------------------------------------------------- 数据结构
 
 

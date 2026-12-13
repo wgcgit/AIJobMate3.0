@@ -169,7 +169,7 @@ class TestTheSnapshotIsTakenBeforeAlignment:
     """⚠️ **要求集快照必须在「对齐之前」取** ✓ ✓
 
     对齐会改写 `capability`（换成词表标签名）与 `signals`（回填证据信号），
-    而对齐的检索查询串是 `r.capability or r.text`
+    而对齐的检索查询串是 `retrieval_query(r.capability, r.text)`
     ⇒ 存对齐后的 ⇒ 再对齐时挂靠到**另一个标签** ⇒ 信号变了 ⇒ 分数变了 ✓ ✗。
     """
 

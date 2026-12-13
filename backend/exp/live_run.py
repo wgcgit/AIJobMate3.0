@@ -95,7 +95,7 @@ class InputSnapshot:
     分数的差就只可能来自代码改动或判定路径。
 
     **要求集必须在「对齐之前」缓存。** 对齐会把 `capability` 改写成
-    标签标准名，而对齐时的检索查询用的是 `capability or text` ——
+    标签标准名，而对齐时的检索查询用的是 `retrieval_query(capability, text)` ——
     拿对齐后的要求集再对齐一次，查询词变了，标签就可能换一个，
     信号全集跟着变，快照就废了。
     """

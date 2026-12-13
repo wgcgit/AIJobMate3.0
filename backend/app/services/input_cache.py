@@ -36,7 +36,7 @@ PRD §性能与成本说的「单任务模型调用超过 40 次时，该次评�
 
 对齐（`alignment.align_requirements`）会**改写**要求项的 `capability`
 （换成词表标签名）与 `signals`（回填证据信号）。
-而对齐的检索查询串是 **`r.capability or r.text`** ⇒
+而对齐的检索查询串是 **`retrieval_query(r.capability, r.text)`** ⇒
 缓存了对齐**之后**的要求集 ⇒ 再对齐时查的是**标签名**而不是原始能力名
 ⇒ 挂靠到**另一个标签** ⇒ 信号全集变了 ⇒ 命中数变了 ⇒ **分数变了** ✓ ✗。
 

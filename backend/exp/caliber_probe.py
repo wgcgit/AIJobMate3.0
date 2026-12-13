@@ -64,7 +64,7 @@ from app.services import alignment as alignment_mod  # noqa: E402
 from app.services import analysis as analysis_mod  # noqa: E402
 from app.services.scoring import JudgementResult, aggregate  # noqa: E402
 from app.services.vocabulary_loader import load_index  # noqa: E402
-from app.services.vocabulary import normalize_for_match  # noqa: E402
+from app.services.vocabulary import normalize_for_match, retrieval_query  # noqa: E402
 
 
 def _read(path: str) -> str:
@@ -168,7 +168,11 @@ class _Probe:
                 _cands = ((result.traces or {}).get(r.req_code) or {}).get("candidates") or []
                 _best = _cands[0] if _cands else None
                 self.req_detail[r.req_code] = {
-                    "检索用词": r.capability or r.text,
+                    # 检索用词 = 实际喂给检索的查询串（对齐前的 capability
+                    # 走 `retrieval_query` 兜底规则）—— 挂靠归因靠它 ✓ ✓
+                    "检索用词": retrieval_query(
+                        self.pre_capability.get(r.req_code), r.text
+                    ),
                     "挂靠依据": (_best or {}).get("matched_on"),
                     "挂靠方式": (_best or {}).get("match_type"),
                     "挂靠说明": (_best or {}).get("detail"),

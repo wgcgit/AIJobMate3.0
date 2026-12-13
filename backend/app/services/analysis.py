@@ -204,7 +204,7 @@ class AnalysisResult:
     # ⚠️ **要求集快照（「对齐前」）** ✓ ✓ ——
     # 缓存要求集**必须**用对齐前的那一份 ✓ ✓：
     # 对齐会改写 `capability` 与 `signals`，
-    # 而对齐的检索查询串是 `r.capability or r.text`
+    # 而对齐的检索查询串是 `retrieval_query(r.capability, r.text)`
     # ⇒ 缓存对齐后的结果 ⇒ 再对齐时挂靠到**另一个标签** ⇒ 分数变了 ✓ ✗。
     # （见 `app/services/input_cache.py` 的模块说明 ✓ ✓）
     structured_requirements: List[Dict[str, Any]] = field(default_factory=list)
@@ -332,7 +332,7 @@ def run_analysis(
 
     # ⚠️ **要求集快照必须在「对齐之前」取** ✓ ✓ ——
     # 对齐会改写 `capability` 与 `signals`（`alignment.align_requirements`），
-    # 而对齐的检索查询串是 `r.capability or r.text`
+    # 而对齐的检索查询串是 `retrieval_query(r.capability, r.text)`
     # ⇒ 存对齐后的 ⇒ 再对齐时挂靠到另一个标签 ⇒ 分数变了 ✓ ✗。
     result.structured_requirements = [asdict(r) for r in requirements]
 

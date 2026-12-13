@@ -26,7 +26,7 @@ from app.services.anchors import (
     mark_counting_basis,
 )
 from app.services.structuring import StructuredRequirement
-from app.services.vocabulary import TagEntry, VocabularyIndex
+from app.services.vocabulary import TagEntry, VocabularyIndex, retrieval_query
 
 # 从要求原文派生兜底信号的切分符
 _SIGNAL_SPLIT = re.compile(r"[、，,；;/\s]+")
@@ -59,7 +59,10 @@ def align_requirements(
     result = AlignmentResult()
 
     for r in requirements:
-        query = r.capability or r.text
+        # 检索查询串走 `retrieval_query`：capability 把原文里的具名 token
+        # （Figma、Redis 这类拉丁词）改写丢了时，整串回退到要求原文 ——
+        # 否则词面上够不着以具名做信号的标签（R16 归因，Task B）。
+        query = retrieval_query(r.capability, r.text)
         family = r.family_id
 
         if index is not None and len(index) > 0:

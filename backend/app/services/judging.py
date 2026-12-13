@@ -42,6 +42,7 @@ from app.services.vocabulary import (
     covered_ratio,
     normalize_for_match,
     query_terms,
+    retrieval_query,
     signal_matches,
 )
 from app.services.year_verify import (
@@ -260,10 +261,11 @@ def build_candidates(
     相似召回真正要救的缺口是：**信号词项与证据毫无重叠，
     但要求与证据有字面重叠**。
 
-    ⚠️ 相似召回用的查询串是 **`requirement.capability or requirement.text`**
+    ⚠️ 相似召回用的查询串与对齐检索**同源**：
+    **`retrieval_query(requirement.capability, requirement.text)`**
     （归一化后取词项），**不是信号全集** ——
     能力名在信号全集里，但要求原文不在。
-    文档里写「要求原文」时，指的正是这个 `capability or text` 的结果。
+    文档里写「要求原文」时，指的正是这个查询串的结果。
 
     相似召回把「差一点」的证据送到模型面前，模型仍然可以否掉它 ——
     候选集不是「放宽标准」，只是「把门开大一点，让模型自己判」。
@@ -271,7 +273,9 @@ def build_candidates(
     strict = match_evidence(requirement, evidences)
     strict_codes = {m.evidence.ev_code for m in strict}
 
-    query = normalize_for_match(requirement.capability or requirement.text)
+    query = normalize_for_match(
+        retrieval_query(requirement.capability, requirement.text)
+    )
     terms = query_terms(query)
 
     scored: List[Tuple[float, MatchedEvidence]] = []
