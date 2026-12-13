@@ -184,6 +184,13 @@ def main() -> int:
         help="⚠️ **不写上游缓存** ⇒ 量的是「每次都是全新的上游」那个对照组 ✓ ✓ "
              "⇒ **不是**生产口径 ✓ ✗（生产里第 2、3 次提交命中缓存 ✓ ✓）",
     )
+    parser.add_argument(
+        "--allow-model-calls", action="store_true",
+        help="⚠️ **确认要烧真调用**（Task B 教训，2026-12-13）：不带 --pure 的默认路径"
+             "会真实调用判定模型（≈ 每要求 1 次 × 组数 × 轮数，50 组 ≈ 1215 次，"
+             "吃共享配额）；**测量用途请用 --pure**（口径 ③ 后两路径分数逐位相同）——"
+             "只有「门槛 2 稳定性」这类必须量模型路径的场合才加本旗放行。",
+    )
     args = parser.parse_args()
 
     if args.pure:
@@ -191,6 +198,14 @@ def main() -> int:
         # 它在 `run_analysis` 里是**调用时**读的 ✓ ✓
         from app.services import analysis as analysis_mod
         analysis_mod.settings.PER_ITEM_MODEL_JUDGING = False
+    elif not args.allow_model_calls:
+        # Task B 超支教训（2026-12-13）：测量跑批误走模型路径，烧了 1215 次判定调用。
+        # gate2 与 caliber_probe 不同——它不强制关判定调用，跑之前必须显式认账。
+        print("拒绝执行：默认（模型）路径会真实调用判定模型 ——")
+        print("  组数 × 轮数 × 每组要求数 ≈ 上千次调用，吃共享配额（MiniMax）。")
+        print("  · 只是给 anchor_metrics 备 runs / 测分数？请加 --pure（零调用，两路径同判）。")
+        print("  · 确实要量门槛 2 的模型路径稳定性？加 --allow-model-calls 放行。")
+        return 2
 
     manifest = json.loads(_read(args.manifest))
     manifest_dir = Path(args.manifest).resolve().parent
