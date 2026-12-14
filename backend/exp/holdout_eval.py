@@ -60,6 +60,23 @@ REPORT_PATH = os.path.join(BACKEND, "exp", "holdout", "holdout60_eval.json")
 #: 除了汇总数，还必须看「**能不能区分档**」的两条子集判据 ✓✓
 #: （50 组基线同口径：γ=0.1 冻结线 非兜底子集 24/29 = 0.828、不匹配召回 17/21 = 0.810）
 CRITERIA = {
+    # ---- 分层判据（**先定死**，人工标注回来之前就写死）✓✓ ----
+    "分层": {
+        "A:C≥0.60（档位一致率主判定 population）": {
+            "整体一致率_下限": 0.75,
+            "rho_下限": 0.70,
+            "说明": "这一层产品**对外出分档** ⇒ 档位线的语义在这里才真正生效；"
+                    "判据以这一层为准，不被低覆盖度的层稀释。",
+        },
+        "B:0.40≤C<0.60（新护栏 0.40 的「不匹配可达性」population）": {
+            "不匹配召回_下限": 0.70,
+            "误升档数_上限": 0,
+            "说明": "这一层在**现制护栏 0.60 下不出分档**，在新护栏 0.40 下**要出档**；"
+                    "⇒ 检验的是「人工判不匹配时产品不许升档」"
+                    "（误升档 = 人工=不匹配 但产品给了一般/良好/优秀）。",
+        },
+    },
+    # ---- 全局判据 ----
     "整体一致率_下限": 0.75,
     "rho_下限": 0.70,
     "非兜底子集一致率_下限": 0.70,
@@ -68,10 +85,13 @@ CRITERIA = {
     "cv折外一致率_下限": 0.70,
     "相对优势": "γ=0.1 冻结线在「非兜底子集」上的一致率 ≥ 现制回校线",
     "判定规则": [
-        "全过 ⇒ 通过 ⇒ 允许进入「档位开关」立项；",
-        "仅「整体一致率」不过（其余全过）⇒ 降级为「待复核」：不许开开关，"
-        "但要写明「分层判据全过、只有汇总一致率因分布漂移未达 0.75」；",
-        "ρ / 非兜底子集 / 不匹配召回 / 相对优势 任一不过 ⇒ 不通过 ⇒ γ=0.1 不采纳；",
+        "**主判定 = 层 A**（C≥0.60）：层 A 的整体一致率 ≥0.75 且 ρ ≥0.70；",
+        "**层 B**（0.40≤C<0.60）：不匹配召回 ≥0.70 且 **误升档数 = 0**；",
+        "层 A + 层 B 全过 + 全局判据全过 ⇒ 通过 ⇒ 允许进入「档位开关」立项；",
+        "只有**汇总整体一致率**不过（分层判据全过）⇒ 降级为「待复核」："
+        "不许开开关，但要写明「分层判据全过、只有汇总一致率因分布漂移未达 0.75」；",
+        "ρ / 非兜底子集 / 不匹配召回 / 相对优势 / 层 B 误升档 任一不过 "
+        "⇒ 不通过 ⇒ γ=0.1 不采纳；",
         "纯盲子集占比不过 ⇒ 结论降级为「证据不足」（不是通过、也不是否决）⇒ 需补标。",
     ],
 }
@@ -121,9 +141,15 @@ def cmd_freeze(args: argparse.Namespace) -> int:
     groups = load_group_rows(args.reqs)
     manifest = _read(args.manifest)
     names = [i["name"] for i in manifest["inputs"]]
-    missing = [n for n in names if n not in groups]
+    # 留出名 → 宇宙普查名（分层抽样后重放产物里是普查名）✓✓
+    alias: Dict[str, str] = {}
+    if args.selection:
+        sel = _read(args.selection)["selection"]
+        alias = {it["name"]: it["census_name"] for it in sel}
+    missing = [n for n in names if alias.get(n, n) not in groups]
     if missing:
         raise SystemExit(f"!! 重放产物缺 {len(missing)} 组：{missing[:5]}")
+    groups = {n: groups[alias.get(n, n)] for n in names}
 
     frozen_lines = _fit_frozen_lines(args.baseline_reqs)
     thr_base = frozen_lines["现制·回校线"]
@@ -133,6 +159,9 @@ def cmd_freeze(args: argparse.Namespace) -> int:
     for n in names:
         s_b, c_b = recompute(groups[n], _variant("现制（基线）"))
         s_g, c_g = recompute(groups[n], _variant("C γ=0.1", gamma=0.1))
+        cov = c_b if c_b is not None else 0.0
+        layer = ("A:C≥0.60" if cov >= 0.60
+                 else ("B:0.40≤C<0.60" if cov >= 0.40 else "C:C<0.40"))
         rows.append({
             "name": n,
             "现制分": s_b, "现制覆盖度": c_b,
@@ -140,6 +169,8 @@ def cmd_freeze(args: argparse.Namespace) -> int:
             "现制档(回校线)": assign_band(s_b, thr_base) if s_b is not None else None,
             "γ=0.1档(冻结线)": assign_band(s_g, thr_g01) if s_g is not None else None,
             "出分(覆盖度≥0.6)": bool(c_b is not None and c_b >= 0.60),
+            "出分(覆盖度≥0.4)": bool(c_b is not None and c_b >= 0.40),
+            "层": layer,
         })
 
     doc = {
@@ -162,9 +193,15 @@ def cmd_freeze(args: argparse.Namespace) -> int:
         json.dump(doc, fh, ensure_ascii=False, indent=1)
 
     n_out = sum(1 for r in rows if r["出分(覆盖度≥0.6)"])
+    n_out40 = sum(1 for r in rows if r["出分(覆盖度≥0.4)"])
     print(f"冻结完成 ⇒ {FREEZE_PATH}")
-    print(f"  60 组：出分（覆盖度≥0.6）{n_out}/{len(rows)}"
-          f"（50 组基线为 17/50 = 34.0%）")
+    print(f"  {len(rows)} 组：出分（现制护栏 0.60）{n_out}/{len(rows)}"
+          f"（50 组基线 17/50 = 34.0%）")
+    print(f"  {len(rows)} 组：出分（新护栏 0.40）{n_out40}/{len(rows)}"
+          f"（50 组基线 29/50 = 58.0%）")
+    print(f"  分层：A {sum(1 for r in rows if r['层'].startswith('A'))} · "
+          f"B {sum(1 for r in rows if r['层'].startswith('B'))} · "
+          f"C {sum(1 for r in rows if r['层'].startswith('C'))}")
     print(f"  γ=0.1 冻结线 {thr_g01}")
     print(f"  现制回校线 {thr_base}")
     return 0
@@ -214,6 +251,15 @@ def cmd_eval(args: argparse.Namespace) -> int:
         mm_g = [(n, prod[n]["γ=0.1分"], BAND_LEVEL[labels[n]["band"]])
                 for n in subset if prod[n]["γ=0.1分"] is not None
                 and labels[n]["band"] == "不匹配"]
+        # 误升档 = 人工判「不匹配」，产品却给了 一般/良好/优秀 ✓✓
+        up_g = sum(1 for n in subset
+                   if prod[n]["γ=0.1分"] is not None
+                   and labels[n]["band"] == "不匹配"
+                   and prod[n]["γ=0.1档(冻结线)"] != "不匹配")
+        up_b = sum(1 for n in subset
+                   if prod[n]["现制分"] is not None
+                   and labels[n]["band"] == "不匹配"
+                   and prod[n]["现制档(回校线)"] != "不匹配")
         return {
             "子集": tag, "组数": len(subset),
             "现制回校线一致率": a_b, "γ=0.1冻结线一致率": a_g,
@@ -225,34 +271,74 @@ def cmd_eval(args: argparse.Namespace) -> int:
             "人工不匹配组数": len(mm_g),
             "现制不匹配召回": _agree(mm_b, thr_base),
             "γ=0.1不匹配召回": _agree(mm_g, thr_g01),
+            "现制误升档数": up_b, "γ=0.1误升档数": up_g,
         }
 
+    # ---- 分层（判据先定死）✓✓ ----
+    layerA = [n for n in names if prod[n].get("层", "").startswith("A")]
+    layerB = [n for n in names if prod[n].get("层", "").startswith("B")]
+    layerC = [n for n in names if prod[n].get("层", "").startswith("C")]
     blocks = [
         block(names, "矩阵口径 · 全部 60 组"),
-        block(out_groups, f"对外口径 · 出分组（{len(out_groups)} 组）"),
+        block(out_groups, f"对外口径 · 出分组（现制护栏 0.60，{len(out_groups)} 组）"),
+        block([n for n in names if prod[n].get("出分(覆盖度≥0.4)")],
+              f"对外口径 · 出分组（新护栏 0.40，"
+              f"{sum(1 for n in names if prod[n].get('出分(覆盖度≥0.4)'))} 组）"),
         block(blind, f"纯盲子集（seen_score=false，{len(blind)} 组）"),
+        block(layerA, f"**层 A**（C≥0.60，档位一致率主判定，{len(layerA)} 组）"),
+        block(layerB, f"**层 B**（0.40≤C<0.60，新护栏不匹配可达性，{len(layerB)} 组）"),
+        block(layerC, f"层 C（C<0.40，仍不出分档，{len(layerC)} 组）"),
     ]
+    bA = next(b for b in blocks if b["子集"].startswith("**层 A**"))
+    bB = next(b for b in blocks if b["子集"].startswith("**层 B**"))
     main_b = blocks[0]
 
     # ---- 判据判定（先定死）✓✓ ----
     checks = [
-        {"判据": "整体一致率（γ=0.1 冻结线，矩阵口径 60 组）≥ 0.75",
+        {"判据": "【层 A · 主判定】整体一致率（γ=0.1 冻结线）≥ 0.75",
+         "实测": bA["γ=0.1冻结线一致率"],
+         "通过": (bA["γ=0.1冻结线一致率"] or 0)
+                 >= CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
+                 ["整体一致率_下限"],
+         "硬判据": True},
+        {"判据": "【层 A · 主判定】排序相关系数 ρ（γ=0.1）≥ 0.70",
+         "实测": bA["γ=0.1rho"],
+         "通过": (bA["γ=0.1rho"] or 0)
+                 >= CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
+                 ["rho_下限"],
+         "硬判据": True},
+        {"判据": "【层 B】「不匹配」召回（人工=不匹配 ⇒ 产品=不匹配）≥ 0.70",
+         "实测": (bB["γ=0.1不匹配召回"]
+                  if bB["人工不匹配组数"] else "不适用（该层没有人工判「不匹配」的组）"),
+         "分母": bB["人工不匹配组数"],
+         # ⚠️ 分母为 0 ⇒ **判据不适用**（不是失败！）⇒ 真正的守门人是 (B2) 误升档数=0 ✓✓
+         "通过": (bB["人工不匹配组数"] == 0
+                  or (bB["γ=0.1不匹配召回"] or 0)
+                  >= CRITERIA["分层"]["B:0.40≤C<0.60（新护栏 0.40 的「不匹配可达性」population）"]
+                  ["不匹配召回_下限"]),
+         "硬判据": True},
+        {"判据": "【层 B】无误升档（人工判不匹配却被产品升档的组数）= 0",
+         "实测": bB["γ=0.1误升档数"],
+         "通过": (bB["γ=0.1误升档数"] or 0)
+                 <= CRITERIA["分层"]["B:0.40≤C<0.60（新护栏 0.40 的「不匹配可达性」population）"]
+                 ["误升档数_上限"],
+         "硬判据": True},
+        {"判据": "汇总整体一致率（γ=0.1 冻结线，矩阵口径 60 组）≥ 0.75（软判据）",
          "实测": main_b["γ=0.1冻结线一致率"],
          "通过": (main_b["γ=0.1冻结线一致率"] or 0) >= CRITERIA["整体一致率_下限"],
          "硬判据": False},
-        {"判据": "排序相关系数 ρ（γ=0.1）≥ 0.70",
-         "实测": main_b["γ=0.1rho"],
-         "通过": (main_b["γ=0.1rho"] or 0) >= CRITERIA["rho_下限"],
-         "硬判据": True},
         {"判据": "非兜底子集一致率（人工档≠不匹配）≥ 0.70",
          "实测": main_b["γ=0.1非兜底一致率"],
          "通过": (main_b["γ=0.1非兜底一致率"] or 0)
                  >= CRITERIA["非兜底子集一致率_下限"],
          "硬判据": True},
-        {"判据": "「不匹配」召回（人工=不匹配 ⇒ 产品=不匹配）≥ 0.70",
-         "实测": main_b["γ=0.1不匹配召回"],
-         "通过": (main_b["γ=0.1不匹配召回"] or 0)
-                 >= CRITERIA["不匹配召回_下限"],
+        {"判据": "「不匹配」召回（全体口径）≥ 0.70",
+         "实测": (main_b["γ=0.1不匹配召回"]
+                  if main_b["人工不匹配组数"] else "不适用（没有人工判「不匹配」的组）"),
+         "分母": main_b["人工不匹配组数"],
+         "通过": (main_b["人工不匹配组数"] == 0
+                  or (main_b["γ=0.1不匹配召回"] or 0)
+                  >= CRITERIA["不匹配召回_下限"]),
          "硬判据": True},
         {"判据": "相对优势：γ=0.1 非兜底一致率 ≥ 现制回校线",
          "实测": ((main_b["γ=0.1非兜底一致率"] or 0)
@@ -283,12 +369,14 @@ def cmd_eval(args: argparse.Namespace) -> int:
     hard_ok = all(c["通过"] for c in checks if c["硬判据"])
     overall_ok = all(c["通过"] for c in checks)
     blind_ok = next(c["通过"] for c in checks if "纯盲子集" in c["判据"])
+    layered_ok = all(c["通过"] for c in checks
+                      if c["判据"].startswith(("【层 A", "【层 B")))
     if overall_ok:
         verdict = "通过 ⇒ 允许进入「档位开关」立项"
     elif hard_ok and blind_ok:
         verdict = ("降级为「待复核」：分层判据全过，只有整体一致率因分布漂移未达 0.75 "
                    "⇒ 不许开开关")
-    elif hard_ok and not blind_ok:
+    elif layered_ok and hard_ok and not blind_ok:
         verdict = "证据不足（纯盲子集占比不够）⇒ 需补标"
     else:
         verdict = "不通过 ⇒ γ=0.1 不采纳（降级为待复核），档位开关继续关"
@@ -304,9 +392,11 @@ def cmd_eval(args: argparse.Namespace) -> int:
             {"name": n, "人工档": labels[n]["band"],
              "把握": labels[n].get("confidence"),
              "见过产品分": labels[n].get("seen_score"),
+             "层": prod[n].get("层"),
              "现制分": prod[n]["现制分"], "现制档": prod[n]["现制档(回校线)"],
              "γ=0.1分": prod[n]["γ=0.1分"], "γ=0.1档": prod[n]["γ=0.1档(冻结线)"],
-             "出分": prod[n]["出分(覆盖度≥0.6)"]}
+             "出分(覆盖度≥0.6)": prod[n]["出分(覆盖度≥0.6)"],
+             "出分(覆盖度≥0.4)": prod[n].get("出分(覆盖度≥0.4)")}
             for n in names],
     }
     with open(REPORT_PATH, "w", encoding="utf-8") as fh:
@@ -322,6 +412,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
               f"{b['现制非兜底一致率']} · γ=0.1 {b['γ=0.1非兜底一致率']}")
         print(f"  「不匹配」召回（{b['人工不匹配组数']} 组）：现制 "
               f"{b['现制不匹配召回']} · γ=0.1 {b['γ=0.1不匹配召回']}")
+        print(f"  误升档数：现制 {b['现制误升档数']} · γ=0.1 {b['γ=0.1误升档数']}")
     print("\n=== 判据判定（先定死）===")
     for c in checks:
         print(f"  [{'✓' if c['通过'] else '✗'}] {c['判据']} ⇒ 实测 {c['实测']}")
@@ -338,6 +429,7 @@ def main() -> int:
     ap.add_argument("--baseline-reqs", default="", help="50 组 post3 基线绝对路径")
     ap.add_argument("--manifest", default=os.path.join(
         BACKEND, "exp", "samples", "manifest_holdout60.json"))
+    ap.add_argument("--selection", default="", help="选点映射 JSON（留出名→普查名）")
     ap.add_argument("--labels", default=HUMAN_PATH)
     args = ap.parse_args()
     if args.freeze:

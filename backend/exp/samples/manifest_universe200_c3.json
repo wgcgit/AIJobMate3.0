@@ -1,0 +1,255 @@
+{
+ "说明": "宇宙普查重放 · 第 3/4 块（50 对）",
+ "inputs": [
+  {
+   "name": "U003",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U007",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U011",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U015",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U019",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U023",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U027",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U031",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U035",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U039",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U043",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U047",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U051",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U055",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U059",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U063",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U067",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U071",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U075",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U079",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U083",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U087",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U091",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U095",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U099",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U103",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U107",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U111",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U115",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U119",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U123",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U127",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U131",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U135",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U139",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U143",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U147",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U151",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U155",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U159",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U163",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U167",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U171",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U175",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U179",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "U183",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "U187",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "U191",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "U195",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "U199",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  }
+ ]
+}

@@ -328,6 +328,8 @@ def main() -> int:
         ROOT, "docs", "V3.2-留出集-标注包-结果模板.md"))
     ap.add_argument("--no-appendix", action="store_true",
                     help="不生成产品判定附录（更严格的盲标）")
+    ap.add_argument("--selection", default="",
+                    help="选点映射 JSON（留出名 → 宇宙普查名）；给了就从普查名取行")
     args = ap.parse_args()
 
     manifest = json.loads(_read(args.manifest))
@@ -338,11 +340,19 @@ def main() -> int:
     for k in groups:
         groups[k].sort(key=lambda r: r.get("req_code") or "")
 
+    # 留出名 → 重放里的组名（默认同名；给了映射就换名）✓✓
+    alias: Dict[str, str] = {}
+    if args.selection:
+        sel = json.loads(_read(args.selection))["selection"]
+        alias = {it["name"]: it["census_name"] for it in sel}
+
     names = [it["name"] for it in manifest["inputs"]]
-    missing = [n for n in names if n not in groups]
+    missing = [n for n in names if alias.get(n, n) not in groups]
     if missing:
         print(f"!! 重放产物里缺 {len(missing)} 组：{missing[:5]} ⇒ 停下。")
         return 2
+    if alias:
+        groups = {n: groups[alias.get(n, n)] for n in names}
 
     pack = build_pack(manifest, groups, with_appendix=not args.no_appendix)
     with open(args.out, "w", encoding="utf-8") as fh:

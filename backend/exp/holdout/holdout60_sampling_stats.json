@@ -1,382 +1,721 @@
 {
-  "种子": 20261214,
-  "抽样数": 60,
-  "宇宙": {
-    "缓存命中的 JD": 10,
-    "缓存命中的简历": 20,
-    "可重放对": 200,
-    "排除既有 50 组后候选对": 150,
-    "宇宙里「自然同族」对总数": 16,
-    "自然同族对里已被 50 组用掉": 16
+ "种子": 20261214,
+ "抽样数": 60,
+ "宇宙普查": {
+  "可零模型重放的对总数": 200,
+  "JD 数": 10,
+  "简历数": 20,
+  "自然同族对数": 16,
+  "其中已被既有 50 组用掉": 16,
+  "仍可留出的自然同族对数": 0,
+  "C≥0.60（现制护栏）对数": 30,
+  "C∈[0.40,0.60)（新护栏新增）对数": 23,
+  "C<0.40（仍不出分档）对数": 147,
+  "产品判不匹配（γ=0.1 冻结线）对数": 115,
+  "产品判不匹配（现制回校线）对数": 146
+ },
+ "未见池（排除既有 50 组后）": {
+  "对数": 150,
+  "C≥0.60": 13,
+  "C∈[0.40,0.60)": 14,
+  "C<0.40": 123,
+  "自然同族": 0
+ },
+ "分层抽样": {
+  "层A(C≥0.60)": {
+   "目标": 40,
+   "实际抽中": 13,
+   "宇宙占比": 0.0867,
+   "抽样占比": 0.2167
   },
-  "既有 50 组的设计标签分布": {
-    "自然同族": 16,
-    "异族": 34
+  "层B(0.40≤C<0.60)": {
+   "目标": 20,
+   "实际抽中": 14,
+   "宇宙占比": 0.0933,
+   "抽样占比": 0.2333
   },
-  "抽中 60 组的设计标签分布": {
-    "异族（同族简历但本族未用过）": 45,
-    "异族（纯跨族填充简历）": 15
+  "自然同族叠加层": {
+   "上限": 10,
+   "实际抽中": 0,
+   "宇宙里可留出的自然同族对": 0
   },
-  "抽中明细（控制器侧）": [
-    {
-      "name": "留出_01",
-      "jd": "jd_01_trade.txt",
-      "resume": "resume_09_qa.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_02",
-      "jd": "jd_01_trade.txt",
-      "resume": "resume_11_java_infra.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_03",
-      "jd": "jd_01_trade.txt",
-      "resume": "resume_12_uiux.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_04",
-      "jd": "jd_01_trade.txt",
-      "resume": "resume_13_product.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_05",
-      "jd": "jd_01_trade.txt",
-      "resume": "resume_20_frontend_junior.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_06",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_02_java_strong.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_07",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_03_java_brief.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_08",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_05_frontend.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_09",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_08_frontend2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_10",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_12_uiux.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_11",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_14_operation.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_12",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_16_hr.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_13",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_17_uiux_junior.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_14",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_18_java_to_data.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_15",
-      "jd": "jd_02_ecom.txt",
-      "resume": "resume_20_frontend_junior.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_16",
-      "jd": "jd_03_data.txt",
-      "resume": "resume_01_java_basic.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_17",
-      "jd": "jd_03_data.txt",
-      "resume": "resume_10_java_backend2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_18",
-      "jd": "jd_03_data.txt",
-      "resume": "resume_11_java_infra.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_19",
-      "jd": "jd_03_data.txt",
-      "resume": "resume_13_product.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_20",
-      "jd": "jd_03_data.txt",
-      "resume": "resume_16_hr.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_21",
-      "jd": "jd_03_data.txt",
-      "resume": "resume_17_uiux_junior.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_22",
-      "jd": "jd_04_frontend.txt",
-      "resume": "resume_03_java_brief.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_23",
-      "jd": "jd_04_frontend.txt",
-      "resume": "resume_04_data.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_24",
-      "jd": "jd_04_frontend.txt",
-      "resume": "resume_10_java_backend2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_25",
-      "jd": "jd_04_frontend.txt",
-      "resume": "resume_17_uiux_junior.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_26",
-      "jd": "jd_05_qa.txt",
-      "resume": "resume_02_java_strong.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_27",
-      "jd": "jd_05_qa.txt",
-      "resume": "resume_07_data2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_28",
-      "jd": "jd_05_qa.txt",
-      "resume": "resume_16_hr.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_29",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_02_java_strong.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_30",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_04_data.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_31",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_06_java_ecom.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_32",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_09_qa.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_33",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_10_java_backend2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_34",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_14_operation.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_35",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_16_hr.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_36",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_18_java_to_data.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_37",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_19_test_in_dev.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_38",
-      "jd": "jd_08_uiux.txt",
-      "resume": "resume_20_frontend_junior.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_39",
-      "jd": "jd_09_product.txt",
-      "resume": "resume_03_java_brief.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_40",
-      "jd": "jd_09_product.txt",
-      "resume": "resume_06_java_ecom.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_41",
-      "jd": "jd_09_product.txt",
-      "resume": "resume_08_frontend2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_42",
-      "jd": "jd_09_product.txt",
-      "resume": "resume_20_frontend_junior.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_43",
-      "jd": "jd_10_operation.txt",
-      "resume": "resume_03_java_brief.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_44",
-      "jd": "jd_10_operation.txt",
-      "resume": "resume_06_java_ecom.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_45",
-      "jd": "jd_10_operation.txt",
-      "resume": "resume_11_java_infra.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_46",
-      "jd": "jd_10_operation.txt",
-      "resume": "resume_12_uiux.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_47",
-      "jd": "jd_10_operation.txt",
-      "resume": "resume_16_hr.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_48",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_02_java_strong.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_49",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_05_frontend.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_50",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_06_java_ecom.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_51",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_07_data2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_52",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_08_frontend2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_53",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_16_hr.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_54",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_17_uiux_junior.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_55",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_18_java_to_data.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    },
-    {
-      "name": "留出_56",
-      "jd": "jd_11_marketing.txt",
-      "resume": "resume_19_test_in_dev.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_57",
-      "jd": "jd_12_hr.txt",
-      "resume": "resume_06_java_ecom.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_58",
-      "jd": "jd_12_hr.txt",
-      "resume": "resume_07_data2.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_59",
-      "jd": "jd_12_hr.txt",
-      "resume": "resume_19_test_in_dev.txt",
-      "设计标签": "异族（同族简历但本族未用过）"
-    },
-    {
-      "name": "留出_60",
-      "jd": "jd_12_hr.txt",
-      "resume": "resume_20_frontend_junior.txt",
-      "设计标签": "异族（纯跨族填充简历）"
-    }
-  ]
+  "层C(C<0.40，补足用)": {
+   "目标": "补足到 60 组",
+   "实际抽中": 33,
+   "宇宙占比": 0.82,
+   "抽样占比": 0.55,
+   "说明": "层 C 在**两个护栏下都不出分档** ⇒ 不参与判定；抽它是为了（i）把汇总指标的分母做够、（ii）给标注员一个低覆盖段的抽样感。"
+  }
+ },
+ "⚠️ 层 A/B 的可得性": {
+  "层A_宇宙可用": 13,
+  "层A_目标": 40,
+  "层A_实得": 13,
+  "层B_宇宙可用": 14,
+  "层B_目标": 20,
+  "层B_实得": 14,
+  "结论": "层 A/B **是全量普查**（宇宙里 C≥0.40 的对几乎被 50 组基线耗尽）⇒ **层内零抽样误差**；代价是层 A 只有 13 组 ⇒ 一致率的置信区间会很宽（±0.14 量级）"
+ },
+ "抽中明细（控制器侧）": [
+  {
+   "name": "留出_01",
+   "census_name": "U001",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_01_java_basic.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.9148,
+   "产品档(现制回校线)": "良好",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_02",
+   "census_name": "U003",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_03_java_brief.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.8278,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_03",
+   "census_name": "U006",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_06_java_ecom.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.9022,
+   "产品档(现制回校线)": "优秀",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_04",
+   "census_name": "U007",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_07_data2.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.5974,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_05",
+   "census_name": "U009",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_09_qa.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.7409,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_06",
+   "census_name": "U011",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_11_java_infra.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 1.0,
+   "产品档(现制回校线)": "优秀",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_07",
+   "census_name": "U013",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_13_product.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4974,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_08",
+   "census_name": "U014",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_14_operation.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.5083,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_09",
+   "census_name": "U018",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_18_java_to_data.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.8713,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_10",
+   "census_name": "U022",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_02_java_strong.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.721,
+   "产品档(现制回校线)": "优秀",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_11",
+   "census_name": "U023",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_03_java_brief.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.6847,
+   "产品档(现制回校线)": "优秀",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_12",
+   "census_name": "U024",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_04_data.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2138,
+   "产品档(现制回校线)": "优秀",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_13",
+   "census_name": "U030",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.8428,
+   "产品档(现制回校线)": "良好",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_14",
+   "census_name": "U037",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_17_uiux_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.0667,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_15",
+   "census_name": "U038",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_18_java_to_data.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.572,
+   "产品档(现制回校线)": "良好",
+   "产品档(γ=0.1冻结线)": "优秀"
+  },
+  {
+   "name": "留出_16",
+   "census_name": "U039",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_19_test_in_dev.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4675,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_17",
+   "census_name": "U041",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_01_java_basic.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4205,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_18",
+   "census_name": "U049",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_09_qa.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4511,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_19",
+   "census_name": "U051",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_11_java_infra.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.5267,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_20",
+   "census_name": "U052",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_12_uiux.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.1733,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_21",
+   "census_name": "U053",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_13_product.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.496,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_22",
+   "census_name": "U055",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_15_marketing.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.3881,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_23",
+   "census_name": "U057",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_17_uiux_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.1,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_24",
+   "census_name": "U060",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_20_frontend_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.1307,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_25",
+   "census_name": "U061",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_01_java_basic.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.3855,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_26",
+   "census_name": "U063",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_03_java_brief.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4218,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_27",
+   "census_name": "U070",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4873,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_28",
+   "census_name": "U071",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_11_java_infra.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4945,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_29",
+   "census_name": "U078",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_18_java_to_data.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2327,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_30",
+   "census_name": "U079",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_19_test_in_dev.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2327,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_31",
+   "census_name": "U082",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_02_java_strong.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.252,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_32",
+   "census_name": "U086",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_06_java_ecom.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.6169,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_33",
+   "census_name": "U087",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_07_data2.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4012,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_34",
+   "census_name": "U088",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_08_frontend2.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2983,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_35",
+   "census_name": "U090",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.6046,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "良好"
+  },
+  {
+   "name": "留出_36",
+   "census_name": "U091",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_11_java_infra.txt",
+   "层": "B:0.40≤C<0.60",
+   "自然同族": false,
+   "覆盖度": 0.4374,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_37",
+   "census_name": "U097",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_17_uiux_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.1673,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_38",
+   "census_name": "U110",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2193,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_39",
+   "census_name": "U121",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_01_java_basic.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2585,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_40",
+   "census_name": "U130",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.317,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_41",
+   "census_name": "U139",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_19_test_in_dev.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.3463,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_42",
+   "census_name": "U140",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_20_frontend_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2585,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_43",
+   "census_name": "U142",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_02_java_strong.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_44",
+   "census_name": "U143",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_03_java_brief.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_45",
+   "census_name": "U144",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_04_data.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.65,
+   "产品档(现制回校线)": "一般",
+   "产品档(γ=0.1冻结线)": "良好"
+  },
+  {
+   "name": "留出_46",
+   "census_name": "U146",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_06_java_ecom.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.275,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_47",
+   "census_name": "U150",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.25,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_48",
+   "census_name": "U152",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_12_uiux.txt",
+   "层": "A:C≥0.60",
+   "自然同族": false,
+   "覆盖度": 0.675,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "一般"
+  },
+  {
+   "name": "留出_49",
+   "census_name": "U156",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_16_hr.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.25,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_50",
+   "census_name": "U157",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_17_uiux_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.25,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_51",
+   "census_name": "U160",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_20_frontend_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.25,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_52",
+   "census_name": "U162",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_02_java_strong.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.0826,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_53",
+   "census_name": "U163",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_03_java_brief.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.0826,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_54",
+   "census_name": "U165",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_05_frontend.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.0826,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_55",
+   "census_name": "U180",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_20_frontend_junior.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.175,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_56",
+   "census_name": "U184",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_04_data.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_57",
+   "census_name": "U186",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_06_java_ecom.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2591,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_58",
+   "census_name": "U192",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_12_uiux.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2961,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_59",
+   "census_name": "U198",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_18_java_to_data.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  },
+  {
+   "name": "留出_60",
+   "census_name": "U199",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_19_test_in_dev.txt",
+   "层": "C:C<0.40",
+   "自然同族": false,
+   "覆盖度": 0.2,
+   "产品档(现制回校线)": "不匹配",
+   "产品档(γ=0.1冻结线)": "不匹配"
+  }
+ ]
 }
