@@ -550,7 +550,15 @@ def build_vocabulary_sql(
 
 
 # 波 2.5 扩批摘除的毒同义词（(tag_id, synonym) 对；详见 build_synonyms_sql 内注释）
-_SYNONYM_BLOCKLIST: set = {(758, "运营"), (832, "产品"), (1095, "推动落地")}
+# 蹭证治理批 2026-12-14：#840（数据运营）曾试摘名核派生同义词「数据」（数据运营→数据），
+# 实测（探针 post2）会把数据分析_03/05、产品经理_04/05 五行真证打成「简历未证明」，
+# 且 ρ 0.7625→0.7391（跌破治理前 0.7413）⇒ 按判据不放行，改走「覆盖层摘运营数据分析」
+# 口径（同义词一字未动）。结论见 exp/packs/蹭证治理认不认清单_20261214.md §3.1 A4。
+_SYNONYM_BLOCKLIST: set = {
+    (758, "运营"),
+    (832, "产品"),
+    (1095, "推动落地"),
+}
 
 
 def build_synonyms_sql(rows: List[Dict], extra: Dict[int, List[str]] | None = None) -> Tuple[str, int, Dict[str, List[str]]]:
