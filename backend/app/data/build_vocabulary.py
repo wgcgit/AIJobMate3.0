@@ -27,7 +27,9 @@ import re
 import sys
 from typing import Dict, List, Optional, Tuple
 
-sys.stdout.reconfigure(encoding="utf-8")
+#: ⚠️ **stdout 编码不在 import 期改** ✓✓ ——
+#: 判定层会 import 本模块（读「要求侧信号」保留段）⇒ import 期的副作用
+#: 会把整个进程的 stdout 编码改掉 ⇒ 只在 `main()` 里改 ✓✓。
 
 # 与 app/data/standard_tags_seed.py 相同的分隔符规则
 SIGNAL_SPLIT = re.compile(r"[、，,；;/]")
@@ -428,22 +430,115 @@ def derive_all_signals(
 DEFAULT_OVERRIDES_PATH = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "tag_signal_overrides.json")
 
+#: 覆盖文件里的**保留段**：**要求侧信号**（立项卡 D §2.3）✓✓
+#:
+#: ⚠️ **保留段不是标签覆盖** —— 它的键是「要求侧语义名」，
+#: 值是 `{要求侧信号: [...], 证据侧信号: [...]}` ⇒ **不是字符串数组** ⇒
+#: 标签覆盖的读取器必须**跳过它**（否则 `(s or '').strip()` 会在 dict 上裸崩）✓✓。
+#: ⇒ 判定层用它做「要求侧语义绑定」：**要求要的语义不在证据里 ⇒ 抽掉那条证据** ✓✓。
+#: ⇒ ⚠️ **它不进词表、不改 schema** ⇒ 词表层逐位不变（基线可复现）✓✓。
+REQUIREMENT_SIGNALS_KEY = "@requirement_signals"
+
+
+def _clean_strings(values) -> List[str]:
+    """去空白/去空串/去重（覆盖层与要求侧信号段共用一份清洗）✓✓。"""
+    out: List[str] = []
+    if not isinstance(values, (list, tuple)):
+        return out
+    for v in values:
+        s = (v or "").strip() if isinstance(v, str) else ""
+        if s and s not in out:
+            out.append(s)
+    return out
+
 
 def load_signal_overrides(path: str) -> Dict[str, List[str]]:
-    """读覆盖文件；文件不存在 ⇒ 空覆盖（不报错，方便第一次跑）。"""
+    """读覆盖文件；文件不存在 ⇒ 空覆盖（不报错，方便第一次跑）。
+
+    ⚠️ **保留段（`@requirement_signals`）在这里被跳过** ✓✓ ——
+    它不是标签覆盖（值不是字符串数组），由 `load_requirement_signal_overrides`
+    单独读 ⇒ 标签覆盖层与词表生成**逐位不变** ✓✓。
+    """
     if not os.path.exists(path):
         return {}
     with open(path, encoding="utf-8") as f:
         raw = json.load(f)
     out: Dict[str, List[str]] = {}
     for name, sigs in raw.items():
-        cleaned: List[str] = []
-        for s in sigs:
-            s = (s or "").strip()
-            if s and s not in cleaned:
-                cleaned.append(s)
+        if name.startswith("@"):
+            # 保留段（要求侧信号等）⇒ 不是标签覆盖，跳过 ✓✓
+            continue
+        cleaned = _clean_strings(sigs)
         if cleaned:
             out[name] = cleaned
+    return out
+
+
+def load_requirement_signal_overrides(
+    path: str = DEFAULT_OVERRIDES_PATH,
+) -> Dict[str, Dict[str, List[str]]]:
+    """读覆盖文件里的**要求侧信号**保留段（立项卡 D §2.3）✓✓。
+
+    结构 ✓✓：
+
+        {"@requirement_signals": {
+            "设计栅格": {"口径": "证据级",
+                        "触发信号": ["设计栅格"],
+                        "要求侧信号": ["栅格系统", "栅格规范"],
+                        "证据侧信号": ["栅格", "布局规范"]},
+            ...}}
+
+    ⇒ 判定层按「要求文本命中哪条**触发信号**」挑绑定，
+    把**要求侧信号**加进信号全集（让真证据能被检索到），
+    再看证据里有没有对应的**证据侧信号** ⇒ 没有就**抽掉那条证据** ✓✓。
+
+    **「口径」两档**（卡 §1 对四个子项的措辞不同 ⇒ 机制不一刀切）✓✓：
+    - `行级`：**这一行整体**成立与否（一条命中证据都不带该语义 ⇒ 整行抽掉）
+      ⇒ 用于 **A1**（「要求…方成立」）；
+    - `证据级`：**逐条**证据算不算数 ⇒ 用于 **T / Q / A2r**（「证据须含…」）。
+
+    ⚠️ 文件不存在 / 段落缺失 ⇒ 空（判定层不绑定任何要求）✓✓；
+    ⚠️ 段落存在但结构不对 ⇒ **抛错**（不静默当空）✓✓ ——
+    静默当空的后果是「以为治了、其实没治」，与旗名未知同款纪律 ✓✓。
+    """
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as f:
+        raw = json.load(f)
+    section = raw.get(REQUIREMENT_SIGNALS_KEY)
+    if section is None:
+        return {}
+    if not isinstance(section, dict):
+        raise ValueError(
+            f"覆盖文件的保留段 {REQUIREMENT_SIGNALS_KEY!r} 必须是对象，实际是 "
+            f"{type(section).__name__}"
+        )
+    out: Dict[str, Dict[str, List[str]]] = {}
+    for name, spec in section.items():
+        if name.startswith("@"):
+            continue          # 说明行
+        if not isinstance(spec, dict):
+            raise ValueError(
+                f"要求侧信号 {name!r} 必须是对象，实际是 {type(spec).__name__}")
+        triggers = _clean_strings(spec.get("触发信号"))
+        excludes = _clean_strings(spec.get("排除信号"))
+        req_sigs = _clean_strings(spec.get("要求侧信号"))
+        ev_sigs = _clean_strings(spec.get("证据侧信号"))
+        caliber = (spec.get("口径") or "证据级").strip()
+        if caliber not in ("行级", "证据级"):
+            raise ValueError(
+                f"要求侧信号 {name!r} 的「口径」只能是 行级/证据级，实际是 {caliber!r}")
+        if not triggers:
+            raise ValueError(f"要求侧信号 {name!r} 缺「触发信号」")
+        if not ev_sigs:
+            raise ValueError(f"要求侧信号 {name!r} 缺「证据侧信号」")
+        out[name] = {
+            "口径": caliber,
+            "触发信号": triggers,
+            "排除信号": excludes,
+            "要求侧信号": req_sigs,
+            "证据侧信号": ev_sigs,
+        }
     return out
 
 
@@ -648,6 +743,8 @@ def report(rows: List[Dict]) -> None:
 
 
 def main() -> None:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="生成 V3.1 受控能力词表与同义词")
     parser.add_argument("--source", required=True, help="V2.0 seed_standard_tags.sql 路径")
     parser.add_argument("--out-dir", required=True, help="输出目录")
@@ -673,6 +770,14 @@ def main() -> None:
         print(f"  覆盖标签数: {len(overrides) - len(unknown_overrides)}")
         for name in unknown_overrides:
             print(f"  ⚠️ 覆盖文件里的标签名在词表里找不到（没生效）: {name}")
+
+    # ---- 要求侧信号保留段（立项卡 D §2.3）⇒ **不进词表** ⇒ 词表逐位不变 ✓✓
+    req_signals = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+    print(f"\n=== 要求侧信号（判定层语义绑定 · 保留段）===")
+    print(f"  条数: {len(req_signals)}（不进词表 / 不改 schema ⇒ 词表逐位不变）")
+    for name, spec in req_signals.items():
+        print(f"    {name}[{spec['口径']}]: 触发 {spec['触发信号']} ⇒ 要求侧 "
+              f"{spec['要求侧信号']} ⇒ 证据侧 {spec['证据侧信号']}")
 
     os.makedirs(args.out_dir, exist_ok=True)
 

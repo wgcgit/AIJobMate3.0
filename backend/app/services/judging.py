@@ -22,6 +22,7 @@ PRD §三态判定：
 设计要点：判定按项独立执行，不合并成一次调用（PRD §三态判定末段）。
 """
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -109,6 +110,192 @@ class MatchedEvidence:
     is_stale: bool
 
 
+# ---------------------------------------------------------------- 判定层语义绑定
+#
+# 立项卡 D（`exp/packs/立项卡D_判定层语义绑定_20261214.md`）——
+# 治治理后 γ=0.1 重扫残余的 4 条假升，**根因都在判定层的蹭证**：
+#
+# | 靶组 | 假升的样子 |
+# |---|---|
+# | 软件测试_04 | R19「熟悉接口测试」被「接口」二字喂到满足/5 |
+# | UI-UX设计_04 | R06/R07/R08 被「使用规范」喂到满足/4 |
+# | 软件测试_05 | 3 条 must 被「可用性测试 8 轮」喂到满足/5 |
+# | 产品经理_05 | R01「产品需求分析」被「需求评审」喂到满足/3 |
+#
+# **一句话的治法**：**要求要的语义不在证据里 ⇒ 这条证据不算数（抽证）** ✓✓
+#
+# ⚠️ **默认 None = 现制逐位不变** ✓✓ —— 旗关时下面每一步都不执行。
+# ⚠️ **四个子项独立可开关**（卡 §2.4）：`a1` / `a2r` / `t` / `q`，用 `+` 组合。
+# ⚠️ **未知旗名抛错**（不静默）—— 与 `SCALE_RECAL_VARIANT` / `ALIGN_SCORE_VARIANT` 同款纪律。
+# ⚠️ **不与 γ 旗耦合**（`SCALE_RECAL_VARIANT` 保持 None）⇒ 回滚 = 关本旗。
+# ⚠️ **不改锚定表公式与聚合语义**（卡 §2.2）—— 只动「哪些证据算数」。
+#
+# **信号集在 JSON、触发规则在代码** ✓✓：
+# 信号集落在既有覆盖层文件的保留段 `app/data/tag_signal_overrides.json`
+# 的 `@requirement_signals`（卡 §2.3：不新增表、不改 schema），
+# 判定层由 `app/data/build_vocabulary.py` 的读取器取用 ⇒ **数据可审、逻辑可测** ✓✓。
+
+#: 判定层语义绑定的合法旗名（卡 §2.4：四个子项独立可开关）
+JUDGE_BINDING_KEYS = ("a1", "a2r", "t", "q")
+
+#: 旗名 ⇒ 它管的语义（`a2r` 一个旗管三个语义，各自带自己的触发信号）
+JUDGE_BINDING_SEMANTICS: Dict[str, Tuple[str, ...]] = {
+    "a1": ("测试语义",),
+    "t": ("测试场景语义",),
+    "q": ("需求分析语义",),
+    "a2r": ("设计组件", "设计栅格", "视觉变量"),
+}
+
+#: 检索轨迹里留痕的键（抽证要看得见 —— 静默抽证 = 查不出来源）
+JUDGE_BINDING_TRACE_KEY = "judge_semantic_binding"
+
+
+def resolve_semantic_binding(name: Optional[str]) -> frozenset:
+    """旗名 ⇒ 生效的子项集合。None/空 ⇒ 空集（现制逐位不变）。
+
+    **未知子项直接抛错**（不静默忽略）——
+    静默的后果是「以为治了、其实没治」，与 `resolve_scale_recal` 同款纪律 ✓✓。
+    """
+    if name is None:
+        return frozenset()
+    text = str(name).strip()
+    if not text:
+        return frozenset()
+    parts = {p.strip().lower() for p in text.split("+") if p.strip()}
+    unknown = sorted(parts - set(JUDGE_BINDING_KEYS))
+    if unknown:
+        raise ValueError(
+            f"未知的 JUDGE_SEMANTIC_BINDING 子项：{unknown}；"
+            f"合法取值：{list(JUDGE_BINDING_KEYS)}（可用 '+' 组合）"
+        )
+    return frozenset(parts)
+
+
+#: 绑定信号集的缓存 —— 按 (路径, mtime) 失效，改了 JSON 立刻生效 ✓✓
+_BINDING_SPEC_CACHE: Optional[Tuple[str, float, Dict[str, Dict[str, List[str]]]]] = None
+
+
+def _binding_specs() -> Dict[str, Dict[str, List[str]]]:
+    """取绑定信号集（触发/排除/要求侧/证据侧）✓✓
+
+    ⚠️ **读不到文件 / 段落缺失 ⇒ 空** ⇒ 等价于「没有绑定任何要求」✓✓；
+    ⚠️ **段落结构不对 ⇒ 抛错**（不静默当空）✓✓。
+    """
+    global _BINDING_SPEC_CACHE
+    from app.data.build_vocabulary import (
+        DEFAULT_OVERRIDES_PATH,
+        load_requirement_signal_overrides,
+    )
+
+    try:
+        mtime = os.path.getmtime(DEFAULT_OVERRIDES_PATH)
+    except OSError:
+        mtime = -1.0
+    cached = _BINDING_SPEC_CACHE
+    if cached and cached[0] == DEFAULT_OVERRIDES_PATH and cached[1] == mtime:
+        return cached[2]
+
+    specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+    _BINDING_SPEC_CACHE = (DEFAULT_OVERRIDES_PATH, mtime, specs)
+    return specs
+
+
+def requirement_semantics(
+    requirement: StructuredRequirement,
+) -> List[str]:
+    """这条要求命中哪些绑定语义（旗关 ⇒ 空列表 ⇒ 现制逐位不变）✓✓
+
+    命中 = 语义所属的旗开着 **且** 要求文本命中该语义的「触发信号」
+    **且** 没命中「排除信号」。
+
+    ⚠️ **只看要求文本** —— 绑定是**要求侧**的属性，
+    不看证据 ⇒ 同一条要求在不同简历上的绑定一致 ✓✓（可解释、可复现）。
+    """
+    flags = resolve_semantic_binding(settings.JUDGE_SEMANTIC_BINDING)
+    if not flags:
+        return []
+    specs = _binding_specs()
+    if not specs:
+        return []
+    text = requirement.text or ""
+    out: List[str] = []
+    for flag, names in JUDGE_BINDING_SEMANTICS.items():
+        if flag not in flags:
+            continue
+        for name in names:
+            spec = specs.get(name)
+            if not spec:
+                continue
+            if not any(t in text for t in spec.get("触发信号") or []):
+                continue
+            if any(x in text for x in spec.get("排除信号") or []):
+                continue
+            out.append(name)
+    return out
+
+
+def evidence_carries_semantics(
+    evidence: EvidenceBlock,
+    semantics: Sequence[str],
+    specs: Dict[str, Dict[str, List[str]]],
+) -> bool:
+    """这条证据带不带这些语义（**子串口径**，大小写不敏感）✓✓
+
+    ⚠️ 口径与匹配层**故意不同**：
+    匹配层判的是「信号命中」（词项级），这里判的是「这段话有没有在说这件事」
+    —— 蹭证正是「命中了词、但说的不是这件事」✓✓。
+    """
+    hay = evidence_haystack(evidence).lower()
+    for name in semantics:
+        markers = (specs.get(name) or {}).get("证据侧信号") or []
+        if not any(m.lower() in hay for m in markers):
+            return False
+    return True
+
+
+def _semantics_by_caliber(
+    semantics: Sequence[str],
+    specs: Dict[str, Dict[str, List[str]]],
+) -> Tuple[List[str], List[str]]:
+    """⇒ (行级语义, 证据级语义) ✓✓
+
+    **两种口径**（卡 §2 对四个子项的措辞不同 ⇒ 机制也不该一刀切）：
+
+    | 口径 | 含义 | 用在 |
+    |---|---|---|
+    | **行级** | 这一行**整体**成立与否：所有命中证据里**没有一条**带该语义 ⇒ 整行不成立（全部抽掉 ⇒ 简历未证明） | **A1**（卡 §1：「要求…**方成立**」⇒ 行级） |
+    | **证据级** | **逐条**证据算不算数：不带该语义的证据**单独**抽掉 | **T / Q / A2r**（卡 §1/§2：「证据须含…」「排除共现假命中」） |
+    """
+    row_level: List[str] = []
+    ev_level: List[str] = []
+    for name in semantics:
+        spec = specs.get(name) or {}
+        if (spec.get("口径") or "证据级") == "行级":
+            row_level.append(name)
+        else:
+            ev_level.append(name)
+    return row_level, ev_level
+
+
+def _write_binding_trace(
+    requirement: StructuredRequirement,
+    semantics: Sequence[str],
+    dropped: Sequence[str],
+) -> None:
+    """把「抽掉了哪几条证据」写进要求的检索轨迹 ✓✓
+
+    抽证必须留痕 —— 静默抽证等于换了一套口径却不说。
+    """
+    trace = requirement.search_trace
+    if not isinstance(trace, dict):
+        trace = {}
+        requirement.search_trace = trace
+    trace[JUDGE_BINDING_TRACE_KEY] = {
+        "语义": list(semantics),
+        "抽掉证据": list(dropped),
+    }
+
+
 def effective_signals(requirement: StructuredRequirement) -> List[str]:
     """这条要求判定时实际可用的信号全集。
 
@@ -122,6 +309,11 @@ def effective_signals(requirement: StructuredRequirement) -> List[str]:
     2. 门槛的 `required_signals` —— 门槛项的正向信号也参与匹配，
        否则门槛要求的证据（如「本科学历」）永远匹配不上，门槛恒为「未提及」
     3. 能力名 —— 也算一条待证明的信号
+
+    **第四部分（立项卡 D · A2r）**：绑定语义的**要求侧信号** ——
+    「这条要求要的是设计栅格，可词表里只有『规范』」时，
+    加上要求侧信号才能把**真证据**（如「栅格系统」）检索出来 ✓✓。
+    ⚠️ **只加信号、不动计数口径**（细项/身份仍来自词表）⇒ 命中数口径不变 ✓✓。
     """
     signals: List[str] = []
     for s in (requirement.signals or []):
@@ -134,7 +326,16 @@ def effective_signals(requirement: StructuredRequirement) -> List[str]:
     cap = requirement.capability
     if cap and cap not in signals:
         signals.append(cap)
+    semantics = requirement_semantics(requirement)
+    if semantics:
+        # ⚠️ **只有旗开着才读信号集** —— 旗关时连文件都不读 ⇒ 现制逐位不变 ✓✓
+        specs = _binding_specs()
+        for name in semantics:
+            for s in (specs.get(name) or {}).get("要求侧信号") or []:
+                if s and s not in signals:
+                    signals.append(s)
     return signals
+
 
 
 def evidence_haystack(evidence: EvidenceBlock) -> str:
@@ -197,8 +398,19 @@ def match_evidence(
     拼串统一由 `evidence_haystack` 给 —— 与模型路径共用同一份匹配对象。
     命中怎么算统一由 `matcher_hit_signals` 给 ✓ ✓
     —— 两条路径**不许各算一份** ✓ ✗。
+
+    ⚠️ **判定层语义绑定（立项卡 D）**：旗开着且这条要求绑定了语义时，
+    **证据里没有该语义 ⇒ 这条证据不算数**（蹭证：命中了词、说的却不是这件事）
+    ⇒ 抽完一条不剩 ⇒ 走「简历未证明」（`judge_requirement` 的空匹配分支）✓✓。
+    ⚠️ **两种口径**（`_semantics_by_caliber`）：
+    **行级**（A1）—— 所有命中证据里没有一条带该语义 ⇒ **整行抽掉**；
+    **证据级**（T / Q / A2r）—— **逐条**抽掉 ✓✓。
+    ⚠️ **旗关时这段代码不执行 ⇒ 现制逐位不变** ✓✓。
     """
     matched: List[MatchedEvidence] = []
+    semantics = requirement_semantics(requirement)
+    specs = _binding_specs() if semantics else {}
+    dropped: List[str] = []
     for ev in evidences:
         hits = matcher_hit_signals(requirement, ev)
         if not hits:
@@ -212,6 +424,30 @@ def match_evidence(
             is_recent=bool(tr.get("recent_3y", False)),
             is_stale=bool(tr.get("all_before_5y", False)),
         ))
+
+    if semantics:
+        row_level, ev_level = _semantics_by_caliber(semantics, specs)
+        # ---- 证据级：逐条抽（不带该语义的证据不算数）✓✓
+        if ev_level:
+            keep: List[MatchedEvidence] = []
+            for m in matched:
+                if evidence_carries_semantics(m.evidence, ev_level, specs):
+                    keep.append(m)
+                else:
+                    dropped.append(m.evidence.ev_code)
+            matched = keep
+        # ---- 行级：整行成立与否（一条都不带 ⇒ 这一行不成立）✓✓
+        if row_level and matched:
+            missing = [
+                name for name in row_level
+                if not any(evidence_carries_semantics(m.evidence, [name], specs)
+                           for m in matched)
+            ]
+            if missing:
+                dropped.extend(m.evidence.ev_code for m in matched)
+                matched = []
+    if dropped:
+        _write_binding_trace(requirement, semantics, dropped)
     return matched
 
 
@@ -368,6 +604,10 @@ def year_channel_attempt(
     「相关」判据 = 对每块直接做 `matcher_hit_signals` 信号命中测试
     （与 `match_evidence`/模型路径同一个匹配函数，不许另写一份），
     不再要求块在候选集里、也不再消费 `MatchedEvidence.hit_signals`。
+    ⚠️ **判定层语义绑定（立项卡 D）**：绑定生效时「相关」还要过一遍
+    **证据侧语义**（与 `match_evidence` 的抽证同一把尺子）——
+    否则被抽掉的蹭证会从年限通道复活（假证照样拿满足）
+    ⇒ **一个口径不许两把尺子** ✓✓。
     """
     if not settings.YEAR_VERIFY_ENABLED:
         return None
@@ -375,8 +615,13 @@ def year_channel_attempt(
     if parse_min_years(text) is None:
         return None
     blocks = list(evidences or [])
+    semantics = requirement_semantics(requirement)
+    specs = _binding_specs() if semantics else {}
     related_flags = [
-        bool(matcher_hit_signals(requirement, b)) for b in blocks
+        bool(matcher_hit_signals(requirement, b))
+        and (not semantics
+             or evidence_carries_semantics(b, semantics, specs))
+        for b in blocks
     ]
 
     verdict = verdict_from_years(text, blocks, related_flags,

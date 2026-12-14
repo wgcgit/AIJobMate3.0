@@ -1,0 +1,361 @@
+"""判定层语义绑定（立项卡 D）的单测 —— 钉住四件事 ✓ ✓
+
+1. **旗 = None ⇒ 现制逐位不变**（生产默认零变化的硬保证）；
+2. **四个子项独立可开关**（`a1` / `a2r` / `t` / `q`，`+` 组合）；
+3. **未知旗名抛错**（不静默忽略 —— 静默的后果是「以为治了、其实没治」）；
+4. **抽证留痕**（`search_trace["judge_semantic_binding"]` 记录抽掉的证据）。
+
+出处：`exp/packs/立项卡D_判定层语义绑定_20261214.md`（卡 §2 机制要求 / §3 验收判据）。
+实现：`app/services/judging.py`（判定层抽证）+ `app/data/tag_signal_overrides.json`
+的保留段 `@requirement_signals`（信号集在 JSON、触发规则在代码）。
+"""
+
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app.core.config import settings  # noqa: E402
+from app.data.build_vocabulary import (  # noqa: E402
+    DEFAULT_OVERRIDES_PATH,
+    load_requirement_signal_overrides,
+    load_signal_overrides,
+)
+from app.services.anchors import count_hit_signals  # noqa: E402
+from app.services.evidence import EvidenceBlock  # noqa: E402
+from app.services.judging import (  # noqa: E402
+    JUDGE_BINDING_KEYS,
+    JUDGE_BINDING_SEMANTICS,
+    JUDGE_BINDING_TRACE_KEY,
+    effective_signals,
+    evidence_carries_semantics,
+    judge_requirement,
+    match_evidence,
+    requirement_semantics,
+    resolve_semantic_binding,
+)
+from app.services.structuring import StructuredRequirement  # noqa: E402
+
+
+# ---------------------------------------------------------------- 夹具
+
+
+def _req(
+    code="R01", text="熟悉接口测试", level="must",
+    signals=None, capability=None, groups=None,
+):
+    req = StructuredRequirement(
+        req_code=code,
+        text=text,
+        level=level,
+        paragraph="要求段",
+        wording="优先",
+        count=1,
+        signals=signals if signals is not None else ["接口", "服务"],
+        is_gate=False,
+        gate_rule=None,
+        rubric={},
+        capability=capability,
+    )
+    if groups is not None:
+        req.search_trace = {"counting_groups": groups}
+    return req
+
+
+def _ev(code="E01", quote="负责用户服务接口开发", role="主导", quant=None):
+    return EvidenceBlock(
+        ev_code=code, raw_quote=quote, source="工作经历",
+        time_range={"start_year": 2024, "end_year": 2025, "recent_3y": True,
+                    "stale_3_to_5y": False, "all_before_5y": False},
+        role=role, action="", tech="", scale=None, result_quant=quant,
+        span={"start": 0, "end": 10}, confidence="high", verified=1,
+    )
+
+
+@pytest.fixture()
+def flag(monkeypatch):
+    """设置/撤销判定层语义绑定旗（默认 None = 现制）。"""
+    def _set(value):
+        monkeypatch.setattr(settings, "JUDGE_SEMANTIC_BINDING", value)
+        return value
+    monkeypatch.setattr(settings, "JUDGE_SEMANTIC_BINDING", None)
+    return _set
+
+
+# ---------------------------------------------------------------- ① 旗解析
+
+
+class TestFlagResolution:
+    def test_none_and_empty_mean_current_behavior(self):
+        assert resolve_semantic_binding(None) == frozenset()
+        assert resolve_semantic_binding("") == frozenset()
+        assert resolve_semantic_binding("   ") == frozenset()
+
+    def test_single_and_combined_names(self):
+        assert resolve_semantic_binding("a1") == frozenset({"a1"})
+        assert resolve_semantic_binding("a1+a2r") == frozenset({"a1", "a2r"})
+        assert resolve_semantic_binding("a1+a2r+t+q") == frozenset(
+            {"a1", "a2r", "t", "q"})
+
+    def test_case_and_space_insensitive(self):
+        assert resolve_semantic_binding(" A1 + A2R ") == frozenset({"a1", "a2r"})
+
+    def test_unknown_name_raises(self):
+        """未知子项**直接抛错**（不静默忽略）✓✓。"""
+        with pytest.raises(ValueError) as ei:
+            resolve_semantic_binding("a1+bogus")
+        assert "bogus" in str(ei.value)
+
+    def test_unknown_name_raises_at_judge_time(self, flag):
+        """旗名写错 ⇒ 判定层立刻炸，不许「以为治了、其实没治」✓✓。"""
+        flag("a1+bogus")
+        with pytest.raises(ValueError):
+            requirement_semantics(_req())
+
+    def test_known_keys_are_exactly_the_four(self):
+        assert set(JUDGE_BINDING_KEYS) == {"a1", "a2r", "t", "q"}
+        assert set(JUDGE_BINDING_SEMANTICS) == set(JUDGE_BINDING_KEYS)
+
+
+# ---------------------------------------------------------------- ② 默认 OFF 逐位不变
+
+
+class TestDefaultOffBitIdentical:
+    def test_flag_off_keeps_target_row_satisfied(self, flag):
+        """软件测试_04 的 R19「熟悉接口测试」：旗关时**维持现制的满足** ✓✓。"""
+        flag(None)
+        req = _req()
+        out = judge_requirement(req, [_ev()])
+        assert out.state == "满足"
+        assert req.search_trace.get(JUDGE_BINDING_TRACE_KEY) is None
+
+    def test_empty_flag_same_as_none(self, flag):
+        flag(None)
+        base = judge_requirement(_req(), [_ev()])
+        flag("")
+        assert judge_requirement(_req(), [_ev()]).state == base.state
+
+    def test_off_leaves_signals_untouched(self, flag):
+        """旗关 ⇒ 要求侧信号不加进信号集（现制逐位不变）✓✓。"""
+        flag(None)
+        req = _req(text="输出设计组件库文档与使用规范", signals=["组件库"])
+        assert effective_signals(req) == ["组件库"]
+
+    def test_off_leaves_all_other_requirements_untouched(self, flag):
+        """旗关 ⇒ 不绑定任何要求（抽证逻辑整段不执行）✓✓。"""
+        flag(None)
+        assert requirement_semantics(_req()) == []
+        assert requirement_semantics(
+            _req(text="开展 B 端 SaaS 产品需求分析")) == []
+
+
+# ---------------------------------------------------------------- ③ A1 抽证
+
+
+class TestA1抽证:
+    def test_a1_drops_capability_name_evidence(self, flag):
+        """A1 开 ⇒ 「命中了词、说的却不是这件事」的证据被抽掉 ✓✓。"""
+        flag("a1")
+        req = _req()
+        out = judge_requirement(req, [_ev()])
+        assert out.state == "简历未证明"
+        assert out.score is None
+
+    def test_a1_trace_records_dropped_evidence(self, flag):
+        """抽证必须留痕 —— 静默抽证等于换了一套口径却不说 ✓✓。"""
+        flag("a1")
+        req = _req()
+        judge_requirement(req, [_ev()])
+        trace = req.search_trace[JUDGE_BINDING_TRACE_KEY]
+        assert trace["语义"] == ["测试语义"]
+        assert "E01" in trace["抽掉证据"]
+
+    def test_a1_keeps_real_test_evidence(self, flag):
+        """真证据带测试语义 ⇒ 不抽（**零假杀**）✓✓。"""
+        flag("a1")
+        req = _req(signals=["自动化测试", "测试用例"])
+        ev = _ev(code="E02", quote="编写接口自动化测试用例，覆盖核心下单链路")
+        out = judge_requirement(req, [ev])
+        assert out.state == "满足"
+        assert req.search_trace.get(JUDGE_BINDING_TRACE_KEY) is None
+
+    def test_a1_only_binds_test_requirements(self, flag):
+        """A1 只管「要求文本含测试」的要求 ⇒ 别的要求不受影响 ✓✓。"""
+        flag("a1")
+        req = _req(code="R09", text="熟悉 Java 开发", signals=["Java", "Spring"])
+        ev = _ev(code="E03", quote="使用 Java 与 Spring Cloud 开发订单系统")
+        assert judge_requirement(req, [ev]).state == "满足"
+
+    def test_a1_is_independent_from_other_subitems(self, flag):
+        """子项独立：只开 a1 时，T/Q 语义不生效 ✓✓。"""
+        flag("a1")
+        req = _req(code="R10", text="制定测试方案", signals=["测试方案", "质量保障"])
+        assert requirement_semantics(req) == ["测试语义"]
+
+    def test_a1_off_restores_exactly(self, flag):
+        """开关翻回 ⇒ 与现制逐位一致（回滚 = 关单开关）✓✓。"""
+        flag(None)
+        base = judge_requirement(_req(), [_ev()])
+        flag("a1")
+        assert judge_requirement(_req(), [_ev()]).state == "简历未证明"
+        flag(None)
+        again = judge_requirement(_req(), [_ev()])
+        assert again.state == base.state
+        assert again.score == base.score
+
+    def test_a1_is_row_level_not_evidence_level(self, flag):
+        """**A1 是行级口径**（卡 §1：「要求…方成立」）✓✓
+
+        这一行里**只要有一条**证据带测试语义 ⇒ 整行成立
+        （不逐条抽 —— 逐条抽会把真行打残，软件测试_02 实测就是这么伤的）。
+        """
+        flag("a1")
+        req = _req(signals=["接口", "自动化用例"])
+        dev = _ev(code="E20", quote="负责用户服务接口开发，使用 Java 与 Spring Boot 搭建服务")
+        real = _ev(code="E21", quote="使用 pytest 编写接口自动化用例 300+ 条")
+        out = judge_requirement(req, [dev, real])
+        assert out.state == "满足"
+        assert out.score == 4          # 主导但无量化 ⇒ 4（**没被抽残** ✓）
+
+    def test_t_is_evidence_level(self, flag):
+        """**T 是证据级口径**（卡 §1：「排除共现假命中」）✓✓
+
+        一条带测试场景语义的证据 + 一条不带 ⇒ 不带的那条被单独抽掉 ✓✓。
+        """
+        flag("t")
+        req = _req(text="制定测试方案",
+                   signals=["测试方案", "测试用例", "可用性测试"])
+        real = _ev(code="E22", quote="制定接口测试方案与测试用例，覆盖率提升到 85%")
+        noise = _ev(code="E23", quote="参与用户可用性测试 8 轮")
+        out = judge_requirement(req, [real, noise])
+        assert out.state == "满足"
+        trace = req.search_trace[JUDGE_BINDING_TRACE_KEY]
+        assert "E23" in trace["抽掉证据"]
+        assert "E22" not in trace["抽掉证据"]
+
+
+# ---------------------------------------------------------------- ④ T 族（测试场景）
+
+
+class Test测试族:
+    def test_t_binds_only_on_test_deliverable_terms(self, flag):
+        flag("t")
+        assert requirement_semantics(_req(text="熟悉接口测试")) == []
+        assert requirement_semantics(_req(text="制定测试方案")) == ["测试场景语义"]
+
+    def test_t_excludes_usability_test_wording(self, flag):
+        """「可用性测试」这类共现不算触发（排除信号）✓✓。"""
+        flag("t")
+        assert requirement_semantics(_req(text="熟悉可用性测试流程")) == []
+
+    def test_t_drops_usability_test_evidence(self, flag):
+        """设计简历的「可用性测试 8 轮」喂不动测试场景要求 ✓✓。"""
+        flag("t")
+        req = _req(text="制定测试方案", signals=["可用性测试", "轮"])
+        ev = _ev(code="E05", quote="主导可用性测试 8 轮，输出可用性测试结论")
+        assert judge_requirement(req, [ev]).state == "简历未证明"
+
+    def test_t_keeps_real_test_scenario_evidence(self, flag):
+        flag("t")
+        req = _req(text="制定测试方案", signals=["测试方案", "测试用例"])
+        ev = _ev(code="E06", quote="制定接口测试方案与测试用例，覆盖率提升到 85%")
+        assert judge_requirement(req, [ev]).state == "满足"
+
+
+# ---------------------------------------------------------------- ⑤ Q 族（需求分析）
+
+
+class Test需求族:
+    def test_q_binds_on_analysis_requirements(self, flag):
+        flag("q")
+        req = _req(code="R01", text="开展 B 端 SaaS 产品需求分析", signals=["需求分析"])
+        assert requirement_semantics(req) == ["需求分析语义"]
+
+    def test_q_requires_analysis_verb_in_evidence(self, flag):
+        """证据必须带分析/调研动词语义 ✓✓（产品经理_05 的 R01）。
+
+        词项「需求」照样命中（喂饱信号），但**语义对不上 ⇒ 抽掉** ✓✓。
+        """
+        flag("q")
+        req = _req(code="R01", text="开展 B 端 SaaS 产品需求分析",
+                   signals=["需求", "SaaS"])
+        ev = _ev(code="E07", quote="参与 B 端 SaaS 需求评审与需求跟进")
+        assert judge_requirement(req, [ev]).state == "简历未证明"
+
+    def test_q_keeps_analysis_evidence(self, flag):
+        flag("q")
+        req = _req(code="R01", text="开展 B 端 SaaS 产品需求分析",
+                   signals=["需求调研", "需求分析"])
+        ev = _ev(code="E08", quote="主导 B 端 SaaS 客户需求调研与需求分析")
+        assert judge_requirement(req, [ev]).state == "满足"
+
+
+# ---------------------------------------------------------------- ⑥ A2r 要求侧信号
+
+
+class TestA2r要求侧信号:
+    def test_requirement_side_signals_are_added(self, flag):
+        """A2r ⇒ 要求侧信号进信号集（让真证据能被检索到）✓✓。"""
+        flag("a2r")
+        req = _req(text="输出设计组件库文档与使用规范", signals=["组件库"])
+        sigs = effective_signals(req)
+        assert "设计系统" in sigs
+        assert "设计组件" in sigs
+
+    def test_requirement_side_signals_do_not_inflate_hit_count(self, flag):
+        """**只加信号、不动计数口径** ⇒ 要求侧信号命中不计入命中数 ✓✓。
+
+        命中数 = |命中 ∩ 细项| + 身份项（词表分组口径）——
+        要求侧信号不在细项里 ⇒ 不参与计数 ✓✓。
+        """
+        flag("a2r")
+        req = _req(
+            text="输出设计组件库文档与使用规范",
+            signals=["组件库"],
+            groups={"aspects": ["设计组件"], "identity": []},
+        )
+        ev = _ev(code="E09", quote="输出设计组件规范与设计系统说明")
+        matched = match_evidence(req, [ev])
+        hits = [h for m in matched for h in m.hit_signals]
+        assert "设计系统" in hits            # 要求侧信号确实命中了
+        assert count_hit_signals(hits, req.search_trace["counting_groups"]) == 1
+
+    def test_a2r_drops_evidence_without_design_semantics(self, flag):
+        """「使用规范」这类蹭证不算数 ✓✓（UI-UX设计_04 的 R06/R07/R08）。"""
+        flag("a2r")
+        req = _req(text="输出设计组件库文档与使用规范", signals=["组件库"])
+        ev = _ev(code="E10", quote="输出组件库使用规范并在组内推广")
+        assert judge_requirement(req, [ev]).state == "简历未证明"
+
+
+# ---------------------------------------------------------------- ⑦ 信号集在 JSON
+
+
+class TestSignalSetLivesInJson:
+    def test_reserved_section_exists_and_is_complete(self):
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        for name in JUDGE_BINDING_SEMANTICS:
+            for sem in JUDGE_BINDING_SEMANTICS[name]:
+                assert sem in specs, sem
+                for key in ("触发信号", "排除信号", "要求侧信号", "证据侧信号"):
+                    assert key in specs[sem], (sem, key)
+
+    def test_reserved_section_is_not_in_vocabulary_overrides(self):
+        """保留段**不进词表覆盖层** ⇒ 词表构建零变化 ✓✓。"""
+        overrides = load_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        assert "@requirement_signals" not in overrides
+        assert all(not k.startswith("@") for k in overrides)
+
+    def test_evidence_semantics_check_is_substring_and_case_insensitive(self):
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        ev = _ev(code="E11", quote="使用 ANT DESIGN 组件搭建后台")
+        assert evidence_carries_semantics(ev, ["设计组件"], specs) is True
+        ev2 = _ev(code="E12", quote="负责联调与上线支持")
+        assert evidence_carries_semantics(ev2, ["设计组件"], specs) is False
+
+    def test_file_is_valid_json_with_reserved_key(self):
+        raw = json.load(open(DEFAULT_OVERRIDES_PATH, encoding="utf-8"))
+        assert "@requirement_signals" in raw
