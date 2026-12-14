@@ -277,7 +277,121 @@ def retrieval_query(capability: Optional[str], text: str) -> str:
     return cap
 
 
-# ---------------------------------------------------------------- 数据结构
+# ---------------------------------------------------------------- 对齐打分变体（立项卡 α）
+
+# **名称侧两条检索路径**（name + synonym）打分口径的变体预设 ——
+# 只改 `0.55 + 0.45 × ratio` / `0.50 + 0.45 × ratio` 里的 ratio；
+# signal / exact / vector 路径与判定层一字不动。
+#
+# 出处：立项卡 α（`docs/V3.2-拍板执行-20261213.md` §二）。根因：
+# `covered_ratio` 的词项命中是**双向包含**（`contains_signal(evidence, t)
+# or contains_signal(t, evidence)`），而覆盖记账按**词项在查询里的全部位置**算
+# —— 词项（整段中文串/拉丁短语）只要**包含**证据串，词项的每个字都记覆盖。
+# ⇒ 长要求对短核心词/同义词天然 1.000（「熟悉跨端开发技术」整段吞掉核心词
+#   「跨端」⇒ 8/8 = 1.0；「…react native…」里 5 字同义词 `react` 吞并 12/24），
+#   分辨率在并列处塌零（595 条精确并列 / 290 条并列在 1.000）。
+#
+# ⚠️ **name 与 synonym 两条一起盖**：怪癖是同一个 `covered_ratio` 的，
+# 只治 name 路径 ⇒ 怪癖整体迁移到 synonym 路径
+# （离线实测：R20 的 #134「React框架开发」凭同义词 react 的吞并覆盖率 0.5
+#   拿 0.725，压过 #1347 跨端开发的信号 0.70 —— R20 接管被 synonym 侧挡死）。
+#
+# 三族修法（立项卡候选 ①②）+ 一族联合：
+# - `f1`   词项 F1：查询命中词项比 p × 核心词命中词项比 r 的调和均值
+#          ——「整段吞并」只算**一个**词项命中，p 掉下去 ⇒ 1.000 塌回真实重叠。
+# - `lenpen` 长度不对称惩罚：ratio × min(1, len(core)/len(nq))^k
+#          —— 查询长、核心词短 ⇒ 降分（立项卡 ① 的惩罚项）。
+# - `tovl` 词项重叠比：命中词项数 / 查询词项数（p 本身，立项卡 ① 的前半）。
+# - `f1_len` F1 × 长度惩罚（两修法叠加）。
+ALIGN_SCORE_PRESETS: Dict[str, Dict[str, float]] = {
+    # —— 族 F：词项 F1（重叠词项/两串词项数的调和均值）——
+    "f1":        {"family": "f1", "pow": 1.0},
+    "f1_15":     {"family": "f1", "pow": 1.5},
+    "f1_sq":     {"family": "f1", "pow": 2.0},
+    # —— 族 L：长度不对称惩罚 ——
+    "lenpen_k05": {"family": "lenpen", "k": 0.5},
+    "lenpen_k1":  {"family": "lenpen", "k": 1.0},
+    "lenpen_k2":  {"family": "lenpen", "k": 2.0},
+    # —— 族 T：覆盖率换词项重叠比（overlap/query_terms）——
+    "tovl":      {"family": "tovl", "pow": 1.0},
+    "tovl_sq":   {"family": "tovl", "pow": 2.0},
+    # —— 联合：F1 × 长度惩罚 ——
+    "f1_len_k1": {"family": "f1_len", "k": 1.0},
+    "f1_len_k2": {"family": "f1_len", "k": 2.0},
+}
+
+
+def resolve_align_variant(name: Optional[str]) -> Optional[Dict[str, float]]:
+    """旗名 → 变体规格。None/空 = 现制；未知旗名**直接抛错**（不静默回退）。"""
+    if not name:
+        return None
+    spec = ALIGN_SCORE_PRESETS.get(name)
+    if spec is None:
+        raise ValueError(
+            f"未知的 ALIGN_SCORE_VARIANT 旗名：{name!r}"
+            f"（合法取值：{sorted(ALIGN_SCORE_PRESETS)}）"
+        )
+    return dict(spec)
+
+
+def _term_overlap_counts(
+    nq: str, evidence: str, terms: Sequence[str],
+) -> Tuple[int, int, int, int]:
+    """词项级双向命中计数（命中判定与 `covered_ratio` 同款 contains_signal）。
+
+    返回 (查询命中词项数, 查询词项数, 核心词命中词项数, 核心词词项数)。
+    """
+    matched_q = sum(
+        1 for t in terms
+        if t and (contains_signal(evidence, t) or contains_signal(t, evidence))
+    )
+    c_terms = query_terms(evidence)
+    matched_c = sum(
+        1 for t in c_terms
+        if t and (contains_signal(nq, t) or contains_signal(t, nq))
+    )
+    return matched_q, len(terms), matched_c, len(c_terms)
+
+
+def apply_align_variant(
+    spec: Dict[str, float],
+    nq: str,
+    evidence: str,
+    terms: Sequence[str],
+    base_ratio: float,
+) -> float:
+    """按变体规格重算名称侧（name/synonym）路径的覆盖率（输入输出都是 0..1）。
+
+    退化输入（查询/证据串没有词项可数）⇒ 原样返回 base_ratio：
+    变体只在「有词项可数」的场上改口径，不给退化场发明分数。
+    """
+    family = spec.get("family", "")
+    if family == "lenpen":
+        if not nq:
+            return base_ratio
+        return base_ratio * min(1.0, len(evidence) / len(nq)) ** spec.get("k", 1.0)
+
+    mq, nq_n, mc, nc = _term_overlap_counts(nq, evidence, terms)
+    if not nq_n or not nc:
+        return base_ratio
+    p, r = mq / nq_n, mc / nc
+    if family == "tovl":
+        ratio = p
+    elif family == "f1":
+        ratio = 2.0 * p * r / (p + r) if (p + r) > 0 else 0.0
+    elif family == "f1_len":
+        f1 = 2.0 * p * r / (p + r) if (p + r) > 0 else 0.0
+        ratio = (f1 * min(1.0, len(evidence) / len(nq)) ** spec.get("k", 1.0)
+                 if nq else f1)
+    else:
+        # 预设表与这里是同一份真相；走到else说明预设表被人改坏了 ⇒ 不静默
+        raise ValueError(f"未知的对齐变体族：{family!r}")
+    pw = spec.get("pow", 1.0)
+    if pw != 1.0:
+        ratio = ratio ** pw
+    return ratio
+
+
 
 
 @dataclass
@@ -464,6 +578,12 @@ class VocabularyIndex:
         """在给定候选池内打分"""
         best: Dict[int, Candidate] = {}
         terms = query_terms(nq)
+        # 立项卡 α：名称侧（name/synonym）口径变体。旗默认 None ⇒ resolve 返回
+        # None ⇒ 下面的变体分支整段不进（现制逐位不变）；旗开着只换名称侧的
+        # 覆盖率口径（signal / exact / vector 不动）。
+        align_spec = resolve_align_variant(
+            getattr(settings, "ALIGN_SCORE_VARIANT", None)
+        )
 
         def offer(c: Candidate):
             cur = best.get(c.tag_id)
@@ -493,6 +613,15 @@ class VocabularyIndex:
             # 而命中同义词 `redis` 只覆盖 5/7 —— 前者该排前面。
             core = e.norm_core
             core_ratio = covered_ratio(nq, core, terms) if core else 0.0
+            # 立项卡 α：旗开着时**名称侧两条路径**（name + synonym）的覆盖率按
+            # 变体口径重算（整段包含不再白拿 1.000）；signal / exact / vector
+            # 一概不动。synonym 也要盖到：同一条怪癖在同义词路径同样成立
+            # （「react」5 字同义词凭整段词项吞并拿满 12/24 覆盖 ⇒ 0.725），
+            # 只治 name 路径的话怪癖会整体迁移到 synonym 路径继续压信号候选。
+            name_ratio = (
+                apply_align_variant(align_spec, nq, core, terms, core_ratio)
+                if (align_spec is not None and core_ratio > 0) else core_ratio
+            )
 
             top_syn = ""
             syn_ratio = 0.0
@@ -503,6 +632,8 @@ class VocabularyIndex:
                 if contains_signal(nq, s):
                     syn_hits.append(s)
                     r = covered_ratio(nq, s, terms)
+                    if align_spec is not None and r > 0:
+                        r = apply_align_variant(align_spec, nq, s, terms, r)
                     if r > syn_ratio:
                         syn_ratio, top_syn = r, s
 
@@ -517,8 +648,8 @@ class VocabularyIndex:
 
             cands: List[Tuple[float, str, str, str]] = []
             # 名称核心词权重最高 —— 名字对得上是最强的证据
-            if core_ratio > 0:
-                cands.append((0.55 + 0.45 * core_ratio, "name", core,
+            if name_ratio > 0:
+                cands.append((0.55 + 0.45 * name_ratio, "name", core,
                               f"名称核心词命中：{core}"))
             if syn_ratio > 0:
                 cands.append((0.50 + 0.45 * syn_ratio, "synonym", top_syn,

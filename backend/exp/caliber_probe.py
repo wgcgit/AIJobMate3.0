@@ -473,6 +473,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="样本查询 JSON（exp/build_vector_sample.py 的产物，含 queries 键）；"
              "--with-vectors 时必填",
     )
+    ap.add_argument(
+        "--align-variant", default="",
+        help="立项卡 α：name 路径打分口径变体旗（vocabulary.ALIGN_SCORE_PRESETS "
+             "之一，如 lenpen_k1 / f1 / tovl）；**默认空 = 现制逐位不变**。"
+             "未知旗名启动即抛错",
+    )
     return ap
 
 
@@ -489,6 +495,14 @@ def main() -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     analysis_mod.settings.PER_ITEM_MODEL_JUDGING = False  # 纯计算路径 ⇒ 零模型调用
+    # 立项卡 α：name 路径口径变体臂 —— 先验旗名（未知 ⇒ 这里就抛错，不跑到一半），
+    # 再写进 settings（vocabulary._score_pool 调用时读）。
+    # ⚠️ 默认空 = 不碰 settings ⇒ 现制逐位不变。
+    if args.align_variant:
+        from app.services.vocabulary import resolve_align_variant as _resolve_av
+        _resolve_av(args.align_variant)
+        analysis_mod.settings.ALIGN_SCORE_VARIANT = args.align_variant
+        print(f"ALIGN_SCORE_VARIANT = {args.align_variant}（立项卡 α 变体臂）", flush=True)
 
     manifest = json.loads(_read(args.manifest))
     manifest_dir = Path(args.manifest).resolve().parent

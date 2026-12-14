@@ -127,18 +127,19 @@ class Settings(BaseSettings):
     # 合法取值见 `scoring.SCALE_RECAL_PRESETS`；None/未知外的名字会直接抛错（不静默）。
     SCALE_RECAL_VARIANT: str | None = None
 
-    # ---- 立项卡 α：name 路径打分口径变体旗（R05 covered_ratio 整段包含怪癖）
+    # ---- 立项卡 α：名称侧检索打分口径变体旗（R05 covered_ratio 整段包含怪癖）
     # ⚠️ **默认 None = 现制逐位不变** ——
     #
     # 出处：立项卡 α（`docs/V3.2-拍板执行-20261213.md` §二；2026-12-14 离线穷举 +
-    #   探针对照，`exp/align_alpha_experiment.py`）。根因：name 路径的
-    #   `covered_ratio` 在「查询整段包含核心词（词项 ⊇ 证据）」时给 1.000 同分
-    #   ⇒ 对齐并列（上次统计 595 条精确并列 / 290 条并列在 1.000）⇒
+    #   探针对照，`exp/align_alpha_experiment.py`）。根因：名称侧检索路径的
+    #   `covered_ratio` 在「查询整段包含核心词/同义词（词项 ⊇ 证据）」时给
+    #   1.000 同分 ⇒ 对齐并列（上次统计 595 条精确并列 / 290 条并列在 1.000）⇒
     #   tie-break 实证救不动（波 2.5 Task 6a：15 条假证明）。
-    # 本旗只改 **name 路径**的覆盖率口径（0.55 + 0.45 × ratio 里的 ratio）；
-    # **signal / synonym / exact / vector 路径与判定层一字不动**；
+    # 本旗只改**名称侧两条路径**（name 0.55+0.45×ratio / synonym 0.50+0.45×ratio）
+    # 的覆盖率口径；**signal / exact / vector 路径与判定层一字不动**；
     # `covered_ratio` 函数本体不动（判定层 `judging.build_candidates` 的
-    # similar 召回还在用它）。
+    # similar 召回还在用它）。synonym 一起盖的原因见
+    # `vocabulary.ALIGN_SCORE_PRESETS` 注（只治 name ⇒ 怪癖迁移到 synonym）。
     # ⚠️ **采纳裁决留控制器/主理人**——旗开着会改对齐锚 ⇒ 全量对齐重算 ⇒
     #   基线重认，必须与刻度重校同窗做（立项卡 α 影响面条款）。
     # 合法取值见 `vocabulary.ALIGN_SCORE_PRESETS`；未知旗名直接抛错（不静默）。
