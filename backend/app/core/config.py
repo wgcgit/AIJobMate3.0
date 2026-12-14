@@ -114,6 +114,13 @@ class Settings(BaseSettings):
     RERUN_WINDOW_HOURS: int = 24
 
     # 聚合护栏（PRD §聚合与护栏）
+    #
+    # ⚠️ **覆盖度护栏的唯一真源** ✓✓ —— 全仓只此一处写阈值，
+    #    `app/services/scoring.py` 不再另立一份常量（立项卡 E，2026-12-14）。
+    # ✅ **可配置**：`.env` / 环境变量里 `COVERAGE_FLOOR=0.40` 即切档；
+    #    **回滚 = 改回一个数**（0.60）。
+    # ⚠️ **默认值 0.60 = PRD §聚合与护栏第 2 条**，翻默认属**主理人签字范围**
+    #    （立项卡 E §3.1）—— 候选 0.40 的实测见 `exp/packs/立项卡E_实施报告_20261214.md`。
     COVERAGE_FLOOR: float = 0.60
     MUST_WEIGHT_FLOOR: float = 0.40
 
