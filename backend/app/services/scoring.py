@@ -48,7 +48,11 @@ WORDING_FACTOR = {            # 措辞强度 M
 FREQUENCY_STEP = 0.05        # 出现次数 F：1 + 0.05 * (n - 1)
 FREQUENCY_CAP = 1.10
 
-MUST_WEIGHT_FLOOR = 0.40      # must 权重地板
+# ⚠ **must 权重地板的唯一真源**在 `app.core.config` 的 `settings.MUST_WEIGHT_FLOOR`
+# （默认 0.40 = PRD「must 权重下限 0.40」）。
+# 2026-12-15：原先这里**重复写死**了一份 0.40 且它是函数默认参数值
+# ⇒ `settings.MUST_WEIGHT_FLOOR` 从未被读过 ⇒ **改配置不生效**（静默陷阱）。
+# → 与覆盖度护栏同款收口：`floor=None` = 跟配置走；显式传值 = 本次调用一次性覆盖。
 
 # ⚠ **覆盖度护栏的唯一真源**在 `app.core.config` 的 `settings.COVERAGE_FLOOR`
 # （默认 0.60 = PRD §聚合与护栏第 2 条；`.env` / 环境变量可覆盖）。
@@ -197,7 +201,7 @@ def normalize(weights: List[float]) -> List[float]:
     return [w / total for w in weights]
 
 
-def solve_floor_coefficient(must_total: float, other_total: float, floor: float = MUST_WEIGHT_FLOOR) -> Optional[float]:
+def solve_floor_coefficient(must_total: float, other_total: float, floor: Optional[float] = None) -> Optional[float]:
     """解方程求压缩系数 k，使 must 占比恰好等于 floor。
 
     M / (M + k*O) = floor  =>  k = M * (1 - floor) / (floor * O)
@@ -205,6 +209,7 @@ def solve_floor_coefficient(must_total: float, other_total: float, floor: float 
     只触发一次、精确达标，不迭代、不用固定系数（修补 2）。
     返回 None 表示无需压缩。
     """
+    floor = settings.MUST_WEIGHT_FLOOR if floor is None else floor
     if must_total <= 0 or other_total <= 0:
         return None
 
@@ -219,7 +224,7 @@ def solve_floor_coefficient(must_total: float, other_total: float, floor: float 
 def apply_must_floor(
     levels: List[str],
     weights: List[float],
-    floor: float = MUST_WEIGHT_FLOOR,
+    floor: Optional[float] = None,
 ) -> Tuple[List[float], Optional[float], bool]:
     """施加 must 权重地板。
 
@@ -229,6 +234,7 @@ def apply_must_floor(
     must_total = sum(w for lv, w in zip(levels, weights) if lv == "must")
     other_total = sum(w for lv, w in zip(levels, weights) if lv != "must")
 
+    floor = settings.MUST_WEIGHT_FLOOR if floor is None else floor
     k = solve_floor_coefficient(must_total, other_total, floor)
     if k is None:
         return normalize(weights), None, False

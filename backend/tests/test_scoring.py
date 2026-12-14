@@ -15,7 +15,6 @@ from app.services.scoring import (  # noqa: E402
     BASE_WEIGHT,
     E_MAX,
     E_MIN,
-    MUST_WEIGHT_FLOOR,
     JudgementResult,
     aggregate,
     apply_must_floor,
@@ -449,9 +448,9 @@ class TestV20InversionIsFixed:
         weights = [3.9] * 2 + [0.8] * 30
 
         # 未施加地板前，must 占比被稀释到远低于 0.40
-        assert must_ratio(levels, weights) < MUST_WEIGHT_FLOOR
+        assert must_ratio(levels, weights) < settings.MUST_WEIGHT_FLOOR
 
         normed, k, anomaly = apply_must_floor(levels, weights)
         assert k is not None
-        assert must_ratio(levels, normed) == pytest.approx(MUST_WEIGHT_FLOOR, abs=1e-12)
+        assert must_ratio(levels, normed) == pytest.approx(settings.MUST_WEIGHT_FLOOR, abs=1e-12)
         assert anomaly is False
