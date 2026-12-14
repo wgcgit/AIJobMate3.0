@@ -159,9 +159,19 @@ class Test启动即拦:
         with pytest.raises(ValueError):
             config_mod.validate_runtime_settings()
 
-    def test_现制配置启动校验通过(self):
+    def test_现制配置启动校验通过(self, monkeypatch):
+        """现制配置（γ 与线**配对**）过得了启动校验 ✓ ✓
+
+        ⚠️ **必填环境变量得先补上** ✓✓ —— `validate_runtime_settings` 除了档位线那段，
+        还要查 `JWT_SECRET_KEY` / `OPENAI_API_KEY` ⇒ **CI 上没有 `.env`**（也不该有）✓ ✗
+        ⇒ 不补就抛 `RuntimeError` ⇒ 那条报错是**环境问题、不是档位线问题** ✓ ✓
+        ⇒ 所以这条用例**只该管档位线这一段** ⇒ 先把两个必填项补成占位值再跑 ✓ ✓
+        （⚠️ 本机有 `.env` 时这几个字段本来就有值 ⇒ 补成占位值也不影响任何断言 ✓✓）
+        """
         from app.core import config as config_mod
 
+        monkeypatch.setattr(config_mod.settings, "JWT_SECRET_KEY", "test-only", raising=False)
+        monkeypatch.setattr(config_mod.settings, "OPENAI_API_KEY", "test-only", raising=False)
         config_mod.validate_runtime_settings()
 
     def test_配置类默认值不变(self):
