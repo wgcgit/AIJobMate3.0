@@ -30,7 +30,7 @@
 ```bash
 cd backend
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/must_veto_sim.py \
-  --out "D:/tmp/aijm_mustveto_20261214/sim.json"
+  --out "<产物目录>/sim.json"
 ```
 """
 from __future__ import annotations
@@ -38,6 +38,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+
+import aijm_paths
 import random
 import sys
 from typing import Any, Dict, List, Optional, Tuple
@@ -398,7 +400,7 @@ def perturb_ceiling(scores, labels, caps, sigma, seeds=12, base_seed=77):
 def main() -> int:
     ap = argparse.ArgumentParser(description="must 前置否决位 × 严格单调档位线（离线零调用）")
     ap.add_argument("--reqs", default=(
-        "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json"))
+        aijm_paths.baseline_reqs()))
     ap.add_argument("--labels", default=os.path.join(
         HERE, "labels", "anchor50_human.json"))
     ap.add_argument("--labels-r2", default=os.path.join(

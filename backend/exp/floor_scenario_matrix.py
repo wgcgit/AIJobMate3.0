@@ -31,8 +31,8 @@
 
 ```bash
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/floor_scenario_matrix.py \
-  --reqs "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json" \
-  --out  "D:/tmp/aijm_caliber_scale_post3/地板情景矩阵.json"
+  --reqs aijm_paths.baseline_reqs() \
+  --out  "<产物目录>/地板情景矩阵.json"
 ```
 
 产物：`{现制, C γ=0.1, C γ=0.2, C γ=0.75} × {7 个修法组合} × {outJ, inJ}` 的
@@ -43,6 +43,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+
+import aijm_paths
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -119,7 +121,7 @@ def score(groups: Dict[str, List[Dict[str, Any]]],
 def main() -> int:
     ap = argparse.ArgumentParser(description="地板治理情景矩阵（离线零调用）")
     ap.add_argument("--reqs", default=(
-        "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json"))
+        aijm_paths.baseline_reqs()))
     ap.add_argument("--labels", default=os.path.join(
         HERE, "labels", "anchor50_human.json"))
     ap.add_argument("--manifest", default=os.path.join(

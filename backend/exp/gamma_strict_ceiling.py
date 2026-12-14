@@ -10,7 +10,7 @@
 本脚本对同一批候选**加硬约束 `t_优秀 > t_良好 > t_一般`**（严格单调）后重算可达上限，
 回答：**去掉退化解之后，门槛 1（一致率 ≥0.75）还剩哪些候选？**
 
-- 数据源：治理后基线 `D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json`
+- 数据源：治理后基线 `<产物目录>/aijm_caliber_reqs.json`
 - 口径：人工**合并正本** `exp/labels/anchor50_human.json`
 - **零 chat 调用**（纯离线重算）；只读既有产物。
 
@@ -27,6 +27,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+
+import aijm_paths
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -120,7 +122,7 @@ CANDIDATES: List[Dict[str, Any]] = [
 def main() -> int:
     ap = argparse.ArgumentParser(description="严格单调档位线下的可达上限（离线零调用）")
     ap.add_argument("--reqs", default=(
-        "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json"))
+        aijm_paths.baseline_reqs()))
     ap.add_argument("--labels", default=os.path.join(
         HERE, "labels", "anchor50_human.json"))
     ap.add_argument("--manifest", default=os.path.join(

@@ -26,8 +26,8 @@
 ```bash
 cd backend
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/gamma_rescan_audit.py \
-  --reqs "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json" \
-  --probe "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_probe.json"
+  --reqs aijm_paths.baseline_reqs() \
+  --probe aijm_paths.baseline_probe()
 ```
 """
 
@@ -36,6 +36,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+
+import aijm_paths
 import sys
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -221,9 +223,9 @@ def print_group_detail(groups: Dict[str, List[Dict[str, Any]]],
 def main() -> int:
     ap = argparse.ArgumentParser(description="治理后 γ 族候选重审（离线零调用）")
     ap.add_argument("--reqs", default=(
-        "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json"))
+        aijm_paths.baseline_reqs()))
     ap.add_argument("--probe", default=(
-        "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_probe.json"))
+        aijm_paths.baseline_probe()))
     ap.add_argument("--labels", default=os.path.join(
         HERE, "labels", "anchor50_human.json"))
     ap.add_argument("--manifest", default=os.path.join(

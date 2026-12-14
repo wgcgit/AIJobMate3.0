@@ -26,7 +26,7 @@
 ```bash
 cd backend
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/gamma_select_dual_criteria.py \
-  --out "D:/tmp/aijm_mustveto_20261214/gamma_select.json"
+  --out "<产物目录>/gamma_select.json"
 ```
 """
 from __future__ import annotations
@@ -34,6 +34,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
+
+import aijm_paths
 import random
 import sys
 from typing import Any, Dict, List, Optional, Tuple
@@ -366,7 +368,7 @@ def _one_cell(groups, names, labels, caps0, gamma, floor, tag) -> Dict[str, Any]
 def main() -> int:
     ap = argparse.ArgumentParser(description="γ 选型双判据表（全治12 固定）")
     ap.add_argument("--reqs", default=(
-        "D:/tmp/aijm_caliber_zhilil_backup/post3/aijm_caliber_reqs.json"))
+        aijm_paths.baseline_reqs()))
     ap.add_argument("--labels", default=os.path.join(
         HERE, "labels", "anchor50_human.json"))
     ap.add_argument("--manifest", default=os.path.join(
