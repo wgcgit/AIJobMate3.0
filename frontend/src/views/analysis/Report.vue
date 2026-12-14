@@ -448,6 +448,9 @@ const bandText = computed(() => {
 
 const bandType = computed(() => {
   const t = bandText.value
+  // 「不匹配」是最差的一档 ⇒ 用 error 色；不能和「一般」一起落到 warning
+  // （2026-12-15 修：原先只有 success/info/warning 三色，最差档与中间档同色）
+  if (t.includes('不匹配')) return 'error'
   if (t.includes('优秀')) return 'success'
   if (t.includes('良好')) return 'info'
   return 'warning'

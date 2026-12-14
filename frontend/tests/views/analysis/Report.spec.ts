@@ -105,7 +105,7 @@ async function mountReport(report = makeReport()) {
           template: '<div class="n-card"><div class="card-header"><span class="card-title">{{ title }}</span><slot name="header" /><slot name="header-extra" /></div><slot /></div>'
         },
         NButton: { template: '<button><slot /></button>' },
-        NTag: { template: '<span class="n-tag"><slot /></span>' },
+        NTag: { props: ['type'], template: '<span class="n-tag" :data-type="type"><slot /></span>' },
         NAlert: { template: '<div class="n-alert"><slot /></div>' },
         NResult: { template: '<div class="n-result"><slot name="footer" /></div>' },
         NSkeleton: true,
@@ -248,6 +248,38 @@ describe('报告页异常态', () => {
     expect(text).toContain('66—73')
     expect(text).toContain('低稳定')
     expect(text).toContain('一般—良好')
+  })
+})
+
+describe('报告页档位配色', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** 取档位标签的 data-type（n-tag 的 type 属性） */
+  async function bandTypeOf(band: string) {
+    const wrapper = await mountReport(makeReport({ band, band_enabled: true }))
+    const tag = wrapper.findAll('.n-tag').find(t => t.text() === band)
+    expect(tag, `没找到档位标签「${band}」`).toBeTruthy()
+    return tag!.attributes('data-type')
+  }
+
+  it('「不匹配」应该是 error 色，不能和「一般」同色', async () => {
+    // 2026-12-15 修：原先最差档与中间档一起落到 warning
+    expect(await bandTypeOf('不匹配')).toBe('error')
+    expect(await bandTypeOf('一般')).toBe('warning')
+  })
+
+  it('「优秀」「良好」分别走 success / info', async () => {
+    expect(await bandTypeOf('优秀')).toBe('success')
+    expect(await bandTypeOf('良好')).toBe('info')
+  })
+
+  it('档位开关关着时不该出档位标签', async () => {
+    const wrapper = await mountReport(makeReport({ band_enabled: false }))
+    // 页面上还有别的 n-tag（如门槛计数），所以只查「档位名」这一个
+    const bandTags = wrapper.findAll('.n-tag').filter(t => t.text() === '良好')
+    expect(bandTags.length).toBe(0)
   })
 })
 
