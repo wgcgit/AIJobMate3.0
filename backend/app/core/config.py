@@ -27,6 +27,13 @@ class Settings(BaseSettings):
     # （2026-12-03 实测：`text-embedding-3-small` 在 MiniMax 端点上必然报错 ✓ ✓）
     EMBEDDING_MODEL: str = "embo-01"
     #
+    # ⚠️ **嵌入侧端点/密钥覆盖**（2026-12-14 主理人拍板：向量检索改用智谱 GLM
+    # embedding-3，chat 仍走 MiniMax ⇒ 嵌入必须能指向与 chat 不同的端点）。
+    # **空 = 回落 chat 的 OPENAI_BASE_URL / OPENAI_API_KEY**（现行为逐位不变——
+    # 老部署这两个键不填，行为与此前完全一致）。
+    EMBEDDING_BASE_URL: str = ""
+    EMBEDDING_API_KEY: str = ""
+    #
     # ⚠️ **两边的 embeddings 方言不一样** ✓ ✓（**四处**）：
     # | | OpenAI | MiniMax |
     # |---|---|---|
@@ -119,6 +126,23 @@ class Settings(BaseSettings):
     # ⚠️ **采纳裁决留控制器/主理人**——旗开着会改所有分数 ⇒ 基线重认。
     # 合法取值见 `scoring.SCALE_RECAL_PRESETS`；None/未知外的名字会直接抛错（不静默）。
     SCALE_RECAL_VARIANT: str | None = None
+
+    # ---- 立项卡 α：name 路径打分口径变体旗（R05 covered_ratio 整段包含怪癖）
+    # ⚠️ **默认 None = 现制逐位不变** ——
+    #
+    # 出处：立项卡 α（`docs/V3.2-拍板执行-20261213.md` §二；2026-12-14 离线穷举 +
+    #   探针对照，`exp/align_alpha_experiment.py`）。根因：name 路径的
+    #   `covered_ratio` 在「查询整段包含核心词（词项 ⊇ 证据）」时给 1.000 同分
+    #   ⇒ 对齐并列（上次统计 595 条精确并列 / 290 条并列在 1.000）⇒
+    #   tie-break 实证救不动（波 2.5 Task 6a：15 条假证明）。
+    # 本旗只改 **name 路径**的覆盖率口径（0.55 + 0.45 × ratio 里的 ratio）；
+    # **signal / synonym / exact / vector 路径与判定层一字不动**；
+    # `covered_ratio` 函数本体不动（判定层 `judging.build_candidates` 的
+    # similar 召回还在用它）。
+    # ⚠️ **采纳裁决留控制器/主理人**——旗开着会改对齐锚 ⇒ 全量对齐重算 ⇒
+    #   基线重认，必须与刻度重校同窗做（立项卡 α 影响面条款）。
+    # 合法取值见 `vocabulary.ALIGN_SCORE_PRESETS`；未知旗名直接抛错（不静默）。
+    ALIGN_SCORE_VARIANT: str | None = None
 
     # 词表检索：岗位族优先信号数
     REQUIRED_SIGNALS_HIT: int = 2

@@ -436,10 +436,16 @@ class LLMClient:
         ⚠️ **必须自己发、自己解** ✓ ✓ ——
         OpenAI SDK 会按 OpenAI 的响应结构解析 ⇒ MiniMax 的 `{"vectors": [...]}` 被吃成
         `data=None` ⇒ **原始体丢了** ⇒ 错误码也读不到 ⇒ 只能看到「空指针」✓ ✗。
+
+        端点与密钥用**嵌入侧覆盖**（EMBEDDING_BASE_URL / EMBEDDING_API_KEY，
+        2026-12-14 起支持与 chat 不同端点——智谱 GLM embedding-3）；
+        空值回落 chat 的 OPENAI_BASE_URL / OPENAI_API_KEY（老部署逐位不变）。
         """
-        url = settings.OPENAI_BASE_URL.rstrip("/") + "/embeddings"
+        url = (settings.EMBEDDING_BASE_URL or settings.OPENAI_BASE_URL).rstrip(
+            "/"
+        ) + "/embeddings"
         headers = {
-            "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
+            "Authorization": f"Bearer {settings.EMBEDDING_API_KEY or settings.OPENAI_API_KEY}",
             "Content-Type": "application/json",
         }
         try:
