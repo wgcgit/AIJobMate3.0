@@ -1,6 +1,8 @@
 """判定层语义绑定（立项卡 D）的单测 —— 钉住四件事 ✓ ✓
 
-1. **旗 = None ⇒ 现制逐位不变**（生产默认零变化的硬保证）；
+1. **旗 = None ⇒ 现制逐位不变**（回滚路径的硬保证）；
+   （生产默认已翻：2026-12-15 签字 ⇒ 默认 `a1+a2r+t+q+a5+a6`，
+     矩阵 0.920 / 对外 0.875 / 假升 3 ⇒ 见 `exp/packs/立项卡G_A5A6实装_20261215.md`）✓ ✓；
 2. **四个子项独立可开关**（`a1` / `a2r` / `t` / `q`，`+` 组合）；
 3. **未知旗名抛错**（不静默忽略 —— 静默的后果是「以为治了、其实没治」）；
 4. **抽证留痕**（`search_trace["judge_semantic_binding"]` 记录抽掉的证据）。
@@ -115,9 +117,15 @@ class TestFlagResolution:
         with pytest.raises(ValueError):
             requirement_semantics(_req())
 
-    def test_known_keys_are_exactly_the_four(self):
-        assert set(JUDGE_BINDING_KEYS) == {"a1", "a2r", "t", "q"}
+    def test_known_keys_are_exactly_the_six(self):
+        """四个（D 批）+ 两个（A5/A6，2026-12-15 实装）✓✓"""
+        assert set(JUDGE_BINDING_KEYS) == {"a1", "a2r", "t", "q", "a5", "a6"}
         assert set(JUDGE_BINDING_SEMANTICS) == set(JUDGE_BINDING_KEYS)
+
+    def test_a5_a6_are_semantics_not_new_mechanisms(self):
+        """A5/A6 走**同一套**机制（判定层抽证 + 独立旗）⇒ 不新增代码路径 ✓✓"""
+        assert JUDGE_BINDING_SEMANTICS["a5"] == ("云原生框架语义",)
+        assert JUDGE_BINDING_SEMANTICS["a6"] == ("订单域语义",)
 
 
 # ---------------------------------------------------------------- ② 默认 OFF 逐位不变
@@ -359,3 +367,128 @@ class TestSignalSetLivesInJson:
     def test_file_is_valid_json_with_reserved_key(self):
         raw = json.load(open(DEFAULT_OVERRIDES_PATH, encoding="utf-8"))
         assert "@requirement_signals" in raw
+
+
+# ---------------------------------------------------------------- A5 / A6（卡 D §6.7，2026-12-15 实装）
+
+
+class TestA5云原生框架语义:
+    """A5：要求要的是 Spring Cloud / 微服务 ⇒ 证据必须带云原生语义 ✓✓
+
+    ⚠️ **Spring Boot ≠ Spring Cloud** —— Boot 是毒词，**不得**算云原生证据 ✓✓
+    """
+
+    def _cloud_req(self, text="使用 Spring Cloud 构建服务"):
+        # ⚠️ 信号集照词表那样**含 Spring Boot**（毒词本身在信号集里 ⇒ 蹭证才成立）✓✓
+        return _req(code="R09", text=text,
+                    signals=["Spring Cloud", "Spring Boot", "微服务"])
+
+    def test_flag_off_keeps_boot_evidence(self, flag):
+        """旗关 ⇒ 毒词照旧算命中（现制逐位不变）✓✓"""
+        flag(None)
+        m = match_evidence(self._cloud_req(),
+                           [_ev(quote="使用 Java 与 Spring Boot 搭建服务")])
+        assert len(m) == 1
+
+    def test_a5_drops_boot_only_evidence(self, flag):
+        """旗开 ⇒ 只有 Spring Boot 的证据不算数 ⇒ 整行未证明 ✓✓"""
+        flag("a5")
+        m = match_evidence(self._cloud_req(),
+                           [_ev(quote="使用 Java 与 Spring Boot 搭建服务")])
+        assert m == []
+
+    def test_a5_keeps_real_cloud_evidence(self, flag):
+        """旗开 ⇒ 真有 Spring Cloud 证据的照旧算数 ✓✓"""
+        flag("a5")
+        m = match_evidence(self._cloud_req(),
+                           [_ev(quote="基于 Spring Cloud 与 Nacos 构建服务注册")])
+        assert len(m) == 1
+
+    def test_a5_only_binds_cloud_requirements(self, flag):
+        """旗开 ⇒ 跟云原生无关的要求不受影响 ✓✓"""
+        flag("a5")
+        req = _req(code="R01", text="负责订单系统后端开发",
+                   signals=["后端"])
+        m = match_evidence(req, [_ev(quote="参与后端接口开发与联调")])
+        assert len(m) == 1
+
+    def test_a5_trace_records_dropped_evidence(self, flag):
+        """抽证留痕 ✓✓"""
+        flag("a5")
+        req = self._cloud_req()
+        match_evidence(req, [_ev(code="E07",
+                                  quote="使用 Java 与 Spring Boot 搭建服务")])
+        trace = req.search_trace[JUDGE_BINDING_TRACE_KEY]
+        assert "E07" in trace["抽掉证据"]
+
+
+class TestA6订单域语义:
+    """A6：要求要的是「订单」域 ⇒ 证据必须带订单域语义 ✓✓
+
+    ⚠️ 毒词「后端」「测试」**不算**订单域证据 ✓✓
+    """
+
+    def _order_req(self, text="主导订单系统后端架构设计"):
+        return _req(code="R01", text=text, signals=["后端"])
+
+    def test_flag_off_keeps_backend_evidence(self, flag):
+        flag(None)
+        m = match_evidence(self._order_req(),
+                           [_ev(quote="参与后端接口开发与联调")])
+        assert len(m) == 1
+
+    def test_a6_drops_backend_only_evidence(self, flag):
+        flag("a6")
+        m = match_evidence(self._order_req(),
+                           [_ev(quote="参与后端接口开发与联调")])
+        assert m == []
+
+    def test_a6_keeps_real_order_evidence(self, flag):
+        flag("a6")
+        m = match_evidence(self._order_req(),
+                           [_ev(quote="负责订单中心下单与履约链路的架构设计")])
+        assert len(m) == 1
+
+    def test_a6_binds_on_order_requirements_only(self, flag):
+        """旗开 ⇒ 不含「订单」的要求不绑 ✓✓"""
+        flag("a6")
+        req = _req(code="R05", text="负责后端服务开发", signals=["后端"])
+        m = match_evidence(req, [_ev(quote="参与后端接口开发与联调")])
+        assert len(m) == 1
+
+
+class TestA5A6旗解析与独立性:
+    def test_combined_flags_parse(self, flag):
+        assert resolve_semantic_binding("a5+a6") == frozenset({"a5", "a6"})
+        assert resolve_semantic_binding("a1+a2r+t+q+a5+a6") == frozenset(
+            {"a1", "a2r", "t", "q", "a5", "a6"})
+
+    def test_unknown_still_raises(self):
+        with pytest.raises(ValueError):
+            resolve_semantic_binding("a7")
+
+    def test_a5_and_a6_are_independent(self, flag):
+        """开 a5 不影响 a6 ✓✓"""
+        flag("a5")
+        assert requirement_semantics(
+            _req(code="R01", text="主导订单系统后端架构设计")) == []
+        flag("a6")
+        assert requirement_semantics(
+            _req(code="R01", text="主导订单系统后端架构设计")) == ["订单域语义"]
+
+    def test_specs_exist_in_json(self):
+        """两条语义都在保留段里登记了（数据可审）✓✓"""
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        assert "云原生框架语义" in specs
+        assert "订单域语义" in specs
+        for name in ("云原生框架语义", "订单域语义"):
+            assert specs[name]["口径"] == "证据级"
+            assert specs[name]["触发信号"]
+            assert specs[name]["证据侧信号"]
+
+    def test_boot_is_not_cloud_evidence(self):
+        """防呆：**Spring Boot 不得**出现在云原生证据侧信号里 ✓✓"""
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        markers = [m.lower() for m in specs["云原生框架语义"]["证据侧信号"]]
+        assert "spring boot" not in markers
+        assert not any("boot" in m for m in markers)

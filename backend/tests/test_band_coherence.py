@@ -12,6 +12,8 @@
 ## 这条测试守住什么 ✓ ✓
 
 1. 开关**关着** ⇒ 不校验（现制默认路径不受影响）✓；
+   （2026-12-15 签字后默认 γ = `coverage_blend_010`、护栏 0.40、判定层四件；
+   **档位开关仍关** ⇒ γ=0.1 的线未重冻前，守卫不拦、也不许开 ✓ ✓）；
 2. 开关**开着** ⇒ 线必须与该 γ **逐位相等** ✓；
 3. **没登记配对线的 γ** ⇒ 开关不许开 ✓；
 4. 阈值必须**四档齐全且严格单调** ✓；
@@ -31,14 +33,19 @@ from app.core.config import Settings, settings
 from app.services.scoring import SCALE_RECAL_PRESETS
 
 现制线 = {"优秀": 80.0, "良好": 60.0, "一般": 40.0, "不匹配": 0.0}
-γ0线 = {"优秀": 35.82, "良好": 26.52, "一般": 9.03, "不匹配": 0.0}
+# γ=0 的线 = 判定层六件实测（2026-12-15）⇒ 与 `band_lines.PAIRED_BAND_LINES` 逐位相同
+γ0线 = {"优秀": 35.8182, "良好": 26.5206, "一般": 9.0297, "不匹配": 0.0}
 
 
 class Test默认路径不受影响:
-    def test_现制默认开关关着(self):
-        """现制：档位开关默认关 ⇒ 守卫不拦 ✓"""
+    def test_默认档位开关关着(self):
+        """档位开关默认关 ⇒ 守卫不拦 ✓
+
+        2026-12-15 签字：默认 γ = `coverage_product`（γ=0）⇒ 它的线**已登记**✓ ✓
+        ⇒ 开关**可以**开，但还要过留出复核与分布复核 ⇒ 现在**保持关** ✓ ✓
+        """
         assert settings.BAND_ENABLED is False
-        assert settings.SCALE_RECAL_VARIANT is None
+        assert settings.SCALE_RECAL_VARIANT == "coverage_product"
 
     def test_开关关着时任意线都放行(self):
         """开关关着 ⇒ 线不生效 ⇒ 不校验 ✓"""
@@ -46,8 +53,14 @@ class Test默认路径不受影响:
         check_band_coherence(False, "coverage_product", {"优秀": 1.0})  # 垃圾值也放行
         check_band_coherence(False, "coverage_blend_010", {})
 
-    def test_现制默认线仍是80_60_40(self):
+    def test_默认线仍是80_60_40但开关关着不生效(self):
+        """线还是现制的 80/60/40 —— 但 γ 已切 0 ⇒ 线**不生效**（开关关着）✓ ✓
+
+        ⚠️ 这正是「γ 与线成对」的现状：**开关打开前**必须把 `BAND_THRESHOLDS`
+        换成登记在案的 γ=0 线（35.8182 / 26.5206 / 9.0297），否则守卫响亮拦住 ✓ ✓
+        """
         assert settings.BAND_THRESHOLDS == 现制线
+        assert settings.BAND_ENABLED is False
 
 
 class Test成对才放行:
@@ -154,4 +167,5 @@ class Test启动即拦:
     def test_配置类默认值不变(self):
         assert Settings.model_fields["BAND_ENABLED"].default is False
         assert Settings.model_fields["BAND_THRESHOLDS"].default == 现制线
-        assert Settings.model_fields["SCALE_RECAL_VARIANT"].default is None
+        # 2026-12-15 签字：γ 默认 coverage_product（γ=0）✓ ✓
+        assert Settings.model_fields["SCALE_RECAL_VARIANT"].default == "coverage_product"

@@ -181,6 +181,11 @@ class ReportResponse(BaseModel):
     high_cost: bool = False
     degraded: bool = False
     coverage_insufficient: bool = False
+    # ⚠️ **低覆盖提示**（PRD §聚合与护栏第 2 条乙版，2026-12-15）——
+    #   覆盖度介于护栏（0.40）与提示上限（0.60）之间 ⇒ **出了分，但要标注**
+    #   「证据覆盖不足，评分仅供参考」✓ ✓。
+    #   ⚠️ 与 `coverage_insufficient` 是**两件事**：那个是「不出分」，这个是「出了但打折」✓ ✓。
+    low_coverage: bool = False
     unparsed_note: Optional[str] = None
     # ⚠️ **拦截与降级日志** ✓ ✓ —— PRD §上线门槛第 3 条：「拦截日志可查」。
     # → 「引用回查失败被剔除」这类事以前**只活在内存里** ✓ ✗ ⇒ 查不到 ✓ ✗。

@@ -56,6 +56,9 @@
             <p v-if="report.coverage_insufficient" class="warn-line">
               证据覆盖不足（{{ coveragePercent }}%），本次只给证据矩阵，不出分数与档位。
             </p>
+            <p v-else-if="report.low_coverage" class="warn-line">
+              证据覆盖不足（{{ coveragePercent }}%），评分仅供参考。
+            </p>
           </div>
         </div>
       </n-card>

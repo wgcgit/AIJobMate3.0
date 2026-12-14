@@ -88,6 +88,7 @@ function makeReport(overrides: any = {}) {
     high_cost: false,
     degraded: false,
     coverage_insufficient: false,
+    low_coverage: false,
     unparsed_note: null,
     created_at: '2026-11-30T10:00:00',
     ...overrides
@@ -221,6 +222,37 @@ describe('报告页异常态', () => {
 
     expect(text).toContain('不出分')
     expect(text).toContain('证据覆盖不足')
+  })
+
+  it('低覆盖但过了护栏时出分，并标注「评分仅供参考」', async () => {
+    const report = makeReport({ score: 50.6, coverage: 0.5, low_coverage: true })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    expect(text).not.toContain('不出分')
+    expect(text).toContain('证据覆盖不足')
+    expect(text).toContain('评分仅供参考')
+  })
+
+  it('覆盖度充足时不出现「仅供参考」提示', async () => {
+    const report = makeReport({ score: 72.5, coverage: 0.86 })
+    const wrapper = await mountReport(report)
+
+    expect(wrapper.text()).not.toContain('评分仅供参考')
+  })
+
+  it('「不出分」与「仅供参考」互斥：不出分时只说前者', async () => {
+    const report = makeReport({
+      score: null,
+      coverage: 0.3,
+      coverage_insufficient: true,
+      low_coverage: true,
+    })
+    const wrapper = await mountReport(report)
+    const text = wrapper.text()
+
+    expect(text).toContain('只给证据矩阵')
+    expect(text).not.toContain('评分仅供参考')
   })
 
   it('降级时应说明部分结论基于规则匹配', async () => {

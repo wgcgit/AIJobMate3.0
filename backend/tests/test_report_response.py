@@ -100,16 +100,63 @@ class TestCoverageIsReturned:
 class TestCoverageInsufficient:
 
     def test_low_coverage_marks_insufficient(self):
+        """覆盖度**低于护栏 0.40** ⇒ 标「证据覆盖不足」⇒ 不出分 ✓ ✓。
+
+        ⚠️ 护栏 2026-12-15 由 0.60 签字翻到 0.40 ⇒ 这里用 0.35（0.40 以下）✓ ✓
+        """
         r = build_report_response(
-            _report(coverage=0.4), [_req()], [_judgement()], [], 42
+            _report(coverage=0.35), [_req()], [_judgement()], [], 42
         )
         assert r.coverage_insufficient is True
+        # 护栏以下 ⇒ **不**走低覆盖提示（那是「出了分才提示」）⇒ 两个标志互斥 ✓ ✓
+        assert r.low_coverage is False
 
     def test_good_coverage_not_insufficient(self):
         r = build_report_response(
             _report(coverage=0.82), [_req()], [_judgement()], [], 42
         )
         assert r.coverage_insufficient is False
+        assert r.low_coverage is False
+
+
+class TestLowCoverageAdvisory:
+    """低覆盖**提示**（PRD §聚合与护栏第 2 条乙版，2026-12-15）✓ ✓
+
+    护栏（0.40）以下 ⇒ 不出分（`coverage_insufficient`）；
+    护栏以上、提示上限（0.60）以下 ⇒ **出分但要标注**「评分仅供参考」（`low_coverage`）✓ ✓。
+    """
+
+    def test_between_floor_and_ceiling_gets_advisory(self):
+        r = build_report_response(
+            _report(coverage=0.50), [_req()], [_judgement()], [], 42
+        )
+        assert r.coverage_insufficient is False      # 出分 ✓
+        assert r.low_coverage is True                # 但要标注 ✓ ✓
+
+    def test_at_floor_is_not_insufficient(self):
+        """正好等于护栏（0.40）⇒ 出分（护栏是「低于才挡」）✓ ✓。"""
+        r = build_report_response(
+            _report(coverage=0.40), [_req()], [_judgement()], [], 42
+        )
+        assert r.coverage_insufficient is False
+        assert r.low_coverage is True
+
+    def test_at_ceiling_has_no_advisory(self):
+        """正好等于提示上限（0.60）⇒ 不再提示 ✓ ✓（区间是左闭右开）。"""
+        r = build_report_response(
+            _report(coverage=0.60), [_req()], [_judgement()], [], 42
+        )
+        assert r.low_coverage is False
+
+    def test_advisory_and_insufficient_are_mutually_exclusive(self):
+        """两个标志**互斥** ⇒ 同一份报告不会同时说「不出分」和「仅供参考」✓ ✓。"""
+        for cov in (0.0, 0.20, 0.35, 0.40, 0.50, 0.59, 0.60, 0.82, 1.0):
+            r = build_report_response(
+                _report(coverage=cov), [_req()], [_judgement()], [], 42
+            )
+            assert not (r.coverage_insufficient and r.low_coverage), (
+                f"覆盖度 {cov} 同时命中两个标志 ⇒ 报告会自相矛盾"
+            )
 
 
 class TestScoreAndBand:

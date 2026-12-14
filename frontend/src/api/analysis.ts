@@ -211,6 +211,15 @@ export interface ReportResponse {
   high_cost: boolean
   degraded: boolean
   coverage_insufficient: boolean
+  /**
+   * 低覆盖提示 ✓ ✓（PRD §聚合与护栏第 2 条乙版，2026-12-15）——
+   *
+   * 覆盖度介于护栏（0.40）与提示上限（0.60）之间 ⇒ **出了分，但要标注**
+   * 「证据覆盖不足，评分仅供参考」✓ ✓。
+   * ⚠️ 与 `coverage_insufficient` 是**两件事**：那个「不出分」，这个「出了但打折」✓ ✓。
+   * ⚠️ 旧快照没有这个字段 ⇒ undefined ⇒ 不提示（向后兼容）✓ ✓。
+   */
+  low_coverage?: boolean
   unparsed_note?: string | null
   /**
    * 拦截与降级记录 ✓ ✓

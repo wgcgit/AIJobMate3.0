@@ -413,31 +413,56 @@ class TestV20InversionIsFixed:
         assert b.score > 80
         assert b.coverage > a.coverage
 
-    def test_inversion_scenario_with_many_nice_items_yields_no_score_for_either(self):
-        """5 must + 25 nice 这个极端 JD 下，两人覆盖度都不足 0.60，都不出分。
+    def test_inversion_scenario_with_many_nice_items_is_bounded_and_flagged(self):
+        """5 must + 25 nice 这个极端 JD 下，**护栏翻到 0.40 之后两人都出分**
+        ⇒ 那「倒挂」还剩多少？这里把话讲清楚 ✓ ✓
 
-        这里有一个必须讲清楚的事实：**当软要求的总权重压过硬要求时，
-        「证明全部硬要求」的候选人覆盖度并不必然更高**。
-        本例中 25 个 nice 总权重 20.0 > 5 个 must 总权重 19.5，
-        于是「全丢硬要求、全中软要求」的一方覆盖度反而是 50.6%。
+        事实一：**当软要求的总权重压过硬要求时，「证明全部硬要求」的候选人
+        覆盖度并不必然更高** —— 本例中 25 个 nice 总权重 20.0 > 5 个 must
+        总权重 19.5 ⇒ 「全丢硬要求、全中软要求」的一方覆盖度反而是 50.6%。
 
-        这不是 bug，而是覆盖度护栏在正常工作：
-        一个人只证明了 30 条要求里的 5 条，覆盖度本来就该低，
-        结论应该是「证据不足，无法给出可靠分数」而不是一个具体分数。
-        真正重要的保证是：**谁都不再拿到「83.3% 较好」这种误导性结论**，
-        且门槛三态会明确告诉用户「不可投」。
+        事实二：护栏 0.40（2026-12-15 签字）之下不再挡这一对 ⇒ 两人都出分。
+        ⚠️ **这时倒挂确实存在，但幅度被覆盖度本身限死**：
+        「全丢硬要求」方 S_raw=100、覆盖度 50.6% ⇒ 100×0.5063 = 50.63；
+        「全中硬要求」方 S_raw=100、覆盖度 49.4% ⇒ 49.37 ⇒ **差 1.3 分**。
+        ⇒ 不是「83.3% 较好」那种误导性结论（那是 V2.0 的老毛病）✓ ✓。
+
+        事实三：**这两人都会落进低覆盖提示区间**（0.40 ≤ C < 0.60）⇒
+        报告里必须带「证据覆盖不足，评分仅供参考」⇒ 用户不会被这个 1.3 分误导 ✓ ✓。
+        且**硬性条件由门槛三态管**（「不通过」⇒ 顶部置顶不可投），不靠分数管 ✓ ✓。
         """
         results, weights, levels = self._scenario(n_nice=25)
         res = aggregate(results, weights, levels)
-        assert res.score is None
-        assert res.coverage_insufficient is True
+        # 覆盖度进了「低覆盖提示区间」⇒ 出分 + 提示
+        assert res.coverage >= settings.COVERAGE_FLOOR
+        assert res.coverage < settings.COVERAGE_ADVISORY_CEILING
+        assert res.coverage_insufficient is False
+        assert res.score is not None
 
         b_res = (
             [_result(f"R{i:02d}", "must", 3.9, "满足", 5) for i in range(5)]
             + [_result(f"N{i:02d}", "nice", 0.8, "简历未证明", None) for i in range(25)]
         )
         b = aggregate(b_res, weights, levels)
-        assert b.score is None       # 同样不出分——覆盖度确实不足
+        assert b.score is not None
+
+        # ⚠️ 倒挂确实在，但被覆盖度差限死 ⇒ **不超过 2 分** ✓ ✓
+        # （100×0.5063 − 100×0.4937 = 1.26）
+        assert 0 < (res.score - b.score) < 2.0, (
+            f"倒挂幅度失控：{res.score} vs {b.score}"
+        )
+
+    def test_inversion_scenario_with_few_nice_items_still_yields_no_score(self):
+        """覆盖度真的低于护栏（0.40）时，**仍然不出分** ✓ ✓
+
+        5 must + 10 nice：只中软要求 ⇒ 覆盖度 29.1% < 0.40 ⇒ 不出分 ✓ ✓
+        ⇒ 「护栏翻了」不等于「护栏没了」✓ ✓
+        """
+        results, weights, levels = self._scenario(n_nice=10)
+        res = aggregate(results, weights, levels)
+        assert res.coverage < settings.COVERAGE_FLOOR
+        assert res.coverage_insufficient is True
+        assert res.score is None
 
     def test_must_floor_protects_when_nice_items_dominate(self):
         """软要求数量压倒性多于硬要求时，must 地板把 must 占比拉回 0.40。

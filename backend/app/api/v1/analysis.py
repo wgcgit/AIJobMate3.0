@@ -884,6 +884,13 @@ def build_report_response(
         high_cost=bool(report.high_cost),
         degraded=bool(report.degraded),
         coverage_insufficient=coverage < settings.COVERAGE_FLOOR,
+        # ⚠️ **低覆盖提示**（PRD §聚合与护栏第 2 条乙版）——
+        #   护栏以上、提示上限以下 ⇒ 出分但要标注「评分仅供参考」✓ ✓。
+        #   ⚠️ 两个标志**互斥**：护栏以下走 `coverage_insufficient`（不出分），
+        #      提示区间走本标志（出分 + 标注）⇒ 同一份报告不会同时出现两句矛盾的话 ✓ ✓。
+        low_coverage=(
+            settings.COVERAGE_FLOOR <= coverage < settings.COVERAGE_ADVISORY_CEILING
+        ),
         # ⚠️ **拦截日志要查得到** ✓ ✓ —— PRD §上线门槛第 3 条。
         # 以前这批 notes 既不落库也不进响应 ⇒ 「拦截了却查不到」✓ ✗。
         notes=list(report.notes or []),

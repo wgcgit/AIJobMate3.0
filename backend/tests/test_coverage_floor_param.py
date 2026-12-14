@@ -1,13 +1,15 @@
 """覆盖度护栏参数化（立项卡 E，2026-12-14）的用例 —— 钉住四件事 ✓✓
 
-1. **默认仍是 0.60**（PRD §聚合与护栏第 2 条）—— 翻默认属**主理人签字范围**
-   （立项卡 E §3.1），本文件只保证「默认没被动过」；
+1. **默认 0.40**（PRD §聚合与护栏第 2 条；2026-12-15 签字 0.60 → 0.40，
+   选项丙）—— 翻默认属**主理人签字范围**（已签；立项卡 E §3.1 取乙版）；
 2. **可配置**：环境变量 / `.env` 能覆盖（pydantic-settings）⇒ **回滚 = 改回一个数**；
 3. **护栏只有一个真源**：`app/services/scoring.py` 不再另立一份常量，
    `aggregate()` 省略阈值时跟 `settings.COVERAGE_FLOOR` 走（不再写死 0.60），
    `app/` 下不得再有写死的护栏阈值；
 4. **护栏与 γ 旗解耦**：护栏是**独立**的一维，改护栏不动 `SCALE_RECAL_VARIANT`
-   （立项卡 E §3.2 / 卡 F §0.1「必须与 γ 变更同窗验收」）。
+   （立项卡 E §3.2 / 卡 F §0.1「必须与 γ 变更同窗验收」）——
+   ⚠️ **「解耦」≠「不许同时开」**：2026-12-15 签字的那一组（护栏 0.40 + γ=0 + 六件）
+   正是**同窗验收过**的组合 ✓ ✓（改动时仍须同窗重验）。
 
 零 chat 调用、零 DB 依赖（纯计算 + 配置）。
 """
@@ -43,7 +45,8 @@ def _half_covered_rows():
     """一组覆盖度 ≈ 0.50 的判定结果（判定项权重 0.50 / 未证明 0.50）。
 
     R1 must 满足 s=5（w=0.30）、R2 core 满足 s=4（w=0.20）、R3 plus 未证明（w=0.50）
-    ⇒ C = 0.50/1.00 = 0.50 ⇒ 正好卡在 0.60 护栏下、0.40 护栏上。
+    ⇒ C = 0.50/1.00 = 0.50 ⇒ 在 0.40 护栏**之上**、0.60 护栏**之下**
+    ⇒ 现行默认（0.40）**出分**，回滚值（0.60）**不出分** ⇒ 一组同时钉住两条路径 ✓ ✓
     """
     rows = [
         JudgementResult(req_code="R1", level="must", weight=0.30,
@@ -62,16 +65,16 @@ def _half_covered_rows():
 
 
 class TestDefaultUnchanged:
-    def test_class_default_is_060(self):
-        """**默认必须是 0.60** —— 翻默认属主理人签字范围（立项卡 E §3.1）。"""
-        assert Settings.model_fields["COVERAGE_FLOOR"].default == 0.60
+    def test_class_default_is_040(self):
+        """**默认必须是 0.40**（2026-12-15 签字，选项丙）—— 改它属主理人签字范围。"""
+        assert Settings.model_fields["COVERAGE_FLOOR"].default == 0.40
 
     def test_effective_value_is_resolved_from_config_not_hardcoded(self):
         """生效值来自配置层（`settings`），不是某个模块里的写死常量。"""
         assert settings.COVERAGE_FLOOR == pytest.approx(
             Settings.model_fields["COVERAGE_FLOOR"].default
         ) or settings.COVERAGE_FLOOR == pytest.approx(
-            float(os.environ.get("COVERAGE_FLOOR", "0.60"))
+            float(os.environ.get("COVERAGE_FLOOR", "0.40"))
         )
 
 

@@ -24,7 +24,7 @@
 |---|---|
 | `LLM_CALL_BUDGET == 60` | §性能与成本：「单任务总调用数上限 **60**」✓ |
 | `LLM_CALL_WARN == 45` | §性能与成本：「超过 **45** 次时置软告警」✓ |
-| `COVERAGE_FLOOR == 0.60` | §聚合与护栏 + §护栏表：「覆盖度护栏 \| **0.60**」✓ |
+| `COVERAGE_FLOOR == 0.40` | §聚合与护栏 + §护栏表：「覆盖度护栏 \| **0.40**」✓（2026-12-15 签字 0.60→0.40） |
 | `MUST_WEIGHT_FLOOR == 0.40` | §权重：「归一化后 must 项权重合计不得低于 **0.40**」✓ |
 | `REQUIRED_SIGNALS_HIT == 2` | §三态判定：五档锚定表里「命中信号 **≥2**」✓ |
 """
@@ -50,10 +50,14 @@ class TestPrdNumbersArePinned:
             "软告警阈值被改了 —— PRD §性能与成本写的是 45。"
         )
 
-    def test_coverage_floor_is_060(self):
-        """PRD §聚合与护栏：覆盖度低于 0.60 时只出矩阵，不出分数。"""
-        assert abs(settings.COVERAGE_FLOOR - 0.60) < 1e-9, (
-            "覆盖度护栏被改了 —— PRD 写的是 0.60。改低了这个护栏就废了。"
+    def test_coverage_floor_is_040(self):
+        """PRD §聚合与护栏：覆盖度低于 0.40 时只出矩阵，不出分数。
+
+        2026-12-15 签字（选项丙）：0.60 → **0.40**，与 γ=0.1、判定层四件同窗。
+        """
+        assert abs(settings.COVERAGE_FLOOR - 0.40) < 1e-9, (
+            "覆盖度护栏被改了 —— PRD 写的是 0.40（2026-12-15 签字）。"
+            "要改回 0.60 的话先改 PRD，别只改代码。"
         )
 
     def test_must_weight_floor_is_040(self):

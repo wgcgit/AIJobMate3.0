@@ -1,10 +1,16 @@
 """刻度重校变体旗（SCALE_RECAL_VARIANT）的单测 —— 钉住两件事 ✓ ✓
 
-1. **旗 = None 与现制逐位一致**（生产默认零变化的硬保证）；
+1. **旗 = None 与现制逐位一致**（回滚路径的硬保证）；
 2. **旗 = X 时变体按公式生效**（乘子 / J 口径 / 曲线 / 覆盖合成三层）。
 
 出处：`exp/scale_recal_experiment.py`（2026-12-14 离线穷举；门槛 1 判决
-「可达上限 0.720 < 0.75」的达标路径）。生产默认 None ⇒ 基线不动。
+「可达上限 0.720 < 0.75」的达标路径）。
+
+⚠️ **生产默认已翻**（2026-12-15 签字）：`SCALE_RECAL_VARIANT` 默认
+`coverage_product`（γ=0）⇒ 基线**已动**（对外一致率 0.529 → 0.875、
+对外假杀 10 → 0、真伤 0、假升 3，见 `exp/packs/组合验收与档位开关建议_20261215.md`
+与 `exp/packs/立项卡G_A5A6实装_20261215.md`）✓ ✓
+⇒ **回滚 = 改回 None**（本文件第 1 条钉住的那条路径）✓ ✓
 """
 
 import os
@@ -110,16 +116,20 @@ class TestCoverageBlendPresets:
 
 class TestGuardrailUnchanged:
     def test_coverage_floor_still_applies_under_flag(self):
-        """覆盖度 < 0.60 ⇒ 依旧不出分（变体旗不动护栏）✓✓。"""
+        """覆盖度 < 0.40 ⇒ 依旧不出分（变体旗不动护栏）✓✓。
+
+        护栏 2026-12-15 由 0.60 签字翻到 **0.40**（选项丙）⇒ 这里跟着改，
+        但**「变体旗不动护栏」这条纪律不变** ✓ ✓（变体只改刻度，不改谁被挡）。
+        """
         rows, weights, levels = _rows(), _weights(), _levels()
-        # 把已判定项的权重压小 ⇒ 覆盖度跌破 0.60
-        small = [0.20, 0.10, 0.10, 0.05, 0.05, 0.50]
+        # 把已判定项的权重压小 ⇒ 覆盖度跌破 0.40
+        small = [0.15, 0.05, 0.05, 0.03, 0.02, 0.70]
         for name in ("coverage_blend_075", "coverage_product",
                      "coverage_blend_010"):
             v = aggregate(rows, small, levels, scale_recal_variant=name)
             assert v.score is None
             assert v.coverage_insufficient is True
-            assert v.coverage == pytest.approx(0.50)
+            assert v.coverage == pytest.approx(0.30)
 
 
 class TestWeightAndJudgedLayers:
