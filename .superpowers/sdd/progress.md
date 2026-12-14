@@ -1679,6 +1679,12 @@ with_vectors 探针（醒前清单 #5）: complete（commit **65b8546**，未推
   结构性事实（如实标注非实测）: 开向量 ⇒ 挂不上 90 条机械性全体变挂上（cosine>0 即候选）= 全量对齐重认爆炸半径；595 条精确并列 290 条 1.000 翻不动、~230 条 0.55–0.85 带可重排；min_score=0.30 是死代码（池过滤实为 ≥0.0）采纳时须一并决策；#1347/#1348 无向量行会被系统性压分，采纳前须 fill_tag_embeddings --limit 2
   门: 充值后一条命令补完 True 臂（--with-vectors --vector-sample /d/tmp/aijm_vec_sample.json，≈28 次 embedding 请求）⇒ 届时按判据拍「并入基线事件 / 永久搁置」
   pytest 全量 **1052 passed**（含刻度代理并发新用例）
+with_vectors 终局（12-14 上午主理人拍「用 GLM」后实测）: **永久搁置（维持 with_vectors=False 生产关）**
+  通道实录: 智谱 key→429/1113 余额不足（chat key 无 embedding 资源包）⇒ 自动退 **DashScope text-embedding-v4**（V2 同款已验证，1024 维冒烟过）；`EMBEDDING_BASE_URL/API_KEY` 向后兼容配置位入库（**90e4ed3**，空=回落 chat 端点）；v4 桶重嵌 **1348/1348**（#959 私域营销首跑空输入瞬断、重试补齐；embo-01 旧桶 1346 原样保留=离线资产）
+  True 臂实测（零 chat 调用，28 embedding 请求）: 四数字面不降（对外持平 0.588、矩阵 31→**33**/50）但 **+2 是「3 真收严 − 2 组被毒锚压坏」净值**；95 处翻转 = 9 升（6 真升数据分析族 + **3 放水**：还原度95%→沉淀检查清单 /5、切图标注→同锚 /3、千万级请求→容量测试 /5）/ 55 降（**46 条学历→教育行业经验跨族毒挂** + 2 假杀 + 2 诚实回收 + 3 锚错 + 2 真锚窄信号）/ 31 仅锚变；B 类 7/8 保持、波 3 逐位保持
+  **采纳判据不满足 ⇒ 搁置成立**；重启前置三件：min_score=0.30 生效化（现为死参，sim>0 全进池）、学历/gate 类检索黑名单、同族近亲锚顶格压制
+  ⚠️ 治理批新弹药（移交蹭证治理批/β）: ①**gate 项判出状态后真实进聚合**（scoring.judged_idx 只排「未提及」门槛，「门槛不动分数」直觉被实证推翻——用户运营_02/04 两组档位被学历 gate 项真实压低，PRD 意图待核）②近亲锚顶格放水 2 例（容量测试/设计走查还原）③真锚窄信号缺口 1 例（前端性能优化 #167 锚正确但信号面盖不住「首屏优化」全貌，与 B 类 R09 同族）
+  工件: True 产物 %TEMP%/aijm_caliber/（**口径变体矩阵 json 已被 True 臂覆盖，False 版在 vec_backup/pretrue_backup 勿混**）、审计 D:/tmp/true_arm_flip_audit.json、日志 /d/tmp/aijm_true_arm_run.log
   ⚠️ 归属注记: **bc6611e** 顺手带进了刻度代理在飞的 caliber_probe.py 留痕 hunk（level_of/weight_of 13 行，自包含无害）——刻度代理后续提交不含该块；共享树纪律：刻度代理落地前控制器不再提交 backend/** 路径
 刻度重校离线分析（醒前清单 #4）: complete（commit **0a92d91** 穷举脚本 + **42aa4b5** 配置旗+11 单测，未推→随尾包推）——**判定：达标路径存在 ✓（29/154 变体上限 ≥0.75）**
   基线复现: 四锚逐位全中（17/28-50/0.720/ρ0.741 vs 合并正本）；数据源 --fast 重跑探针（taskC_runs 是空壳不可用），备份 /d/tmp/aijm_caliber_scale_backup，权威产物 D:/tmp/aijm_caliber_scale/（含全变体表 JSON）；全程零 chat 调用
