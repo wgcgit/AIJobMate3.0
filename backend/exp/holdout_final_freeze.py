@@ -166,8 +166,11 @@ def preview_50(reqs50: str, folds: int, reps: int, boot: int,
                 for n in ns if sc[n][0] is not None]
 
     # ---- 折外 CV（K 折 × reps；与 F 卡同款口径）✓✓
+    # ⚠️ **只把「有分」的组进 CV** ✓✓ —— 零证据的组（跨族无证据）离线算出来是 None
+    #    ⇒ 不进矩阵口径 ⇒ 也不进 CV（否则 run_cv 里会取不到分而炸）✓ ✓
+    scored_names = [n for n, _s, _l in matrix]
     scored_by_name = {n: (s, l) for n, s, l in matrix}
-    cv = run_cv(names, scored_by_name, folds, reps, seed)
+    cv = run_cv(scored_names, scored_by_name, folds, reps, seed)
 
     # ---- 非兜底子集（人工档 ≠ 不匹配）/ 人工不匹配组 ✓✓
     nonfallback = [n for n in names if labels[n]["band"] != "不匹配"]
@@ -201,7 +204,7 @@ def preview_50(reqs50: str, folds: int, reps: int, boot: int,
         "对外ρ": rho(ext),
         "bootstrap_矩阵": run_boot(matrix, thr, boot, seed + 1, refit=True),
         "bootstrap_对外": run_boot(ext, thr, boot, seed + 2, refit=False),
-        "折外一致率_矩阵": oof_rate(cv, names),
+        "折外一致率_矩阵": oof_rate(cv, scored_names),
         "折外一致率_对外": oof_rate(cv, ext_names),
         "假升": mismatches(matrix, thr)[0],
         "假杀": mismatches(matrix, thr)[1],
