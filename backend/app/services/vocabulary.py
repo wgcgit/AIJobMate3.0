@@ -334,6 +334,60 @@ def resolve_align_variant(name: Optional[str]) -> Optional[Dict[str, float]]:
     return dict(spec)
 
 
+# ---------------------------------------------------------------- 对齐族先验变体（立项卡 β）
+
+# **族先验 / 族内优先检索**的变体预设 ——
+# 只改「**候选池怎么取**」与「**同族候选怎么排**」；
+# name / synonym / signal / vector 四条打分路径与判定层一字不动。
+#
+# 出处：立项卡 β（`docs/V3.2-拍板执行-20261213.md` §二；2026-12-14 离线穷举，
+#   `exp/align_beta_experiment.py` + `exp/packs/β族先验_变体穷举_20261214.md`）。
+# 假设：要求的「族」先验（族内候选优先 / 异族降权）能不能消掉跨族毒标签、
+# 并让 R20「跨端开发」回满。
+#
+# ⚠️ **结构就位、语义待补** —— 变体作用在**需求侧族**上，而现制下
+#   `StructuredRequirement.family_id` **恒为 None**（结构化层从不填它；
+#   `align_requirements` 挂靠后才把它**覆写**成 best.family_id
+#   ⇒ 族是**产物**不是**输入**）⇒ ⇒ **旗开着也逐位空转**（无族可先验）。
+#   真正落地前必须先补需求侧族信息 —— 见交付包 §3「最小补法方案」。
+#
+# ⚠️ **三档语义各不相同，别混** ——
+# | 旗名 | 候选池 | 同族候选的地位 |
+# |---|---|---|
+# | `same_family_only` | **只留同族**（异族候选直接出局） | 唯一的候选 |
+# | `same_family_first` | 全表 | 同族**排前面**（异族保留，只是靠后） |
+# | `family_prior_15` / `family_prior_20` | 全表 | 同族**分数乘 1.5 / 2.0** |
+#
+# ⚠️ `same_family_only` 与现制的一个**实质差别**：现制「族内无命中 ⇒ 回退全表」
+#   （`search()` 里的 fallback）—— 那条回退**正是跨族毒标签的入口**。
+#   本变体**关掉那条回退**（族内没命中就是没命中，不许去全表捡）。
+ALIGN_FAMILY_PRESETS: Dict[str, Dict[str, object]] = {
+    # —— 族内限定：异族候选直接出局 ——
+    "same_family_only": {"kind": "only"},
+    # —— 族内优先：同族排前，异族保留但靠后 ——
+    "same_family_first": {"kind": "first"},
+    # —— 族先验（分数乘子）：同族加分，异族不加 ——
+    "family_prior_15": {"kind": "prior", "boost": 1.5},
+    "family_prior_20": {"kind": "prior", "boost": 2.0},
+    # —— 同义写法（主理人口语简称 ⇒ 免得因为叫法不同就抛错）——
+    "prior_1.5": {"kind": "prior", "boost": 1.5},
+    "prior_2.0": {"kind": "prior", "boost": 2.0},
+}
+
+
+def resolve_family_variant(name: Optional[str]) -> Optional[Dict[str, object]]:
+    """旗名 → 变体规格。None/空 = 现制；未知旗名**直接抛错**（不静默回退）。"""
+    if not name:
+        return None
+    spec = ALIGN_FAMILY_PRESETS.get(name)
+    if spec is None:
+        raise ValueError(
+            f"未知的 ALIGN_FAMILY_VARIANT 旗名：{name!r}"
+            f"（合法取值：{sorted(ALIGN_FAMILY_PRESETS)}）"
+        )
+    return dict(spec)
+
+
 def _term_overlap_counts(
     nq: str, evidence: str, terms: Sequence[str],
 ) -> Tuple[int, int, int, int]:
@@ -543,6 +597,20 @@ class VocabularyIndex:
 
         family 给定时只在族内检索；族内无命中时**回退全表**并在 trace 里标注，
         但回退结果不得低于同级的族内结果排序 —— 回退是补充，不是替换。
+
+        ⚠️ **立项卡 β（族先验变体）**：旗 `ALIGN_FAMILY_VARIANT` 开着时，
+        候选池与排序按变体规格走（`ALIGN_FAMILY_PRESETS`）：
+        - `same_family_only`：候选池**只留同族**，且**关掉「族内无命中回退全表」**
+          （那条回退正是跨族毒标签的入口）；
+        - `same_family_first`：候选池走全表，**同族排前面**（异族保留、靠后）；
+        - `family_prior_15` / `family_prior_20`：候选池走全表，
+          **同族候选分数乘 1.5 / 2.0** 再按现制排序键排。
+
+        ⚠️ **需求侧无族 ⇒ 变体逐位空转**：`family` 为 None 时（现制下
+        `StructuredRequirement.family_id` 恒 None ⇒ 族是**产物**不是**输入**），
+        三档变体**一律退回现制行为**（全表池 + 现制排序键）——
+        不是「变体没生效」，是**没有族可先验**。见
+        `exp/packs/β族先验_变体穷举_20261214.md` §3「最小补法方案」。
         """
         nq = normalize_for_match(query)
         trace = SearchTrace(
@@ -551,18 +619,74 @@ class VocabularyIndex:
             total_in_table=len(self.entries),
         )
 
-        pool = self.by_family.get(family, []) if family else self.entries
-        trace.total_in_family = len(pool)
+        # 立项卡 β：族先验变体规格（旗默认 None ⇒ 现制逐位不变；未知旗名抛错）。
+        family_spec = resolve_family_variant(
+            getattr(settings, "ALIGN_FAMILY_VARIANT", None)
+        )
+        # ⚠️ **需求侧无族 ⇒ 变体空转**：变体作用在「同族」上，
+        # 没有族可比 ⇒ 三档一律退回现制（不是静默失效，是前提不成立）。
+        if family_spec is not None and not family:
+            family_spec = None
+            trace.notes.append(
+                "族先验变体未生效：需求侧无族信息（family_id 为空）"
+                "⇒ 退回现制检索（族是产物不是输入，见 β 交付包 §3）"
+            )
 
-        scored = self._score_pool(nq, pool, vector)
-        if not scored and family:
-            # 族内检索为空 → 回退全表，但明确标注
-            trace.fallback_used = True
-            trace.notes.append(f"岗位族「{family}」内无命中，回退全表检索")
-            scored = self._score_pool(nq, self.entries, vector)
+        kind = family_spec.get("kind") if family_spec else None
+
+        if kind == "only":
+            # 族内限定：**只留同族**，且**不回退全表**。
+            pool = self.by_family.get(family, [])
+            trace.total_in_family = len(pool)
+            scored = self._score_pool(nq, pool, vector)
+            if not scored:
+                trace.notes.append(
+                    f"岗位族「{family}」内无命中 —— 同族限定变体**不回退全表**"
+                )
+        elif kind == "first":
+            # 族内优先：候选池全表，同族排前（异族保留、靠后）。
             pool = self.entries
+            trace.total_in_family = len(self.by_family.get(family, []))
+            scored = self._score_pool(nq, pool, vector)
+        elif kind == "prior":
+            # 族先验：候选池全表，同族分数乘子（异族不加）。
+            pool = self.entries
+            trace.total_in_family = len(self.by_family.get(family, []))
+            scored = self._score_pool(nq, pool, vector)
+            boost = float(family_spec.get("boost") or 1.0)
+            if boost != 1.0:
+                for c in scored:
+                    if c.family_id == family:
+                        c.score = c.score * boost
+                trace.notes.append(
+                    f"族先验：同族候选分数 ×{boost}（异族不加）"
+                )
+        else:
+            pool = self.by_family.get(family, []) if family else self.entries
+            trace.total_in_family = len(pool)
 
-        scored.sort(key=lambda c: (-c.score, c.tag_id))
+            scored = self._score_pool(nq, pool, vector)
+            if not scored and family:
+                # 族内检索为空 → 回退全表，但明确标注
+                trace.fallback_used = True
+                trace.notes.append(f"岗位族「{family}」内无命中，回退全表检索")
+                scored = self._score_pool(nq, self.entries, vector)
+                pool = self.entries
+
+        if kind == "first" and family:
+            # 同族优先排序：**同族一块排前**，块内仍是现制排序键 (-score, tag_id)；
+            # 异族一块排后，块内同样现制排序键。
+            same = [c for c in scored if c.family_id == family]
+            other = [c for c in scored if c.family_id != family]
+            key = lambda c: (-c.score, c.tag_id)  # noqa: E731
+            same.sort(key=key)
+            other.sort(key=key)
+            scored = same + other
+            trace.notes.append(
+                f"族内优先：同族 {len(same)} 条排前，异族 {len(other)} 条靠后"
+            )
+        else:
+            scored.sort(key=lambda c: (-c.score, c.tag_id))
         top = scored[:top_k]
         trace.candidates = top
         if not top:

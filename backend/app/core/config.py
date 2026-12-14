@@ -145,6 +145,20 @@ class Settings(BaseSettings):
     # 合法取值见 `vocabulary.ALIGN_SCORE_PRESETS`；未知旗名直接抛错（不静默）。
     ALIGN_SCORE_VARIANT: str | None = None
 
+    # ---- 立项卡 β：族先验 / 族内优先检索变体旗（family_id 族粗筛）
+    # ⚠️ **默认 None = 现制逐位不变** ——
+    #
+    # 出处：立项卡 β（`docs/V3.2-拍板执行-20261213.md` §二；2026-12-14 离线穷举，
+    #   `exp/align_beta_experiment.py`）。假设：要求的「族」先验（族内候选优先 /
+    #   异族降权）能不能消掉跨族毒标签、并让 R20「跨端开发」回满。
+    # ⚠️ **结构就位、语义待补** —— 现制下 `StructuredRequirement.family_id`
+    #   **恒为 None**（结构化层从不填它；`align_requirements` 挂靠后才把它
+    #   覆写成 best.family_id ⇒ 族是**产物**不是**输入**）⇒ ⇒ **本旗开着
+    #   也逐位空转**（无族可先验）⇒ 真正落地前必须先补需求侧族信息
+    #   （见 `exp/packs/β族先验_变体穷举_20261214.md` §3 最小补法）。
+    # 合法取值见 `vocabulary.ALIGN_FAMILY_PRESETS`；未知旗名直接抛错（不静默）。
+    ALIGN_FAMILY_VARIANT: str | None = None
+
     # 词表检索：岗位族优先信号数
     REQUIRED_SIGNALS_HIT: int = 2
 
