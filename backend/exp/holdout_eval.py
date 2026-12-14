@@ -198,7 +198,7 @@ def cmd_freeze(args: argparse.Namespace) -> int:
     print(f"  {len(rows)} 组：出分（现制护栏 0.60）{n_out}/{len(rows)}"
           f"（50 组基线 17/50 = 34.0%）")
     print(f"  {len(rows)} 组：出分（新护栏 0.40）{n_out40}/{len(rows)}"
-          f"（50 组基线 29/50 = 58.0%）")
+          f"（50 组基线 26/50 = 52.0%）")
     print(f"  分层：A {sum(1 for r in rows if r['层'].startswith('A'))} · "
           f"B {sum(1 for r in rows if r['层'].startswith('B'))} · "
           f"C {sum(1 for r in rows if r['层'].startswith('C'))}")
