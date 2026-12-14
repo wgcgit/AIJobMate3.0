@@ -298,6 +298,18 @@ settings = get_settings()
 
 def validate_runtime_settings() -> None:
     """启动时校验必需项。缺失即报错，不静默使用占位符。"""
+    # ⚠️ **档位线与 γ 的配对校验** ✓ ✓ ——
+    # γ 改分数分母 ⇒ 档位线必须与 γ **成对切换** ⇒ 「半开」会**静默把用户分错档**
+    # ⇒ 开关打开但线不配 ⇒ **启动即报错**（不静默降级）。
+    # 出处与线的数据：`app/core/band_lines.py`。
+    from app.core.band_lines import check_band_coherence
+
+    check_band_coherence(
+        band_enabled=settings.BAND_ENABLED,
+        scale_recal_variant=settings.SCALE_RECAL_VARIANT,
+        thresholds=settings.BAND_THRESHOLDS,
+    )
+
     missing = []
     if not settings.JWT_SECRET_KEY:
         missing.append("JWT_SECRET_KEY")
