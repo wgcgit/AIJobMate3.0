@@ -2,7 +2,7 @@
 
 ## 背景 ✓ ✓
 
-`standard_tag_embeddings` 一直是 **0 / 1346 条** ⇒ 向量检索那条腿**从来没活过** ✓ ✓
+`standard_tag_embeddings` 一直是 **0 / 1346 条（历史口径——2026-12-03 当时的词表规模，词表随内容批增长）** ⇒ 向量检索那条腿**从来没活过** ✓ ✓
 ⇒ 根因不是「provider 不支持 embedding」，是**我们说错了方言** ✓ ✓：
 
 | | OpenAI | MiniMax（默认端点） |

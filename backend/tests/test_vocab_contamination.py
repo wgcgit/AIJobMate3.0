@@ -26,6 +26,8 @@
    ⇒ `test_synonyms_have_no_foreign_core_word` **红** ✓ ✗
    ⇒ `test_generated_synonyms_sql_is_committed` **红** ✓ ✗
 ② 只改描述、**忘了重生成同义词种子** ⇒ `test_generated_synonyms_sql_is_committed` **红** ✓ ✗
+③ 只改词表内容、**忘了重生成词表种子** ⇒ `test_generated_vocab_sql_is_committed` **红** ✓ ✗
+   （词表出口 2026-12-14 起也是**全内容逐字节比对**，不再只比 INSERT 条数 ✓ ✓）
 """
 
 import os
@@ -35,10 +37,14 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.data.build_vocabulary import (  # noqa: E402
+    DEFAULT_OVERRIDES_PATH,
+    apply_signal_overrides,
     build_synonyms_sql,
+    build_vocabulary_sql,
     clean_rows,
     derive_all_signals,
     derive_aliases,
+    load_signal_overrides,
     parse_seed_sql,
 )
 
@@ -135,10 +141,18 @@ class TestGeneratedSeedIsCommitted:
     def test_generated_vocab_sql_is_committed(self):
         rows = _rows()
         kept, _ = derive_all_signals(rows)
-        from app.data.build_vocabulary import build_vocabulary_sql
+        # ⚠️ 必须套用**信号覆盖层**（生产管线 `main()` 的同一条路径）——
+        # 提交版种子是 `tag_signal_overrides.json` 之后的产物，
+        # 只派生不覆盖的话，逐字节比对必红 ⇒ 那是测试自己少走一步，不是种子漂了。
+        kept, _ = apply_signal_overrides(
+            kept, rows, load_signal_overrides(DEFAULT_OVERRIDES_PATH))
         sql = build_vocabulary_sql(rows, kept)
         committed = open(SEED_VOCAB, encoding="utf-8").read()
-        assert sql.count("INSERT") == committed.count("INSERT"), \
+        # ⚠️ **全内容比对（逐字节），不只比 INSERT 条数** ✓ ✓ ——
+        # 只比条数的话，**「改一个词、忘了重生成」这种变异能溜过去** ✓ ✗
+        # （行数不变 ⇒ 数量对得上 ⇒ 断言照样绿 ✓ ✗）
+        # ⇒ 同义词出口已是全对集比对，词表出口升成同款 ✓ ✓
+        assert sql == committed, \
             "提交的词表种子与重新生成的不一致 ⇒ 忘了重生成 ✓ ✗"
 
     def test_committed_vocab_has_no_foreign_core_word_for_target(self):

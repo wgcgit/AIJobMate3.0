@@ -203,7 +203,8 @@ def llm():
 def index():
     """一个小词表，覆盖本例涉及的能力。
 
-    真实环境下由 `vocabulary_loader.load_index` 从库里读 1346 条。
+    真实环境下由 `vocabulary_loader.load_index` 从库里读全量词表
+    （当前 1348 条；词表随内容批增长，数字勿写死）。
     """
     entries = [
         TagEntry(

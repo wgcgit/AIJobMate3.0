@@ -86,6 +86,15 @@ def _one(**kw):
 
 # ---------------------------------------------------------------- 架构隔离
 
+# 隔离扫描用的**同一个判定**（纯正则，抽出来给 canary 复用）——
+# 真测试与 canary 共用这一个符号：将来谁把正则改弱，canary 先红。
+_GAP_REF = re.compile(r"gap_analysis|build_gaps")
+
+
+def _references_gap_module(text: str) -> bool:
+    """文本里出现 gap 模块引用（import / 调用）即命中 —— 隔离扫描的判定核心。"""
+    return bool(_GAP_REF.search(text))
+
 
 class TestGapModuleIsolation:
     """Task G1 第 4 点：gap 模块不许被任何打分/判定路径 import。
@@ -103,9 +112,26 @@ class TestGapModuleIsolation:
     ])
     def test_scoring_paths_never_reference_gap_module(self, name):
         src = (self._SERVICES / name).read_text(encoding="utf-8")
-        assert not re.search(r"gap_analysis|build_gaps", src), (
+        assert not _references_gap_module(src), (
             f"{name} 引用了差距模块 —— 差距块是纯展示，"
             "不许进任何打分/判定路径"
+        )
+
+    def test_isolation_scan_canary_hits_a_real_reference(self, tmp_path):
+        """阴性对照（G1+G2 联合评审 MAY-FIX）：隔离扫描本身必须真能抓到引用。
+
+        在 tmp_path 造假文件，内容带 `import gap_analysis` / `build_gaps(`，
+        喂给隔离扫描用的**同一个**判定函数 ⇒ 必须命中。
+        防的是「扫描正则将来被改弱 ⇒ 隔离断言永远绿 = 扫描瞎了」——
+        canary 红 = 扫描已瞎，先修扫描再谈隔离。
+        """
+        rogue = tmp_path / "rogue_scoring.py"
+        rogue.write_text(
+            "import gap_analysis\n\nitems = build_gaps([])\n", encoding="utf-8"
+        )
+        assert _references_gap_module(rogue.read_text(encoding="utf-8")), (
+            "隔离扫描抓不到真引用（import gap_analysis / build_gaps(）"
+            " ⇒ 判定正则被改弱或扫描函数被改坏，隔离断言已是瞎的"
         )
 
     def test_only_report_assembly_imports_gap_module(self):
@@ -122,7 +148,7 @@ class TestGapModuleIsolation:
             rel = path.relative_to(app_dir)
             if rel in allowed:
                 continue
-            if re.search(r"gap_analysis|build_gaps", path.read_text(encoding="utf-8")):
+            if _references_gap_module(path.read_text(encoding="utf-8")):
                 offenders.append(str(rel))
         assert offenders == [], f"gap 模块被允许之外的地方引用了：{offenders}"
 
