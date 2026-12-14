@@ -129,6 +129,7 @@ def preview_50(reqs50: str, folds: int, reps: int, boot: int,
 
     spec = _final_spec()
     base_spec = _base_spec()
+    thr_base = dict(_read(THRESHOLDS)["档位线"])
     sc: Dict[str, Tuple[Optional[float], Optional[float]]] = {}
     sc_base: Dict[str, Tuple[Optional[float], Optional[float]]] = {}
     for n in names:
@@ -206,7 +207,6 @@ def preview_50(reqs50: str, folds: int, reps: int, boot: int,
         "假杀": mismatches(matrix, thr)[1],
         "对外假升": mismatches(ext, thr)[0],
         "对外假杀": mismatches(ext, thr)[1],
-        "真伤候选": mismatches(matrix, thr)[0],
         "层A": {
             "组数": len(layerA),
             "一致率": _agree(bA, thr),
@@ -232,8 +232,13 @@ def preview_50(reqs50: str, folds: int, reps: int, boot: int,
             "误升档数": up_all,
         },
         "现制基准(γ=None)": {
-            "矩阵一致率@回校线": None,   # 下面填
-            "非兜底一致率@回校线": None,
+            "回校线": thr_base,
+            "矩阵一致率@回校线": agree(
+                [(n, sc_base[n][0], BAND_LEVEL[labels[n]["band"]])
+                 for n in names if sc_base[n][0] is not None], thr_base),
+            "非兜底一致率@回校线": agree(
+                [(n, sc_base[n][0], BAND_LEVEL[labels[n]["band"]])
+                 for n in nonfallback if sc_base[n][0] is not None], thr_base),
         },
         "_内部": {"sc": sc, "sc_base": sc_base, "thr": thr, "labels": labels,
                  "cv": cv, "names": names},

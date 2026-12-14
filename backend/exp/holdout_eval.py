@@ -389,7 +389,11 @@ def cmd_eval(args: argparse.Namespace) -> int:
     # 判据 (e)：同族段的证据来自腿 1（K 折 CV 折外一致率）⇒ 读 CV 报告
     cv_path = os.path.join(BACKEND, "exp", "holdout", "cv_bootstrap_report.json")
     cv_oof = None
-    if os.path.exists(cv_path):
+    # ---- 定稿件：CV 数**就在冻结件里**（50 组上按定稿格重算的）⇒ 优先用它 ✓✓
+    ref = frozen.get("50 组基线上的参考数") or {}
+    if isinstance(ref, dict) and ref.get("折外一致率_矩阵"):
+        cv_oof = ref["折外一致率_矩阵"].get("mean")
+    if cv_oof is None and os.path.exists(cv_path):
         cv = _read(cv_path)
         for row in cv.get("K折交叉验证", []):
             if row.get("id") == "C3":
