@@ -52,8 +52,18 @@ LABELS_DIR = os.path.join(BACKEND, "exp", "labels")
 FREEZE_PATH = os.path.join(BACKEND, "exp", "holdout", "holdout60_product_scores.json")
 HUMAN_PATH = os.path.join(LABELS_DIR, "holdout60_human.json")
 REPORT_PATH = os.path.join(BACKEND, "exp", "holdout", "holdout60_eval.json")
+#: **定稿格**冻结件（2026-12-15 定稿后重冻）✓✓ —— 存在就优先用它 ✓✓
+FINAL_FREEZE_PATH = os.path.join(
+    BACKEND, "exp", "holdout", "holdout60_product_scores_final.json")
 
 #: **判据先定死**（2026-12-14，随方案一起落盘；改判据须走主理人决策）✓✓
+#:
+#: ⚠️ **2026-12-15 定稿后的口径说明**（**阈值一个字没动** ✓ ✓）——
+#: 判据的**产品侧**从「四件臂 + γ=0.1」换成了**定稿格（六件臂 + γ=0 + 护栏 0.40）** ✓✓
+#: ⇒ 理由：产品本身换格了，判据若还判旧格，**判的就不是现在要上线的东西** ✓ ✗
+#: ⇒ **阈值、下限、判定规则全部保持原样** ✓✓（改判据要走主理人决策 ✓ ✗）
+#: ⇒ 新冻结件：`exp/holdout/holdout60_product_scores_final.json`
+#:   （由 `exp/holdout_final_freeze.py` 生成；旧件留档不删）✓✓
 #:
 #: ⚠️ **为什么有分层判据** —— 本留出集**自然同族组 = 0**（语料耗尽）⇒
 #: 它的档位分布与 50 组**不可比** ⇒ 汇总一致率受分布影响极大 ⇒
@@ -83,7 +93,7 @@ CRITERIA = {
     "不匹配召回_下限": 0.70,
     "纯盲子集占比_下限": 0.70,
     "cv折外一致率_下限": 0.70,
-    "相对优势": "γ=0.1 冻结线在「非兜底子集」上的一致率 ≥ 现制回校线",
+    "相对优势": "产品侧定稿线在「非兜底子集」上的一致率 ≥ 现制回校线",
     "判定规则": [
         "**主判定 = 层 A**（C≥0.60）：层 A 的整体一致率 ≥0.75 且 ρ ≥0.70；",
         "**层 B**（0.40≤C<0.60）：不匹配召回 ≥0.70 且 **误升档数 = 0**；",
@@ -91,7 +101,7 @@ CRITERIA = {
         "只有**汇总整体一致率**不过（分层判据全过）⇒ 降级为「待复核」："
         "不许开开关，但要写明「分层判据全过、只有汇总一致率因分布漂移未达 0.75」；",
         "ρ / 非兜底子集 / 不匹配召回 / 相对优势 / 层 B 误升档 任一不过 "
-        "⇒ 不通过 ⇒ γ=0.1 不采纳；",
+        "⇒ 不通过 ⇒ 定稿格不采纳；",
         "纯盲子集占比不过 ⇒ 结论降级为「证据不足」（不是通过、也不是否决）⇒ 需补标。",
     ],
 }
@@ -215,25 +225,49 @@ def _agree(scored: List[Tuple[str, float, int]], thr: Dict[str, float]) -> float
     return hit / len(scored)
 
 
+def _pick_freeze() -> Tuple[str, Dict[str, Any]]:
+    """选产品侧冻结件 ✓✓ —— **定稿件优先** ✓✓。
+
+    ⚠️ 旧件（2026-12-14）冻结的是**四件臂 + γ=0.1 + 护栏 0.60** ⇒ 定稿后已过期 ✓ ✗
+    ⇒ 人工盲标回来时**不许**拿旧件判当前产品 ✓ ✓。
+    """
+    if os.path.exists(FINAL_FREEZE_PATH):
+        return FINAL_FREEZE_PATH, _read(FINAL_FREEZE_PATH)
+    return FREEZE_PATH, _read(FREEZE_PATH)
+
+
+def _product_columns(prod: Dict[str, Dict[str, Any]]) -> Tuple[str, str]:
+    """产品侧列名 ✓✓ —— 定稿件用「定稿分/定稿档(定稿线)」，旧件用「γ=0.1分/γ=0.1档(冻结线)」"""
+    for n, r in prod.items():
+        if "定稿分" in r:
+            return "定稿分", "定稿档(定稿线)"
+    return "γ=0.1分", "γ=0.1档(冻结线)"
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
-    frozen = _read(FREEZE_PATH)
+    freeze_path, frozen = _pick_freeze()
     labels = load_labels(args.labels)
     prod = {r["name"]: r for r in frozen["产品侧"]}
     names = [r["name"] for r in frozen["产品侧"]]
+    pcol_s, pcol_b = _product_columns(prod)
     missing = [n for n in names if n not in labels]
     if missing:
         raise SystemExit(f"!! 人工正本缺 {len(missing)} 组：{missing[:5]} ⇒ 停下。")
 
-    thr_base = frozen["冻结的档位线"]["现制·回校线"]
-    thr_g01 = frozen["冻结的档位线"]["γ=0.1·冻结线（50 组严格单调线）"]
+    thr_base = frozen["冻结的档位线"]["现制·回校线"] if "冻结的档位线" in frozen \
+        else dict(_read(os.path.join(LABELS_DIR, "band_thresholds.json"))["档位线"])
+    if "定稿格" in frozen:
+        thr_g01 = frozen["定稿格"]["档位线"]
+    else:
+        thr_g01 = frozen["冻结的档位线"]["γ=0.1·冻结线（50 组严格单调线）"]
     out_groups = [n for n in names if prod[n]["出分(覆盖度≥0.6)"]]
     blind = [n for n in names if not labels[n].get("seen_score")]
 
     def block(subset: List[str], tag: str) -> Dict[str, Any]:
         sb = [(n, prod[n]["现制分"], BAND_LEVEL[labels[n]["band"]])
               for n in subset if prod[n]["现制分"] is not None]
-        sg = [(n, prod[n]["γ=0.1分"], BAND_LEVEL[labels[n]["band"]])
-              for n in subset if prod[n]["γ=0.1分"] is not None]
+        sg = [(n, prod[n][pcol_s], BAND_LEVEL[labels[n]["band"]])
+              for n in subset if prod[n][pcol_s] is not None]
         a_b = _agree(sb, thr_base)
         a_g = _agree(sg, thr_g01)
         r_b = spearman([s for _, s, _ in sb], [l for _, _, l in sb]) if len(sb) >= 3 else None
@@ -242,36 +276,36 @@ def cmd_eval(args: argparse.Namespace) -> int:
         nm_b = [(n, prod[n]["现制分"], BAND_LEVEL[labels[n]["band"]])
                 for n in subset if prod[n]["现制分"] is not None
                 and labels[n]["band"] != "不匹配"]
-        nm_g = [(n, prod[n]["γ=0.1分"], BAND_LEVEL[labels[n]["band"]])
-                for n in subset if prod[n]["γ=0.1分"] is not None
+        nm_g = [(n, prod[n][pcol_s], BAND_LEVEL[labels[n]["band"]])
+                for n in subset if prod[n][pcol_s] is not None
                 and labels[n]["band"] != "不匹配"]
         mm_b = [(n, prod[n]["现制分"], BAND_LEVEL[labels[n]["band"]])
                 for n in subset if prod[n]["现制分"] is not None
                 and labels[n]["band"] == "不匹配"]
-        mm_g = [(n, prod[n]["γ=0.1分"], BAND_LEVEL[labels[n]["band"]])
-                for n in subset if prod[n]["γ=0.1分"] is not None
+        mm_g = [(n, prod[n][pcol_s], BAND_LEVEL[labels[n]["band"]])
+                for n in subset if prod[n][pcol_s] is not None
                 and labels[n]["band"] == "不匹配"]
         # 误升档 = 人工判「不匹配」，产品却给了 一般/良好/优秀 ✓✓
         up_g = sum(1 for n in subset
-                   if prod[n]["γ=0.1分"] is not None
+                   if prod[n][pcol_s] is not None
                    and labels[n]["band"] == "不匹配"
-                   and prod[n]["γ=0.1档(冻结线)"] != "不匹配")
+                   and prod[n][pcol_b] != "不匹配")
         up_b = sum(1 for n in subset
                    if prod[n]["现制分"] is not None
                    and labels[n]["band"] == "不匹配"
                    and prod[n]["现制档(回校线)"] != "不匹配")
         return {
             "子集": tag, "组数": len(subset),
-            "现制回校线一致率": a_b, "γ=0.1冻结线一致率": a_g,
-            "Δ(γ0.1−现制)": (a_g - a_b),
-            "现制rho": r_b, "γ=0.1rho": r_g,
+            "现制回校线一致率": a_b, "产品线一致率": a_g,
+            "Δ(产品线−现制)": (a_g - a_b),
+            "现制rho": r_b, "产品线rho": r_g,
             "非兜底子集组数": len(nm_g),
             "现制非兜底一致率": _agree(nm_b, thr_base),
-            "γ=0.1非兜底一致率": _agree(nm_g, thr_g01),
+            "产品线非兜底一致率": _agree(nm_g, thr_g01),
             "人工不匹配组数": len(mm_g),
             "现制不匹配召回": _agree(mm_b, thr_base),
-            "γ=0.1不匹配召回": _agree(mm_g, thr_g01),
-            "现制误升档数": up_b, "γ=0.1误升档数": up_g,
+            "产品线不匹配召回": _agree(mm_g, thr_g01),
+            "现制误升档数": up_b, "产品线误升档数": up_g,
         }
 
     # ---- 分层（判据先定死）✓✓ ----
@@ -295,55 +329,55 @@ def cmd_eval(args: argparse.Namespace) -> int:
 
     # ---- 判据判定（先定死）✓✓ ----
     checks = [
-        {"判据": "【层 A · 主判定】整体一致率（γ=0.1 冻结线）≥ 0.75",
-         "实测": bA["γ=0.1冻结线一致率"],
-         "通过": (bA["γ=0.1冻结线一致率"] or 0)
+        {"判据": "【层 A · 主判定】整体一致率（产品侧定稿线）≥ 0.75",
+         "实测": bA["产品线一致率"],
+         "通过": (bA["产品线一致率"] or 0)
                  >= CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
                  ["整体一致率_下限"],
          "硬判据": True},
-        {"判据": "【层 A · 主判定】排序相关系数 ρ（γ=0.1）≥ 0.70",
-         "实测": bA["γ=0.1rho"],
-         "通过": (bA["γ=0.1rho"] or 0)
+        {"判据": "【层 A · 主判定】排序相关系数 ρ（产品侧定稿线）≥ 0.70",
+         "实测": bA["产品线rho"],
+         "通过": (bA["产品线rho"] or 0)
                  >= CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
                  ["rho_下限"],
          "硬判据": True},
         {"判据": "【层 B】「不匹配」召回（人工=不匹配 ⇒ 产品=不匹配）≥ 0.70",
-         "实测": (bB["γ=0.1不匹配召回"]
+         "实测": (bB["产品线不匹配召回"]
                   if bB["人工不匹配组数"] else "不适用（该层没有人工判「不匹配」的组）"),
          "分母": bB["人工不匹配组数"],
          # ⚠️ 分母为 0 ⇒ **判据不适用**（不是失败！）⇒ 真正的守门人是 (B2) 误升档数=0 ✓✓
          "通过": (bB["人工不匹配组数"] == 0
-                  or (bB["γ=0.1不匹配召回"] or 0)
+                  or (bB["产品线不匹配召回"] or 0)
                   >= CRITERIA["分层"]["B:0.40≤C<0.60（新护栏 0.40 的「不匹配可达性」population）"]
                   ["不匹配召回_下限"]),
          "硬判据": True},
         {"判据": "【层 B】无误升档（人工判不匹配却被产品升档的组数）= 0",
-         "实测": bB["γ=0.1误升档数"],
-         "通过": (bB["γ=0.1误升档数"] or 0)
+         "实测": bB["产品线误升档数"],
+         "通过": (bB["产品线误升档数"] or 0)
                  <= CRITERIA["分层"]["B:0.40≤C<0.60（新护栏 0.40 的「不匹配可达性」population）"]
                  ["误升档数_上限"],
          "硬判据": True},
-        {"判据": "汇总整体一致率（γ=0.1 冻结线，矩阵口径 60 组）≥ 0.75（软判据）",
-         "实测": main_b["γ=0.1冻结线一致率"],
-         "通过": (main_b["γ=0.1冻结线一致率"] or 0) >= CRITERIA["整体一致率_下限"],
+        {"判据": "汇总整体一致率（产品侧定稿线，矩阵口径 60 组）≥ 0.75（软判据）",
+         "实测": main_b["产品线一致率"],
+         "通过": (main_b["产品线一致率"] or 0) >= CRITERIA["整体一致率_下限"],
          "硬判据": False},
         {"判据": "非兜底子集一致率（人工档≠不匹配）≥ 0.70",
-         "实测": main_b["γ=0.1非兜底一致率"],
-         "通过": (main_b["γ=0.1非兜底一致率"] or 0)
+         "实测": main_b["产品线非兜底一致率"],
+         "通过": (main_b["产品线非兜底一致率"] or 0)
                  >= CRITERIA["非兜底子集一致率_下限"],
          "硬判据": True},
         {"判据": "「不匹配」召回（全体口径）≥ 0.70",
-         "实测": (main_b["γ=0.1不匹配召回"]
+         "实测": (main_b["产品线不匹配召回"]
                   if main_b["人工不匹配组数"] else "不适用（没有人工判「不匹配」的组）"),
          "分母": main_b["人工不匹配组数"],
          "通过": (main_b["人工不匹配组数"] == 0
-                  or (main_b["γ=0.1不匹配召回"] or 0)
+                  or (main_b["产品线不匹配召回"] or 0)
                   >= CRITERIA["不匹配召回_下限"]),
          "硬判据": True},
-        {"判据": "相对优势：γ=0.1 非兜底一致率 ≥ 现制回校线",
-         "实测": ((main_b["γ=0.1非兜底一致率"] or 0)
+        {"判据": "相对优势：产品侧非兜底一致率 ≥ 现制回校线",
+         "实测": ((main_b["产品线非兜底一致率"] or 0)
                   - (main_b["现制非兜底一致率"] or 0)),
-         "通过": ((main_b["γ=0.1非兜底一致率"] or 0)
+         "通过": ((main_b["产品线非兜底一致率"] or 0)
                   >= (main_b["现制非兜底一致率"] or 0)),
          "硬判据": True},
         {"判据": "纯盲子集占比（seen_score=false）≥ 0.70",
@@ -361,7 +395,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
             if row.get("id") == "C3":
                 cv_oof = (row.get("折外一致率") or {}).get("mean")
     checks.append({
-        "判据": "同族段证据：K 折 CV 折外一致率（γ=0.1 严格线 C3）≥ 0.70",
+        "判据": "同族段证据：K 折 CV 折外一致率（产品侧严格线 C3）≥ 0.70",
         "实测": cv_oof,
         "通过": (cv_oof is not None and cv_oof >= CRITERIA["cv折外一致率_下限"]),
         "硬判据": True,
@@ -379,10 +413,11 @@ def cmd_eval(args: argparse.Namespace) -> int:
     elif layered_ok and hard_ok and not blind_ok:
         verdict = "证据不足（纯盲子集占比不够）⇒ 需补标"
     else:
-        verdict = "不通过 ⇒ γ=0.1 不采纳（降级为待复核），档位开关继续关"
+        verdict = "不通过 ⇒ 定稿格不采纳（降级为待复核），档位开关继续关"
 
     doc = {
-        "冻结件": os.path.basename(FREEZE_PATH),
+        "冻结件": os.path.basename(freeze_path),
+        "产品侧列": {"分": pcol_s, "档": pcol_b},
         "人工正本": os.path.basename(args.labels),
         "判据": CRITERIA,
         "分块结果": blocks,
@@ -394,7 +429,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
              "见过产品分": labels[n].get("seen_score"),
              "层": prod[n].get("层"),
              "现制分": prod[n]["现制分"], "现制档": prod[n]["现制档(回校线)"],
-             "γ=0.1分": prod[n]["γ=0.1分"], "γ=0.1档": prod[n]["γ=0.1档(冻结线)"],
+             "产品侧分": prod[n][pcol_s], "产品侧档": prod[n][pcol_b],
              "出分(覆盖度≥0.6)": prod[n]["出分(覆盖度≥0.6)"],
              "出分(覆盖度≥0.4)": prod[n].get("出分(覆盖度≥0.4)")}
             for n in names],
@@ -405,13 +440,13 @@ def cmd_eval(args: argparse.Namespace) -> int:
     for b in blocks:
         print(f"\n【{b['子集']}】组数 {b['组数']}")
         print(f"  现制回校线一致率 {b['现制回校线一致率']:.4f} · "
-              f"γ=0.1 冻结线一致率 {b['γ=0.1冻结线一致率']:.4f} · "
-              f"Δ {b['Δ(γ0.1−现制)']:+.4f}")
+              f"产品侧一致率 {b['产品线一致率']:.4f} · "
+              f"Δ {b['Δ(产品线−现制)']:+.4f}")
         print(f"  ρ：现制 {b['现制rho']} · γ=0.1 {b['γ=0.1rho']}")
         print(f"  非兜底子集（{b['非兜底子集组数']} 组）：现制 "
-              f"{b['现制非兜底一致率']} · γ=0.1 {b['γ=0.1非兜底一致率']}")
+              f"{b['现制非兜底一致率']} · 产品侧 {b['产品线非兜底一致率']}")
         print(f"  「不匹配」召回（{b['人工不匹配组数']} 组）：现制 "
-              f"{b['现制不匹配召回']} · γ=0.1 {b['γ=0.1不匹配召回']}")
+              f"{b['现制不匹配召回']} · 产品侧 {b['产品线不匹配召回']}")
         print(f"  误升档数：现制 {b['现制误升档数']} · γ=0.1 {b['γ=0.1误升档数']}")
     print("\n=== 判据判定（先定死）===")
     for c in checks:
