@@ -30,6 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.db.database import SessionLocal  # noqa: E402
+from app.core.band_lines import PAIRED_BAND_LINES  # noqa: E402
+from app.core.config import settings  # noqa: E402
 from app.core.security import get_password_hash  # noqa: E402
 from app.models.job import Job  # noqa: E402
 from app.models.snapshot import JobSnapshot  # noqa: E402
@@ -187,7 +189,11 @@ def main() -> int:
             llm=llm,
             index=index,
             alpha=0.0,
-            band_thresholds={"优秀": 80, "良好": 60, "一般": 40},
+            # ⚠️ **档位线必须与当前 γ 成对** ✓ ✓ —— 生产默认 γ 已是 `coverage_product`
+            #   （2026-12-15 签字）⇒ 拿现制线 80/60/40 去配它，就是
+            #   `app/core/band_lines.py` 守卫要拦的**半开** ⇒ 种子自己不能犯这个错 ✓ ✓
+            #   ⇒ 这里从登记表取**该 γ 的配对线** ✓ ✓（守卫判定：1e-6 逐位相等）。
+            band_thresholds=PAIRED_BAND_LINES[settings.SCALE_RECAL_VARIANT],
             band_enabled=True,
             stability_enabled=True,
         )
