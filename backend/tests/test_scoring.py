@@ -10,9 +10,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app.core.config import settings  # noqa: E402
 from app.services.scoring import (  # noqa: E402
     BASE_WEIGHT,
-    COVERAGE_FLOOR,
     E_MAX,
     E_MIN,
     MUST_WEIGHT_FLOOR,
@@ -389,7 +389,7 @@ class TestV20InversionIsFixed:
         """硬要求全丢 → 覆盖度不足 → 不出分。绝不能出现 V2.0 的 83.3%。"""
         results, weights, levels = self._scenario(n_nice=10)
         res = aggregate(results, weights, levels)
-        assert res.coverage < COVERAGE_FLOOR
+        assert res.coverage < settings.COVERAGE_FLOOR
         assert res.coverage_insufficient is True
         assert res.score is None          # 不出分，而不是给一个虚高的分数
 

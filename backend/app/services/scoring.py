@@ -8,11 +8,14 @@
 - must 地板用 k = 1.5M/O 一次精确求解，不用固定系数
 - 用户系数调整后必须重新施加一次地板
 - 门槛三态：只有「不通过」触发不可投
-- 覆盖度 < 0.60 不出分
+- 覆盖度低于护栏阈值不出分（阈值 = `app.core.config` 的 `settings.COVERAGE_FLOOR`，
+  默认 0.60；**唯一真源**，本模块不另立一份）
 """
 
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
+
+from app.core.config import settings
 
 # ---------------------------------------------------------------- 常量
 
@@ -46,7 +49,13 @@ FREQUENCY_STEP = 0.05        # 出现次数 F：1 + 0.05 * (n - 1)
 FREQUENCY_CAP = 1.10
 
 MUST_WEIGHT_FLOOR = 0.40      # must 权重地板
-COVERAGE_FLOOR = 0.60        # 覆盖度护栏
+
+# ⚠ **覆盖度护栏的唯一真源**在 `app.core.config` 的 `settings.COVERAGE_FLOOR`
+# （默认 0.60 = PRD §聚合与护栏第 2 条；`.env` / 环境变量可覆盖）。
+# 立项卡 E（2026-12-14）把这里原本**重复写死**的 0.60 删掉 ——
+# 重复常量会让「配置改成 0.40、聚合还按 0.60 走」的半截状态出现。
+# → `aggregate(coverage_floor=None)` = 跟配置走；显式传值 = 本次调用一次性覆盖
+#   （离线实验 / 单测用），0.0 = 不设护栏。
 
 # s 五档锚定表：贡献系数 = (s - 1) / 4
 SCORE_CONTRIBUTION = {5: 1.00, 4: 0.75, 3: 0.50, 2: 0.25, 1: 0.00}
@@ -319,7 +328,7 @@ def aggregate(
     results: List[JudgementResult],
     weights: List[float],
     levels: List[str],
-    coverage_floor: float = COVERAGE_FLOOR,
+    coverage_floor: Optional[float] = None,
     scale_recal_variant: Optional[str] = None,
 ) -> AggregateResult:
     """聚合：覆盖度 C 与加权分 S。
@@ -349,6 +358,10 @@ def aggregate(
     ② J 口径层（`s1_excl`：s=1 的项逐出 J，覆盖度与分子分母一起动）；
     ③ 贡献曲线 + 覆盖合成层（c(s) 查变体表；S_final = S×(γ+(1−γ)·C)）。
     未知旗名直接抛错（不静默）。
+
+    **覆盖度护栏**（`coverage_floor`）——
+    省略（None）= 跟配置走（`settings.COVERAGE_FLOOR`，默认 0.60）；
+    显式传值 = 本次调用一次性覆盖（离线实验 / 单测用），0.0 = 不设护栏。
     """
     spec = resolve_scale_recal(scale_recal_variant)
     if spec is not None and (
@@ -368,6 +381,10 @@ def aggregate(
             coverage_insufficient=True,
             must_weight_ratio=0.0,
         )
+
+    # 护栏阈值：**省略 = 跟配置走**（唯一真源 settings.COVERAGE_FLOOR）；
+    # 显式传值 = 本次调用一次性覆盖（离线实验 / 单测）。
+    floor = settings.COVERAGE_FLOOR if coverage_floor is None else coverage_floor
 
     judged_idx = [
         i for i, r in enumerate(results)
@@ -418,9 +435,9 @@ def aggregate(
                 continue
             acc += weights[i] * curve[s]
         raw_score = 100.0 * acc / judged_weight
-        # PRD §聚合与护栏第 2 条：覆盖度低于 0.60 时不出分数与分档，只给已判定项的矩阵。
+        # PRD §聚合与护栏第 2 条：覆盖度低于护栏阈值时不出分数与分档，只给已判定项的矩阵。
         # 分数仍然算出来（用于日志与内部核对），但不对外输出。
-        if coverage >= coverage_floor:
+        if coverage >= floor:
             if spec is not None and spec.get("gamma", 1.0) != 1.0:
                 # ③ 覆盖合成层：S_final = S × (γ + (1−γ)·C)
                 gamma = spec["gamma"]
@@ -431,7 +448,7 @@ def aggregate(
     return AggregateResult(
         score=score,
         coverage=coverage,
-        coverage_insufficient=coverage < coverage_floor,
+        coverage_insufficient=coverage < floor,
         gate_conclusion=gate_conclusion,
         gate_counts=gate_counts,
         must_weight_ratio=must_ratio(levels, weights),

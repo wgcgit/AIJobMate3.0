@@ -34,8 +34,6 @@ from app.services.model_judging import (
     judge_requirement_with_model,
 )
 from app.services.scoring import (
-    COVERAGE_FLOOR,
-    MUST_WEIGHT_FLOOR,
     STATE_SCORE_RANGE,
     JudgementResult,
     aggregate,
