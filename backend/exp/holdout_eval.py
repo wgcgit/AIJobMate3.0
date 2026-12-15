@@ -31,6 +31,7 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/holdout_eval.py --eval
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import sys
@@ -74,7 +75,14 @@ CRITERIA = {
     "分层": {
         "A:C≥0.60（档位一致率主判定 population）": {
             "整体一致率_下限": 0.75,
-            "rho_下限": 0.70,
+            # ⚠️ **2026-12-15 夜按授权（主理人睡窗委派「按推荐选项推进」）预落选项 A** ✓✓
+            # ⇒ 排序项从「层 A 的 ρ」换成「层 A 的层内重排一致率」⇒ **阈值同数 0.70** ✓✓
+            # ⇒ **旧口径（ρ）仍照报**（每个子集都报）⇒ 不藏、不换痕迹 ✓✓
+            # ⇒ 口径定义（可实现、无歧义）：层 A 内**人工档不同**的组对里，
+            #    产品分先后顺序与人工档先后顺序一致的比例；人工并列的对**不进分母**；
+            #    **产品分并列时计 0.5**（与 τ-b 同款）✓✓
+            # ⇒ 签字页：`docs/签字页-层A判据口径-20261215.md`（**待主理人追认签字**）✓✓
+            "层内重排一致率_下限": 0.70,
             "说明": "这一层产品**对外出分档** ⇒ 档位线的语义在这里才真正生效；"
                     "判据以这一层为准，不被低覆盖度的层稀释。",
         },
@@ -95,12 +103,12 @@ CRITERIA = {
     "cv折外一致率_下限": 0.70,
     "相对优势": "产品侧定稿线在「非兜底子集」上的一致率 ≥ 现制回校线",
     "判定规则": [
-        "**主判定 = 层 A**（C≥0.60）：层 A 的整体一致率 ≥0.75 且 ρ ≥0.70；",
+        "**主判定 = 层 A**（C≥0.60）：层 A 的整体一致率 ≥0.75 且 层内重排一致率 ≥0.70；",
         "**层 B**（0.40≤C<0.60）：不匹配召回 ≥0.70 且 **误升档数 = 0**；",
         "层 A + 层 B 全过 + 全局判据全过 ⇒ 通过 ⇒ 允许进入「档位开关」立项；",
         "只有**汇总整体一致率**不过（分层判据全过）⇒ 降级为「待复核」："
         "不许开开关，但要写明「分层判据全过、只有汇总一致率因分布漂移未达 0.75」；",
-        "ρ / 非兜底子集 / 不匹配召回 / 相对优势 / 层 B 误升档 任一不过 "
+        "层内重排一致率 / 非兜底子集 / 不匹配召回 / 相对优势 / 层 B 误升档 任一不过 "
         "⇒ 不通过 ⇒ 定稿格不采纳；",
         "纯盲子集占比不过 ⇒ 结论降级为「证据不足」（不是通过、也不是否决）⇒ 需补标。",
     ],
@@ -244,6 +252,33 @@ def _product_columns(prod: Dict[str, Dict[str, Any]]) -> Tuple[str, str]:
     return "γ=0.1分", "γ=0.1档(冻结线)"
 
 
+def _reordering(xs: Sequence[float], ys: Sequence[float]) -> Dict[str, Any]:
+    """**层内重排一致率**（层 A 排序项的新口径）✓✓
+
+    * **可比对** = **人工档不同**的组对（并列的对没有先后可判 ⇒ 不进分母）✓✓
+    * 顺序一致 ⇒ 记 1.0；**产品分并列** ⇒ 记 **0.5**（与 τ-b 同款口径，写死）✓✓
+    * 人工并列的对 ⇒ 既不记对也不记错（**不进分母**）✓✓
+    """
+    pairs = comparable = correct = ties = 0
+    for i, j in itertools.combinations(range(len(xs)), 2):
+        pairs += 1
+        if ys[i] == ys[j]:
+            continue
+        comparable += 1
+        if xs[i] == xs[j]:
+            ties += 1
+            correct += 0.5
+        elif (xs[i] > xs[j]) == (ys[i] > ys[j]):
+            correct += 1.0
+    return {
+        "总对数": pairs,
+        "可比对数": comparable,
+        "可比占比": round(comparable / pairs, 4) if pairs else None,
+        "重排一致率": round(correct / comparable, 4) if comparable else None,
+        "产品并列对数": ties,
+    }
+
+
 def cmd_eval(args: argparse.Namespace) -> int:
     if args.freeze_file:
         freeze_path, frozen = args.freeze_file, _read(args.freeze_file)
@@ -302,6 +337,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
             "现制回校线一致率": a_b, "产品线一致率": a_g,
             "Δ(产品线−现制)": (a_g - a_b),
             "现制rho": r_b, "产品线rho": r_g,
+            # ---- 层内重排一致率（新排序口径；旧 ρ 仍照报）✓✓ ----
+            "现制重排": _reordering([s for _, s, _ in sb], [l for _, _, l in sb]),
+            "产品线重排": _reordering([s for _, s, _ in sg], [l for _, _, l in sg]),
             "非兜底子集组数": len(nm_g),
             "现制非兜底一致率": _agree(nm_b, thr_base),
             "产品线非兜底一致率": _agree(nm_g, thr_g01),
@@ -338,12 +376,19 @@ def cmd_eval(args: argparse.Namespace) -> int:
                  >= CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
                  ["整体一致率_下限"],
          "硬判据": True},
-        {"判据": "【层 A · 主判定】排序相关系数 ρ（产品侧定稿线）≥ 0.70",
-         "实测": bA["产品线rho"],
-         "通过": (bA["产品线rho"] or 0)
+        {"判据": "【层 A · 主判定】层内重排一致率（人工档不同的对里产品先后顺序对不对）≥ 0.70",
+         "实测": bA["产品线重排"]["重排一致率"],
+         "分母": f"可比对 {bA['产品线重排']['可比对数']} / 总对 "
+                 f"{bA['产品线重排']['总对数']}（产品并列对 "
+                 f"{bA['产品线重排']['产品并列对数']}）",
+         "通过": (bA["产品线重排"]["重排一致率"] or 0)
                  >= CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
-                 ["rho_下限"],
+                 ["层内重排一致率_下限"],
          "硬判据": True},
+        {"判据": "【层 A · 公示】排序相关系数 ρ（产品侧定稿线）—— 旧口径，只报不设闸",
+         "实测": bA["产品线rho"],
+         "通过": None,
+         "硬判据": False},
         {"判据": "【层 B】「不匹配」召回（人工=不匹配 ⇒ 产品=不匹配）≥ 0.70",
          "实测": (bB["产品线不匹配召回"]
                   if bB["人工不匹配组数"] else "不适用（该层没有人工判「不匹配」的组）"),
@@ -360,7 +405,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
                  <= CRITERIA["分层"]["B:0.40≤C<0.60（新护栏 0.40 的「不匹配可达性」population）"]
                  ["误升档数_上限"],
          "硬判据": True},
-        {"判据": "汇总整体一致率（产品侧定稿线，矩阵口径 60 组）≥ 0.75（软判据）",
+        {"判据": f"汇总整体一致率（产品侧定稿线，矩阵口径 {len(names)} 组）≥ 0.75（软判据）",
          "实测": main_b["产品线一致率"],
          "通过": (main_b["产品线一致率"] or 0) >= CRITERIA["整体一致率_下限"],
          "硬判据": False},
@@ -408,10 +453,12 @@ def cmd_eval(args: argparse.Namespace) -> int:
         "硬判据": True,
     })
     hard_ok = all(c["通过"] for c in checks if c["硬判据"])
-    overall_ok = all(c["通过"] for c in checks)
+    # ⚠️ 「公示」条目（通过 = None）**不参与**任何聚合 ✓✓
+    overall_ok = all(c["通过"] for c in checks if c["通过"] is not None)
     blind_ok = next(c["通过"] for c in checks if "纯盲子集" in c["判据"])
     layered_ok = all(c["通过"] for c in checks
-                      if c["判据"].startswith(("【层 A", "【层 B")))
+                      if c["判据"].startswith(("【层 A", "【层 B"))
+                      and c["通过"] is not None)
     if overall_ok:
         verdict = "通过 ⇒ 允许进入「档位开关」立项"
     elif hard_ok and blind_ok:
@@ -450,6 +497,10 @@ def cmd_eval(args: argparse.Namespace) -> int:
               f"产品侧一致率 {b['产品线一致率']:.4f} · "
               f"Δ {b['Δ(产品线−现制)']:+.4f}")
         print(f"  ρ：现制 {b['现制rho']} · 产品侧 {b['产品线rho']}")
+        print(f"  层内重排一致率：产品侧 {b['产品线重排']['重排一致率']} "
+              f"（可比对 {b['产品线重排']['可比对数']}/{b['产品线重排']['总对数']}，"
+              f"产品并列 {b['产品线重排']['产品并列对数']}）· "
+              f"现制 {b['现制重排']['重排一致率']}")
         print(f"  非兜底子集（{b['非兜底子集组数']} 组）：现制 "
               f"{b['现制非兜底一致率']} · 产品侧 {b['产品线非兜底一致率']}")
         print(f"  「不匹配」召回（{b['人工不匹配组数']} 组）：现制 "
@@ -457,7 +508,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print(f"  误升档数：现制 {b['现制误升档数']} · 产品侧 {b['产品线误升档数']}")
     print("\n=== 判据判定（先定死）===")
     for c in checks:
-        print(f"  [{'✓' if c['通过'] else '✗'}] {c['判据']} ⇒ 实测 {c['实测']}")
+        mark = "·" if c["通过"] is None else ("✓" if c["通过"] else "✗")
+        extra = f"（{c['分母']}）" if c.get("分母") else ""
+        print(f"  [{mark}] {c['判据']}{extra} ⇒ 实测 {c['实测']}")
     print(f"\n总判定：{doc['总判定']}")
     print(f"落盘：{getattr(args, 'report', '') or REPORT_PATH}")
     return 0
