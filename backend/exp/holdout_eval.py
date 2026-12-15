@@ -51,11 +51,15 @@ from scale_recal_experiment import (  # noqa: E402
 
 LABELS_DIR = os.path.join(BACKEND, "exp", "labels")
 FREEZE_PATH = os.path.join(BACKEND, "exp", "holdout", "holdout60_product_scores.json")
-HUMAN_PATH = os.path.join(LABELS_DIR, "holdout60_human.json")
-REPORT_PATH = os.path.join(BACKEND, "exp", "holdout", "holdout60_eval.json")
+#: 🟢 **2026-12-15：留出集已扩到 81 组** ⇒ 默认件同步切过去 ✓✓（60 组那版留档不删）
+HUMAN_PATH = os.path.join(LABELS_DIR, "holdout81_human.json")
+REPORT_PATH = os.path.join(BACKEND, "exp", "holdout", "holdout81_eval.json")
 #: **定稿格**冻结件（2026-12-15 定稿后重冻）✓✓ —— 存在就优先用它 ✓✓
 FINAL_FREEZE_PATH = os.path.join(
     BACKEND, "exp", "holdout", "holdout60_product_scores_final.json")
+#: **81 组定稿格冻结件**（扩样并入后重冻；原 60 组逐位一致 ⇒ 零漂移）✓✓ —— 存在就优先用它 ✓✓
+FINAL_FREEZE_PATH_81 = os.path.join(
+    BACKEND, "exp", "holdout", "holdout81_product_scores_final.json")
 
 #: **判据先定死**（2026-12-14，随方案一起落盘；改判据须走主理人决策）✓✓
 #:
@@ -239,6 +243,8 @@ def _pick_freeze() -> Tuple[str, Dict[str, Any]]:
     ⚠️ 旧件（2026-12-14）冻结的是**四件臂 + γ=0.1 + 护栏 0.60** ⇒ 定稿后已过期 ✓ ✗
     ⇒ 人工盲标回来时**不许**拿旧件判当前产品 ✓ ✓。
     """
+    if os.path.exists(FINAL_FREEZE_PATH_81):
+        return FINAL_FREEZE_PATH_81, _read(FINAL_FREEZE_PATH_81)
     if os.path.exists(FINAL_FREEZE_PATH):
         return FINAL_FREEZE_PATH, _read(FINAL_FREEZE_PATH)
     return FREEZE_PATH, _read(FREEZE_PATH)
@@ -280,6 +286,14 @@ def _reordering(xs: Sequence[float], ys: Sequence[float]) -> Dict[str, Any]:
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
+    if not os.path.exists(args.labels):
+        raise SystemExit(
+            f"!! 人工正本不存在：{args.labels}\n"
+            f"   ⇒ 先合并两份标注提交："
+            f"PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe "
+            f"exp/merge_holdout_labels.py --a <A.md或.json> --b <B.md或.json> "
+            f"--expect 81\n"
+            f"   ⇒ 别拿旧件顶替（合并前评测会明确报缺，不会静默拿旧件）✓✓")
     if args.freeze_file:
         freeze_path, frozen = args.freeze_file, _read(args.freeze_file)
     else:
