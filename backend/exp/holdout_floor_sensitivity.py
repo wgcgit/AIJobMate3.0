@@ -148,7 +148,24 @@ def analyze(frozen: Dict[str, Any], labels: Dict[str, Any],
                        if n in lab_band and lab_band[n] != "不匹配"
                        and p_score.get(n) is not None]
 
+        # 全体口径的「不匹配召回」✓✓
+        all_nm = [n for n in names if n in lab_band and lab_band[n] == "不匹配"]
+        all_recall = (round(sum(1 for n in all_nm if p_band.get(n) == "不匹配")
+                             / len(all_nm), 4) if all_nm else None)
+        # 层 B 内：「人工=不匹配」与「人工≠不匹配」的覆盖度分布 ⇒
+        # **护栏线能不能把这两类分开**？⇒ 重叠 = 护栏解决不了 ⇒ 要动判定层 ✓✓
+        b_nm_cov = sorted(prod[n].get("定稿覆盖度") or 0 for n in b_human_nm)
+        b_ok_cov = sorted(prod[n].get("定稿覆盖度") or 0 for n in names
+                          if layers[n] == "B" and n in lab_band
+                          and lab_band[n] != "不匹配")
+        overlap = [c for c in b_nm_cov if any(c <= o for o in b_ok_cov)]
+
         out[f"{X:.2f}"] = {
+            "全体_不匹配召回": all_recall,
+            "层B_人工不匹配_覆盖度": b_nm_cov,
+            "层B_人工非不匹配_覆盖度": b_ok_cov,
+            "层B_覆盖度重叠数": len(overlap),
+            "层B_覆盖度重叠组": overlap,
             "护栏": X,
             "出分组数": sum(1 for n in names if p_band.get(n, "不匹配") != "不匹配"),
             "档位分布": {b: sum(1 for n in names if p_band.get(n) == b)
@@ -197,15 +214,28 @@ def main() -> int:
     print(f"护栏扫描（判据阈值一字未动 ⇒ 层A重排≥{crit['层A重排一致率_下限'] if '层A重排一致率_下限' in crit else 0.70}"
           f" · 层B召回≥0.70 · 层B误升档=0）✓✓")
     hdr = (f"{'护栏':>5} {'出分':>5} {'层A一致':>8} {'层A重排':>8} {'层Aρ':>7} "
-           f"{'层B召回':>8} {'层B误升':>8} {'汇总':>7} {'非兜底':>7}")
+           f"{'层B召回':>8} {'层B误升':>8} {'汇总':>7} {'非兜底':>7} {'全体召回':>8} {'过判据':>6}")
     print(hdr)
     print("-" * len(hdr))
+    def _npass(v: Dict[str, Any]) -> int:
+        """**过了几条硬判据**（口径与 `holdout_eval.CRITERIA` 一致）✓✓"""
+        n = 0
+        n += 1 if (v["层A_整体一致率"] or 0) >= 0.75 else 0
+        n += 1 if (v["层A_重排一致率"] or 0) >= 0.70 else 0
+        n += 1 if (v["层B_不匹配召回"] or 0) >= 0.70 else 0
+        n += 1 if v["层B_误升档数"] == 0 else 0
+        n += 1 if (v["汇总一致率"] or 0) >= 0.75 else 0
+        n += 1 if (v["非兜底子集一致率"] or 0) >= 0.70 else 0
+        n += 1 if (v["全体_不匹配召回"] or 0) >= 0.70 else 0
+        return n
+
     for k, v in res.items():
         print(f"{v['护栏']:>5.2f} {v['出分组数']:>5} "
               f"{str(v['层A_整体一致率']):>8} {str(v['层A_重排一致率']):>8} "
               f"{str(v['层A_ρ']):>7} {str(v['层B_不匹配召回']):>8} "
               f"{v['层B_误升档数']:>8} {str(v['汇总一致率']):>7} "
-              f"{str(v['非兜底子集一致率']):>7}")
+              f"{str(v['非兜底子集一致率']):>7} {str(v['全体_不匹配召回']):>8} "
+              f"{_npass(v):>4}/7")
 
     print("\n【参照】现制回校线侧（生产登记线判出的档位；现制护栏本来就是 0.60）")
     print(hdr)
@@ -215,7 +245,8 @@ def main() -> int:
               f"{str(v['层A_整体一致率']):>8} {str(v['层A_重排一致率']):>8} "
               f"{str(v['层A_ρ']):>7} {str(v['层B_不匹配召回']):>8} "
               f"{v['层B_误升档数']:>8} {str(v['汇总一致率']):>7} "
-              f"{str(v['非兜底子集一致率']):>7}")
+              f"{str(v['非兜底子集一致率']):>7} {str(v['全体_不匹配召回']):>8} "
+              f"{_npass(v):>4}/7")
 
     doc = {
         "说明": "留出集 · 覆盖度护栏线敏感性分析（**只读**；判据阈值一字未动）",
