@@ -73,6 +73,69 @@ class TestToolFile:
             "没挡住输入框 ⇒ 打字会被当成打档位 ⚠️"
 
 
+class TestSeenScoreHonesty:
+    """**`seen_score` 必须如实** ✓✓
+
+    ⚠️ 2026-12-15 深夜抓到：工具导出里 `seen_score` 是**写死的 false** ✓✗
+    ⇒ 标注员就算**真见过**产品分数/档位，也只能导出 false ⇒
+    评测判据「**纯盲子集占比 ≥ 0.70**」被**灌水** ⇒ 判据失真 ✓ ✗
+    ⇒ 现在：① 每组一个「见过产品侧」勾选；② **走查模式**把产品判定摆眼前 ⇒ 自动记 true ✓✓
+    """
+
+    def test_not_hardcoded_false(self, html):
+        assert "seen_score: false" not in html, \
+            "`seen_score` 又被写死成 false 了 ⇒ 见过产品侧也导不出 true ⚠️"
+
+    def test_has_seen_checkbox(self, html):
+        assert 'id="seen"' in html, "「见过产品侧」勾选框没了"
+        assert "seen_score: !!(" in html, "勾选没接到导出上 ⚠️"
+
+    def test_walk_mode_marks_seen(self, html):
+        """走查模式 ⇒ 当前组**自动记 seen**（产品判定就在眼前）✓✓"""
+        assert "s0.seen_score = true" in html, \
+            "走查模式没自动记「见过产品侧」⇒ 走查过的组会被算成纯盲 ⚠️"
+
+
+class TestHoldout81Tool:
+    """**81 组留出集标注工具** ✓✓ —— 与 50 组那轮同款 ✓✓"""
+
+    TOOL81 = os.path.join(ROOT, "exp", "label_tool", "holdout81.html")
+
+    def test_exists(self):
+        assert os.path.exists(self.TOOL81), f"81 组标注工具不见了：{self.TOOL81}"
+
+    def test_has_eightyone_groups(self):
+        html = open(self.TOOL81, encoding="utf-8").read()
+        man = json.load(open(os.path.join(ROOT, "exp", "samples",
+                                         "manifest_holdout81.json"), encoding="utf-8"))
+        for it in man["inputs"]:
+            assert it["name"] in html, f"工具里少了这组：{it['name']}"
+
+    def test_carries_no_product_data(self):
+        """**工具里不许有任何产品侧数据** ✓✓
+
+        ⚠️ 带了判定附录 ⇒ 标注员一看就破盲 ⇒ 看过就必须填 `seen_score=true`
+        ⇒ **纯盲子集清零** ⇒ 留出集白标 ✓ ✗
+        """
+        import re
+        html = open(self.TOOL81, encoding="utf-8").read()
+        for bad in ('"req_code"', "定稿分", "现制分"):
+            assert bad not in html, f"工具里混进了产品侧内容：{bad}"
+        # ⚠️ 「judgements」这个**键名**会在 JS 代码里出现（读它）⇒ 不算泄漏 ✓✓
+        # ⇒ 真要查的是：**每组的 judgements 是不是空** + 组里还有没有别的字段 ✓✓
+        m = re.search(r"const DATA = (\{.*?\});\n", html, re.S)
+        assert m, "工具里找不到 DATA ⇒ 坏了"
+        data = json.loads(m.group(1))
+        for g in data["groups"]:
+            assert not g.get("judgements"), f"这组带着产品判定：{g.get('name')}"
+            extra = set(g) - {"name", "jd", "resume", "judgements"}
+            assert not extra, f"这组多了产品侧字段：{extra}"
+
+    def test_blind_by_default(self):
+        html = open(self.TOOL81, encoding="utf-8").read()
+        assert 'id="review"' not in html, "81 组工具不该有走查模式（产品判定不该进来）"
+
+
 class TestGenerator:
     """生成器本身 ✓ ✓ —— 工具是从它出来的 ✓ ✓"""
 

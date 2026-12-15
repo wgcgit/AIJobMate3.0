@@ -110,6 +110,68 @@ def test_blank_rows_are_skipped_not_fatal(tmp_path):
     assert [r["name"] for r in rows] == ["留出_01", "留出_03"]
 
 
+# ------------------------------------------------- JSON 交付路径（**工具导出**那条）
+
+## 2026-12-15 深夜又抓到一个真 bug ✓ ✗
+##
+## 派发说明里**首推**的交付方式就是「HTML 工具导出 JSON」✓✓
+## ⇒ 而工具**永远导出全部 81 行**，没标的那几行 `band` 是**空字符串** ✓✓
+## ⇒ 合并脚本的 JSON 路径**没有**像表格路径那样「空档位 = 没填 ⇒ 跳过」✓✗
+## ⇒ 于��标注员**一交就被打回**，而且报的是：
+## 「!! 留出_02 的档位非法：''」⇒ **完全误导**（他标的是 留出_01 啊）✓ ✗
+## ⇒ 这条链路是**唯一**挡住「对外承诺数值」的闸门 ⇒ 闸门坏在这儿 = 形同虚设 ✓ ✗
+
+
+def _tool_export(bands, seen=None):
+    """**HTML 工具导出的形状** ✓✓ —— 全部组都在，没标的 `band` 是空串 ✓✓"""
+    import json as _json
+    rows = []
+    for i, name in enumerate(NAMES):
+        band = bands[i] if bands else ""
+        rows.append({
+            "name": name,
+            "band": band,
+            "level": {"优秀": 3, "良好": 2, "一般": 1, "不匹配": 0}.get(band),
+            "confidence": "high",
+            "seen_score": bool(seen and seen[i]),
+            "why": f"理由{i}",
+        })
+    return _json.dumps({"labels": rows, "未标注组数":
+                        sum(1 for r in rows if not r["band"])},
+                       ensure_ascii=False)
+
+
+def test_json_unlabelled_rows_are_skipped(tmp_path):
+    """**工具导出里没标的组 ⇒ 跳过**（不是报错）✓✓
+
+    ⚠️ 报错的话 ⇒ 标注员标完 81 组一交就被打回 ⇒ 闸门形同虚设 ✓ ✗
+    """
+    who, rows = M.load_submission(_write(
+        tmp_path, "A.json", _tool_export(["优秀", "", "一般"])))
+    assert [r["name"] for r in rows] == ["留出_01", "留出_03"]
+
+
+def test_json_all_unlabelled_is_rejected(tmp_path, capsys):
+    """一格档位都没填 ⇒ **停下**（并说清是「没标完就导出了」）✓✓"""
+    p = _write(tmp_path, "empty.json", _tool_export(["", "", ""]))
+    with pytest.raises(SystemExit) as e:
+        M.load_submission(p)
+    assert e.value.code == 2
+    err = capsys.readouterr().err
+    assert "一格档位都没填" in err
+
+
+def test_json_seen_score_is_kept(tmp_path):
+    """**`seen_score` 必须原样带进去** ✓✓
+
+    ⚠️ 评测判据里有「纯盲子集占比 ≥ 0.70」⇒ 这个字段灌水 = 判据失真 ✓ ✗
+    """
+    _, rows = M.load_submission(_write(
+        tmp_path, "A.json", _tool_export(["优秀", "良好", "一般"],
+                                          seen=[True, False, False])))
+    assert [r["seen_score"] for r in rows] == [True, False, False]
+
+
 # ---------------------------------------------------------------- 该挡住的要挡住
 
 def test_both_sections_filled_is_rejected(tmp_path, capsys):

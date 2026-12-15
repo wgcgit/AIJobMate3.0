@@ -94,6 +94,10 @@
       </select>
       <textarea id="why" rows="4" style="width:100%"
         placeholder="一句话理由（给这组档位找个理由）" oninput="mark()"></textarea>
+      <label class="hint" style="display:block;margin-top:8px">
+        <input type="checkbox" id="seen" onchange="mark()">
+        <b>这组我见过产品分数/档位/逐条判定</b>（如实勾 ⇒ 勾了的组退出「纯盲子集」）✓ ✓
+      </label>
       <div class="hint" style="margin-top:8px">
         标注<b>自动存本地</b>（localStorage）⇒ 关掉页面也不会丢 ✓
       </div>
@@ -133,7 +137,7 @@ function mark() {
     level: { "优秀": 3, "良好": 2, "一般": 1, "不匹配": 0 }[$("band").value] ?? null,
     confidence: $("conf").value,
     why: $("why").value,
-    seen_score: false,
+    seen_score: !!($("seen") && $("seen").checked),
   };
   localStorage.setItem(KEY, JSON.stringify(store));
   updateCount();
@@ -151,6 +155,7 @@ function go(i) {
   $("band").value = s.band || "";
   $("conf").value = s.confidence || "high";
   $("why").value = s.why || "";
+  if ($("seen")) $("seen").checked = !!s.seen_score;
   updateCount();
   render();
 }
@@ -197,6 +202,18 @@ function render() {
   const box0 = $("reviewBox");
   const on = !!($("review") && $("review").checked);
   if (box0) box0.style.display = on ? "" : "none";
+  if (on) {
+    // 走查模式把产品判定摆在眼前 ⇒ 这组天然「见过产品侧」⇒ 如实记上 ✓ ✓
+    // （否则导出的 seen_score 全是 false ⇒ 「纯盲子集占比」被灌水 ⇒ 判据失真 ✓ ✗）
+    const g0 = DATA.groups[cur];
+    const s0 = store[g0.name] || {};
+    if (!s0.seen_score) {
+      s0.seen_score = true;
+      store[g0.name] = s0;
+      localStorage.setItem(KEY, JSON.stringify(store));
+      if ($("seen")) $("seen").checked = true;
+    }
+  }
   if (!on) return;
   const g = DATA.groups[cur];
   const rows = (g.judgements || []);
@@ -232,13 +249,13 @@ function exportJson() {
       band: s.band || "",
       level: s.level ?? null,
       confidence: s.confidence || "high",
-      seen_score: false,
+      seen_score: !!(s.seen_score || s.seen),
       why: s.why || "",
     };
   });
   const missing = labels.filter((l) => !l.band).length;
   const out = {
-    说明: "留出集 81 组盲标（独立于产品）⇒ 与另一份提交合并算双人一致率。",
+    说明: "主理人侧的独立标注（U1）⇒ 与模型侧那份算双人一致率。",
     标注者: "留出集标注员",
     标注口径: {
       优秀: "核心要求几乎逐条被证明，且有可量化成果",
@@ -246,7 +263,7 @@ function exportJson() {
       一般: "只有部分要求被证明，核心栈有重叠但关键项缺失",
       不匹配: "核心栈基本不重叠",
     },
-    盲法说明: "标注时只看了 JD 全文与简历全文，没看过本产品的任何分数、覆盖度或逐条判定。",
+    盲法说明: "「见过产品侧」按每组如实勾选；勾 true 的组不计入「纯盲子集」。",
     未标注组数: missing,
     labels: labels,
   };

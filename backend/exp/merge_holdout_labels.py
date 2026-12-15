@@ -103,12 +103,29 @@ def _fail(msg: str, code: int = 2) -> None:
 
 
 def parse_json_submission(text: str) -> List[Dict[str, Any]]:
-    """JSON 交付（标注包 §2 的形状）✓✓"""
+    """JSON 交付（标注包 §2 的形状）✓✓
+
+    ⚠️ **空档位 = 没标** ⇒ 跳过（不是报错）✓✓
+    —— 这条对 **HTML 工具导出**尤其关键：工具**永远导出全部 81 行**，
+    没标的那几行 `band` 是空字符串 ⇒ 若当错误处理 ⇒ 标注员一交就被打回，
+    而报的错是「留出_02 的档位非法：''」⇒ **完全误导** ✓ ✗
+    ⇒ 真正「缺组」由 `--expect` 闸去抓（消息直说缺哪几组）✓✓
+    """
     data = json.loads(text)
     rows = data.get("labels")
     if not isinstance(rows, list):
         _fail("!! JSON 里没有 labels 数组 ⇒ 停下")
-    return rows
+    labelled = [r for r in rows if str(r.get("band") or "").strip()]
+    if not labelled:
+        left = data.get("未标注组数")
+        extra = f"（工具报「未标注组数：{left}」）" if left is not None else ""
+        _fail(f"!! 这份 JSON 里**一格档位都没填**{extra} ⇒ 是不是还没标完就导出了？"
+              "⇒ 请标完再导出 ⇒ 停下")
+    if len(labelled) < len(rows):
+        skipped = len(rows) - len(labelled)
+        print(f"⇒ 这份里有 {skipped} 组没标档位 ⇒ 已跳过"
+              f"（缺组由 --expect 闸去抓）✓✓")
+    return labelled
 
 
 def parse_markdown_submission(text: str) -> List[Dict[str, Any]]:
