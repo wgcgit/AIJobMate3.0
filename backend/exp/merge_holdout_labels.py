@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""**留出集盲标合并** —— 两份提交 ⇒ 正本 JSON（`exp/labels/holdout60_human.json`）✓✓
+"""**留出集盲标合并** —— 两份提交 ⇒ 正本 JSON（`exp/labels/holdout81_human.json`）✓✓
 
 ## 为什么要有这个脚本 ✓✓
 
-留出集 60 组的标注包（`docs/V3.2-留出集-标注包.md`）§2 已经规定好交付格式
+留出集 81 组的标注包（`docs/V3.2-留出集-标注包.md`）§2 已经规定好交付格式
 （**表格**或 **JSON**）✓✓ ⇒ 但**合并那一步没有工具**：
 `exp/merge_human_labels.py` 写死了 50 组那份（R1/R2 两个文件名 + 锚定集专属的裁决表）✓✗
 ⇒ ⇒ **盲标回来时，最后一公里要靠手工敲 JSON** ⇒ **容易转录错、也容易悄悄少几组** ✓ ✗
@@ -35,13 +35,13 @@
 cd backend
 # ① 两份都是 JSON
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py \
-  --a exp/labels/inbox/holdout60_A.json --b exp/labels/inbox/holdout60_B.json \
-  --adjudications exp/labels/inbox/holdout60_adjudications.json \
-  --out exp/labels/holdout60_human.json
+  --a exp/labels/inbox/holdout81_A.json --b exp/labels/inbox/holdout81_B.json \
+  --adjudications exp/labels/inbox/holdout81_adjudications.json \
+  --out exp/labels/holdout81_human.json
 
 # ② 交的是表格（标注包 §3 的模板）⇒ 直接喂 Markdown 也认
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py \
-  --a exp/labels/inbox/holdout60_A.md --out exp/labels/holdout60_human.json
+  --a exp/labels/inbox/holdout81_A.md --out exp/labels/holdout81_human.json
 
 # ③ 合并完 ⇒ 跑判据（阈值一个字没动过）
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/holdout_eval.py --eval
@@ -220,15 +220,15 @@ def merge(a_rows: List[Dict[str, Any]],
 
 def main() -> int:
     ap = argparse.ArgumentParser(
-        description="留出集盲标合并 ⇒ exp/labels/holdout60_human.json（正本）")
+        description="留出集盲标合并 ⇒ exp/labels/holdout81_human.json（正本）")
     ap.add_argument("--a", required=True, help="标注员 A 的提交（JSON 或表格）")
     ap.add_argument("--b", default="", help="标注员 B 的提交（可选）")
     ap.add_argument("--adjudications", default="",
                     help="主理人裁决表 JSON（{'组名': {'band': '良好', 'why': '证据句'}}）")
     ap.add_argument("--out", default=os.path.join(HERE, "labels",
-                                                  "holdout60_human.json"))
-    ap.add_argument("--expect", type=int, default=60,
-                    help="应有的组数（缺组 ⇒ 报错停下）")
+                                                  "holdout81_human.json"))
+    ap.add_argument("--expect", type=int, default=81,
+                    help="应有的组数（缺组 ⇒ 报错停下；当前标注包 = 81 组）")
     args = ap.parse_args()
 
     who_a, a_rows = load_submission(args.a)
@@ -248,6 +248,17 @@ def main() -> int:
     pending_names = set(info["待裁决"])
     missing = [f"留出_{i:02d}" for i in range(1, args.expect + 1)
                if f"留出_{i:02d}" not in got and f"留出_{i:02d}" not in pending_names]
+    # ⚠️ **多出来的组**（提交里有、但超出 --expect 的范围）⇒ 停下 ✓✓
+    # ⇒ 否则「只标了前 60 组」会**假装完整**地写出一份「81 组正本」⇒ 评估脚本照样能跑 ⇒ **静默半份** ⚠️
+    extra = sorted(n for n in got
+                   if n not in pending_names
+                   and not (n.startswith("留出_") and n[3:].isdigit()
+                            and 1 <= int(n[3:]) <= args.expect))
+    if extra:
+        print(f"[多组] 提交里有 {len(extra)} 组超出 --expect={args.expect} 的范围："
+              f"{', '.join(extra[:12])}" + (" …" if len(extra) > 12 else ""))
+        print("    ⇒ 说明 --expect 与这批标注包对不上 ⇒ 停下（别把半份当正本）")
+        return 2
     print(f"[读入] A={who_a}（{len(a_rows)} 行）"
           + (f" · B={who_b}（{len(b_rows)} 行）" if who_b else " · B=（无）"))
     print(f"[合并] {info['统计']}")
@@ -279,7 +290,8 @@ def main() -> int:
         json.dump(out_doc, f, ensure_ascii=False, indent=1)
     print(f"[写出] {out_path}（{len(merged)} 组）")
     print(f"[下一步] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe "
-          f"exp/holdout_eval.py --eval")
+          f"exp/holdout_eval.py --eval --labels {out_path} "
+          f"--freeze-file exp/holdout/holdout81_product_scores_final.json")
     return 0
 
 
