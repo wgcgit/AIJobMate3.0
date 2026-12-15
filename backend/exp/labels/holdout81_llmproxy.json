@@ -1,0 +1,655 @@
+{
+ "说明": "留出集人工盲标正本（81 组）：标注员 V3.2-留出集-标注结果-1 + V3.2-留出集-标注结果-2 + 主理人裁决",
+ "标注者": "V3.2-留出集-标注结果-1 + V3.2-留出集-标注结果-2",
+ "合并规则": "共识取 A 的理由 + 较高把握 + seen_score 取或；相邻档分歧走主理人裁决；不相邻档直接停下",
+ "labels": [
+  {
+   "name": "留出_01",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6 年 Java 后端经验，订单链路、Spring Boot、MySQL 分库分表、Redis 分布式锁均有直接实践，且有日订单量与 P99 优化结果。"
+  },
+  {
+   "name": "留出_02",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】Java/Spring Boot 订单系统 + MySQL 慢查询治理（1.2万→30）+ Redis 分布式锁/秒杀超卖解决，核心栈逐条命中、硬门槛（6年/本科）全过且有量化结果；Kafka 属加分项。A 的「数据库治理细节缺证」与简历事实不符。"
+  },
+  {
+   "name": "留出_03",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "7 年交易后端经验，覆盖 Java/Spring、MySQL 分库分表、Redis、Kafka、高并发及 JVM 调优，结果指标充分。"
+  },
+  {
+   "name": "留出_04",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "经历集中于 SQL/Python 数据分析与 A/B 实验，没有 Java 服务端开发及交易系统后端经验。"
+  },
+  {
+   "name": "留出_05",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "主要经历为测试开发与自动化测试，缺少 Java 后端架构、订单系统开发及数据库治理的核心证据。"
+  },
+  {
+   "name": "留出_06",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "8 年 Java 后端与基础架构经验，具备 Spring Cloud、MySQL、Redis、分布式锁、高并发及稳定性建设实践。"
+  },
+  {
+   "name": "留出_07",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "职业经历为 B 端产品经理，缺少 Java 后端研发及交易系统技术栈。"
+  },
+  {
+   "name": "留出_08",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "职业经历为用户运营，和交易系统后端研发岗位族不符。"
+  },
+  {
+   "name": "留出_09",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "有 Java/Spring Boot、MySQL、Redis 服务端开发经历，但工作重点是对账报表，缺少订单核心链路与高并发治理证据。"
+  },
+  {
+   "name": "留出_10",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】Java/Spring、MySQL 分库分表（12亿→64表）、Redis 分布式锁、Kafka、千万级请求与量化优化均命中；但任职要求里「必须熟练掌握 Java、**JVM 调优**与 Spring 生态」中的 JVM 调优缺证 ⇒ 核心栈缺一项 ⇒ 至多良好（K8s/CI-CD/容量规划是加分项，不扣）。"
+  },
+  {
+   "name": "留出_11",
+   "band": "良好",
+   "level": 2,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "6 年 Java 订单后端经验，MySQL 分库分表及 Redis 分布式锁有实绩，但高并发规模、JVM 调优和 Kafka 证据不足。"
+  },
+  {
+   "name": "留出_12",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为数据分析方向，缺少 Java 服务端研发、JVM 与交易系统设计经验。"
+  },
+  {
+   "name": "留出_13",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6 年 Java/Spring 后端经验，订单系统性能优化、MySQL、Redis、Kafka 和大促容量规划均有直接证据，但 JVM 调优未体现。"
+  },
+  {
+   "name": "留出_14",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 UI 设计方向，与核心交易系统后端研发岗位不匹配。"
+  },
+  {
+   "name": "留出_15",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备 Java/Spring、MySQL、Redis 和 5 年后端经历，也涉及对账清算，但高并发订单系统、分库分表及 Kafka 能力缺证。"
+  },
+  {
+   "name": "留出_16",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "有 Java/Spring 服务接口开发和 4 年经验，但主要偏接口测试与 CI，缺少高并发系统设计、分库分表及消息队列实践。"
+  },
+  {
+   "name": "留出_17",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历核心经历为 Java 交易后端，未体现增长数据分析、Python 建模或 A/B 实验能力。"
+  },
+  {
+   "name": "留出_18",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "测试开发背景虽有 SQL 与质量看板，但缺少增长分析岗位要求的指标分析、Python 数据处理及 A/B 实验经验。"
+  },
+  {
+   "name": "留出_19",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为后端基础架构研发，未体现增长数据分析、统计实验与用户增长分析经历。"
+  },
+  {
+   "name": "留出_20",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 UI 设计方向，缺少 SQL/Python 数据分析及 A/B 实验能力。"
+  },
+  {
+   "name": "留出_21",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有产品指标体系、SQL 自助分析及转化优化经验，但数据分析并非主职，且缺少 Python、统计分析和 A/B 实验证据。"
+  },
+  {
+   "name": "留出_22",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】市场营销投放岗简历：SQL/Python、统计学、A/B 实验设计、数据分析年限全部缺证 ⇒ 岗位族与门槛均不满足 ⇒ 不匹配。"
+  },
+  {
+   "name": "留出_23",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 UI 设计方向，缺少增长数据分析岗位的核心技能与经历。"
+  },
+  {
+   "name": "留出_24",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为前端开发，缺少数据分析、Python 数据处理及实验设计经验。"
+  },
+  {
+   "name": "留出_25",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 Java 后端开发，未体现 JavaScript/TypeScript、React/Vue 或前端工程化经验。"
+  },
+  {
+   "name": "留出_26",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "工作经历和技能均为 Java 后端方向，缺少 Web 前端开发及组件工程化证据。"
+  },
+  {
+   "name": "留出_27",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6 年经历集中于 Java 后端交易系统，未体现前端框架、构建工具或浏览器性能优化能力。"
+  },
+  {
+   "name": "留出_28",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "8 年基础架构后端经验与 Web 前端岗位族不符，缺少 JavaScript/TypeScript 和 React/Vue 实践。"
+  },
+  {
+   "name": "留出_29",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 Java 后端及数据接口方向，未体现前端开发核心技术栈。"
+  },
+  {
+   "name": "留出_30",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历偏 Java 后端接口与测试自动化，缺少 Web 前端框架和工程化经验。"
+  },
+  {
+   "name": "留出_31",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历是资深交易后端研发，虽有性能与稳定性成果，但没有测试方案、自动化框架或质量保障经历。"
+  },
+  {
+   "name": "留出_32",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有 CI/CD 流水线并覆盖自动化测试，也具备压测与后端经验，但主线仍是后端研发，缺少 pytest/Selenium 等测试开发实操。"
+  },
+  {
+   "name": "留出_33",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为数据分析师，缺少自动化测试框架、测试用例开发及 CI 测试实践。"
+  },
+  {
+   "name": "留出_34",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为前端工程师，核心工作是前端架构与性能优化，未体现测试开发岗位所需的自动化测试经历。"
+  },
+  {
+   "name": "留出_35",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】任职要求首条「2 年以上测试相关经验」明显不满足；自动化测试框架、pytest/Selenium/JMeter、CI/CD 核心项全缺，简历无测试职责 ⇒ 岗位族对不上 ⇒ 不匹配。"
+  },
+  {
+   "name": "留出_36",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】与 35 同口径：后端基础架构简历，零测试经验、零自动化框架/CI-CD/测试工具；仅压测、SQL 属加分项 ⇒ 硬门槛（测试年限）不满足 ⇒ 不匹配。"
+  },
+  {
+   "name": "留出_37",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 UI 设计师，与测试开发岗位的自动化编码和质量保障职责不匹配。"
+  },
+  {
+   "name": "留出_38",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 Java 后端工程师，未体现 Figma/Sketch、界面设计、设计系统或 UI/UX 项目经验。"
+  },
+  {
+   "name": "留出_39",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历核心经历为后端研发，未体现 B 端产品需求调研、PRD、用户研究及 SaaS 产品负责经验。"
+  },
+  {
+   "name": "留出_40",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为后端工程师，虽参与需求评审和技术改进，但缺少独立产品规划、PRD 与用户研究经历。"
+  },
+  {
+   "name": "留出_41",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历以接口开发和自动化测试为主，不具备 B 端产品经理的核心工作经历。"
+  },
+  {
+   "name": "留出_42",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 1 年前端开发，未体现 3 年以上 B 端产品经验及产品方案设计能力。"
+  },
+  {
+   "name": "留出_43",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为后端研发，缺少用户分层、活动策划、内容社群运营及增长运营经验。"
+  },
+  {
+   "name": "留出_44",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为交易后端开发，和用户运营岗位核心职责及经验要求不符。"
+  },
+  {
+   "name": "留出_45",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有用户增长指标、分层分析及策略推动成果，但主要是数据分析岗位，缺少独立活动策划、内容与社群运营经历。"
+  },
+  {
+   "name": "留出_46",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为高级后端工程师，缺少用户画像运营、活动执行及内容社群运营经验。"
+  },
+  {
+   "name": "留出_47",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历以 Java 后端系统研发为主，未体现用户运营岗位要求的分群、活动和社群运营能力。"
+  },
+  {
+   "name": "留出_48",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 UI 设计师，虽有营销活动页设计经验，但缺少用户运营、增长承接及活动运营复盘经历。"
+  },
+  {
+   "name": "留出_49",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 HRBP/招聘与绩效管理方向，与用户增长、内容及活动运营岗位不匹配。"
+  },
+  {
+   "name": "留出_50",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 UI 设计师，缺少用户分层运营、增长活动执行及内容社群运营经验。"
+  },
+  {
+   "name": "留出_51",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为前端开发工程师，缺少用户运营与活动增长相关经历。"
+  },
+  {
+   "name": "留出_52",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为后端研发，虽有业务指标和性能数据，但无 SEM/SEO、信息流投放及品牌营销经验。"
+  },
+  {
+   "name": "留出_53",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 Java 后端工程师，缺少营销策略、广告投放、关键词运营及 ROI 预算管理经历。"
+  },
+  {
+   "name": "留出_54",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为前端工程师，未体现 SEM/SEO、信息流投放或品牌活动策划经验。"
+  },
+  {
+   "name": "留出_55",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为初级前端开发，和市场营销投放岗位族及 3 年经验要求均不匹配。"
+  },
+  {
+   "name": "留出_56",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为数据分析师，未体现招聘交付、绩效管理、员工关系或 HR 组织发展经验。"
+  },
+  {
+   "name": "留出_57",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为高级后端研发，缺少 HR 规划、招聘、绩效及员工关系工作经历。"
+  },
+  {
+   "name": "留出_58",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 UI 设计方向，未体现 HRBP 核心职责及相关从业经验。"
+  },
+  {
+   "name": "留出_59",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为 Java 后端/数据接口方向，缺少招聘、绩效、员工关系和人才发展经验。"
+  },
+  {
+   "name": "留出_60",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历为后端接口与测试方向，未体现 HRBP 所需的人力资源专业经历。"
+  },
+  {
+   "name": "留出_61",
+   "band": "良好",
+   "level": 2,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "6 年 Java 交易后端经验，订单链路、Spring、MySQL 分库分表及 Redis 锁均有实绩，但支付账务、幂等和对账设计证据不足。"
+  },
+  {
+   "name": "留出_62",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备高并发订单与支付网关经验，覆盖 Java/Spring、MySQL 分库分表、Redis 分布式锁、Kafka 及千万级请求指标。"
+  },
+  {
+   "name": "留出_63",
+   "band": "良好",
+   "level": 2,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "6 年 Java 订单后端经验，核心技术栈及数据库治理符合要求，但支付核心链路、账务一致性和对账经验未体现。"
+  },
+  {
+   "name": "留出_64",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "7 年高并发后端经验，具备支付网关与日处理流水 200 万笔经历，并覆盖 Java、MySQL 分库分表、Redis、Kafka 和 JVM 调优。"
+  },
+  {
+   "name": "留出_65",
+   "band": "良好",
+   "level": 2,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "6 年 Java/Spring 后端经验，MySQL、Redis、Kafka 和大促容量规划均有证据，但支付账务与对账场景未体现。"
+  },
+  {
+   "name": "留出_66",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】支付公司 8 年后端，Java/Spring Cloud、MySQL 模型与索引、Redis 分布式锁、高并发压测、Kafka 命中且有量化结果；但职责第 2 条「账务一致性与对账链路稳定性」缺证（未提对账/幂等）⇒ 少量核心项缺证 ⇒ 良好，非优秀。"
+  },
+  {
+   "name": "留出_67",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】对账清算接口开发（Java/Spring Boot/Redis/Hive+SQL）对账场景命中，但 MySQL 分库分表、分布式锁/幂等、高并发秒杀全缺，且是「负责开发」非「主导设计」⇒ 核心栈多项缺证 ⇒ 一般，非良好。"
+  },
+  {
+   "name": "留出_68",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6 年 Java 后端经验，订单接口、Spring Boot、MySQL 分库分表及 Redis 缓存均有直接实践，超过 2 年门槛且有量化成果。"
+  },
+  {
+   "name": "留出_69",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "多年后端经验，支撑千万级请求并具备 Java/Spring、MySQL 分库分表、Redis、Kafka 和支付网关实践，核心能力充分。"
+  },
+  {
+   "name": "留出_70",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6 年 Java/Spring 后端经验，订单系统接口、MySQL 分库分表和 Redis 缓存均有明确成果，岗位核心要求直接匹配。"
+  },
+  {
+   "name": "留出_71",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "7 年 Java/Spring 高并发后端经验，具备 MySQL 分库分表、Redis、Kafka、JVM 调优及稳定性建设成果。"
+  },
+  {
+   "name": "留出_72",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6 年 Java/Spring 后端经验，订单系统架构、性能优化、MySQL 索引与 Redis 缓存均有直接证据。"
+  },
+  {
+   "name": "留出_73",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "8 年 Java/Spring 后端与基础架构经验，覆盖服务架构、MySQL、Redis、高并发及稳定性建设，满足岗位要求。"
+  },
+  {
+   "name": "留出_74",
+   "band": "良好",
+   "level": 2,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "5 年 Java/Spring 服务端经验，熟悉 MySQL、Redis 并负责接口开发，但经历偏对账报表，内容平台服务治理与性能优化证据较弱。"
+  },
+  {
+   "name": "留出_75",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有 SQL、MySQL 数据建模及报表开发经历，但缺少 Hive/Spark、数仓分层、维度建模和数据质量/血缘管理证据。"
+  },
+  {
+   "name": "留出_76",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "5 年数据分析经验，具备 SQL、Python、Hive 和批量数据处理相关基础，但没有数仓分层建模、调度及数据质量建设的直接成果。"
+  },
+  {
+   "name": "留出_77",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "具备 SQL、Python、Hive、数据清洗及指标分析经验，但主要是数据分析工作，数仓模型设计、离线调度和数据血缘证据不足。"
+  },
+  {
+   "name": "留出_78",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "6 年 Java 后端经验并使用 SQL/MySQL 建模和报表查询，但缺少 Hive/Spark、数仓分层及离线数据开发实践。"
+  },
+  {
+   "name": "留出_79",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "后端基础架构经验较强且有 SQL 数据建模，但未体现 Hive/Spark、数仓分层、批处理调度或数据质量管理。"
+  },
+  {
+   "name": "留出_80",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】用户运营主管：数仓分层模型、离线调度、数据质量、Hive/Spark、维度建模全缺；「3 年以上数仓或数据开发相关经验」不满足，仅有埋点与 SQL 分析口径 ⇒ 不匹配。"
+  },
+  {
+   "name": "留出_81",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有供应链 SaaS 产品、客户调研与交付协作经验，但缺少供应商开发、采购寻源、订单交付和库存采购实操。"
+  }
+ ]
+}
