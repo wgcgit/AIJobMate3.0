@@ -32,8 +32,14 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/ab_binding_criteria.py \
   --holdout-on  "<绝对路径>/on_holdout/aijm_caliber_reqs.json" \
   --anchor-off  "<绝对路径>/off_anchor/aijm_caliber_reqs.json" \
   --anchor-on   "<绝对路径>/on_anchor/aijm_caliber_reqs.json" \
+  --arm-label x1 --binding-flag "a1+a2r+t+q+a5+a6+x1" \
   --out exp/holdout/ab_binding_criteria.json
 ```
+
+⚠️ **`--arm-label` / `--binding-flag` 是必填的纪律项** ✓✓ ——
+历史产物把「开臂」那个键**一律写死成「x1」** ⇒ `..._x2.json` / `..._x3.json` 光看文件分不出是哪条臂 ⚠️
+⇒ 现在产物**自报是哪条臂 + 哪面旗** ⇒ 不会再有同样的缺口 ✓✓
+（老产物不事后回填 ⇒ 用 `exp/holdout/ab_binding_criteria_manifest.json` 这份旁注查 ✓✓）
 """
 
 from __future__ import annotations
@@ -53,6 +59,12 @@ import holdout_eval as H  # noqa: E402
 from scale_recal_experiment import load_group_rows, recompute  # noqa: E402
 
 BAND_LEVEL = {"优秀": 3, "良好": 2, "一般": 1, "不匹配": 0}
+
+#: **开臂的键名**（产物里「基线」旁边那个键）✓✓
+#: ⚠️ 历史产物一律写死成「x1」⇒ **三件产物光看文件分不出 x1/x2/x3** ⇒
+#: ⚠️ 现在由 `--arm-label` 传入 ⇒ **新产物自报是哪条臂** ✓✓
+#: （老产物用 `exp/holdout/ab_binding_criteria_manifest.json` 这份旁注查）
+_ARM = {"key": "x1"}
 
 #: **定稿格**（判定层六件 · γ=0 · 现制贡献曲线）✓✓ —— 与 `ab_binding_compare.py` 同款
 FINAL_SPEC = {
@@ -215,7 +227,7 @@ def fixed_population(off: Dict[str, Any], on: Dict[str, Any],
     for lay in ("A", "B", "C"):
         names = [n for n in off if off[n]["层"] == lay and _lb(n, labels) is not None]
         rec: Dict[str, Any] = {"组数": len(names)}
-        for tag, sc in (("基线", off), ("x1", on)):
+        for tag, sc in (("基线", off), (_ARM["key"], on)):
             cnt = {"一致": 0, "假升": 0, "假杀": 0,
                    "误升档": 0, "人工不匹配": 0, "不匹配召回": 0}
             for n in names:
@@ -294,7 +306,16 @@ def main() -> int:
     ap.add_argument("--holdout-labels", default="exp/labels/holdout81_blind.json")
     ap.add_argument("--anchor-labels", default="exp/labels/anchor50_human.json")
     ap.add_argument("--out", default="exp/holdout/ab_binding_criteria.json")
+    ap.add_argument("--arm-label", default="x1",
+                    help="产物里『开臂』那个键的名字（默认 x1）⇒ "
+                         "**产物必须自报是哪条臂**，否则读者会误读")
+    ap.add_argument("--binding-flag", default="",
+                    help="开臂用的 `JUDGE_SEMANTIC_BINDING` 旗字符串 ⇒ 写进产物的「口径」块")
     args = ap.parse_args()
+
+    #: 开臂的键名（默认沿用历史字面「x1」；**新跑请显式传 --arm-label x2/x3**）✓✓
+    arm = str(args.arm_label).strip() or "x1"
+    _ARM["key"] = arm
 
     hold_lab = H.load_labels(_abs(args.holdout_labels))
     anc_lab = H.load_labels(_abs(args.anchor_labels))
@@ -332,7 +353,7 @@ def main() -> int:
     def _mk(idx: str, name: str, sample: str, must: str, why: str,
             base: Any, new: Any, passed: Optional[bool], note: str = "") -> None:
         checks.append({"#": idx, "口径": name, "样本": sample, "必须满足": must,
-                       "为什么": why, "基线": base, "x1开": new,
+                       "为什么": why, "基线": base, f"{_ARM['key']}开": new,
                        "通过": passed, "说明": note})
 
     # ① 全体假升（留出集）不增（≤26）
@@ -360,7 +381,7 @@ def main() -> int:
         "「不匹配」档可达性 ⇒ 层 B 的命门",
         b_off, b_on, b_on <= b_off,
         f"臂内层：{b_off} → {b_on}；固定 population（基线层 B）："
-        f"{bf['基线']['误升档']} → {bf['x1']['误升档']}；"
+        f"{bf['基线']['误升档']} → {bf[_ARM['key']]['误升档']}；"
         f"**全体误升档组集合：基线 {len(base_fp)} → x1 {len(on_fp)}；"
         f"新增 {new_fp or '无'}；新变假杀 {fixed_fp or '无'}**；"
         f"层迁移 {len(h_mig)} 组（{[m['组'] for m in h_mig]}）")
@@ -433,7 +454,7 @@ def main() -> int:
         f"臂内层：{hm_off['分层']['B']['不匹配召回']}/{hm_off['分层']['B']['人工不匹配']}"
         f" → {hm_on['分层']['B']['不匹配召回']}/{hm_on['分层']['B']['人工不匹配']}；"
         f"固定 population：{rb['基线']['不匹配召回']}/{rb['基线']['人工不匹配']}"
-        f" → {rb['x1']['不匹配召回']}/{rb['x1']['人工不匹配']}")
+        f" → {rb[_ARM['key']]['不匹配召回']}/{rb[_ARM['key']]['人工不匹配']}")
 
     npass = sum(1 for c in checks if c["通过"] is True)
     nfail = sum(1 for c in checks if c["通过"] is False)
@@ -451,14 +472,20 @@ def main() -> int:
                 "臂内层": "各臂按自己的覆盖度划层（= holdout_eval 判据口径）",
                 "固定population": "锁死基线臂的层划分 ⇒ 同一批组前后比（查『有没有新增错误』）",
             },
+            # ---- 溯源（2026-12-17 补）✓✓ ----
+            # ⚠️ 历史产物把「开臂」那个键一律写死成「x1」⇒ 光看文件分不出是哪条臂
+            # ⇒ 现在这两项自报 ⇒ **新产物不再有误读风险** ✓✓
+            "开臂标签": arm,
+            "开臂绑定旗": args.binding_flag or "(未记录 —— 用 --binding-flag 补)",
+            "臂键命名": f"产物内「基线」旁边的键 = {arm!r}；裁决行里的 {arm + '开'!r} = 开臂后的读数",
         },
         "裁决": checks,
         "汇总": {"通过": npass, "不过": nfail, "没测到": nna, "总条数": len(checks)},
-        "留出集": {"基线": hm_off, "x1": hm_on, "固定population": h_fixed,
+        "留出集": {"基线": hm_off, arm: hm_on, "固定population": h_fixed,
                    "层迁移": h_mig, "翻转": h_flips},
-        "锚定集": {"基线": am_off, "x1": am_on, "固定population": a_fixed,
+        "锚定集": {"基线": am_off, arm: am_on, "固定population": a_fixed,
                    "层迁移": a_mig, "翻转": a_flips,
-                   "矩阵一致率_线精度": {"基线": anc_off_lines, "x1": anc_on_lines}},
+                   "矩阵一致率_线精度": {"基线": anc_off_lines, arm: anc_on_lines}},
     }
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -469,7 +496,7 @@ def main() -> int:
     for c in checks:
         mark = "✓" if c["通过"] else ("✗" if c["通过"] is False else "·")
         print(f"  [{mark}] {c['#']}. {c['口径']}")
-        print(f"      基线 {c['基线']} → x1 {c['x1开']}   （必须：{c['必须满足']}）")
+        print(f"      基线 {c['基线']} → {arm} {c[arm + '开']}   （必须：{c['必须满足']}）")
         if c["说明"]:
             print(f"      {c['说明']}")
     print(f"\n汇总：通过 {npass} · 不过 {nfail} · 没测到 {nna} / 共 {len(checks)} 条")

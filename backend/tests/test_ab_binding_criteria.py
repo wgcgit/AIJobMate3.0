@@ -87,3 +87,47 @@ def test_no_hardcoded_absolute_paths() -> None:
     src = (BACKEND / "exp" / "ab_binding_criteria.py").read_text(encoding="utf-8")
     hits = re.findall(r"[A-Za-z]:[\\/]", src)
     assert not hits, f"脚本里有绝对盘符：{hits}"
+
+
+def test_arm_label_and_binding_flag_are_recorded() -> None:
+    """**产物必须自报是哪条臂 + 哪面旗** ✓✓
+
+    ⚠️ 历史产物把「开臂」那个键**一律写死成「x1」** ⇒
+    `..._x2.json` / `..._x3.json` 光看文件分不出是哪条臂（且 x2/x3 汇总数字完全一样）
+    ⇒ ⇒ 这条守卫防止同类缺口再犯 ✓✓
+    """
+    src = (BACKEND / "exp" / "ab_binding_criteria.py").read_text(encoding="utf-8")
+    assert '--arm-label' in src, "脚本没有 --arm-label ⇒ 产物无法自报是哪条臂"
+    assert '--binding-flag' in src, "脚本没有 --binding-flag ⇒ 产物无法自报是哪面旗"
+    assert '开臂标签' in src and '开臂绑定旗' in src, "口径块没有记溯源字段"
+    # 臂键不得再写死
+    assert '("基线", off), ("x1", on)' not in src, "臂键又写死成 x1 了 ⇒ 换个臂就会串"
+
+
+def test_manifest_covers_all_six_artifacts() -> None:
+    """**溯源旁注必须盖住六件产物** ✓✓ —— 少一件就还有一件会被人误读"""
+    manifest_path = BACKEND / "exp" / "holdout" / "ab_binding_criteria_manifest.json"
+    assert manifest_path.exists(), "溯源旁注不在 ⇒ 六件产物分不出臂"
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    listed = {e["文件"] for e in data["文件"]}
+    expected = {
+        "exp/holdout/ab_binding_criteria.json",
+        "exp/holdout/ab_binding_criteria_x2.json",
+        "exp/holdout/ab_binding_criteria_x3.json",
+        "exp/holdout/ab_binding_criteria_dw40_x1.json",
+        "exp/holdout/ab_binding_criteria_dw40_x2.json",
+        "exp/holdout/ab_binding_criteria_dw40_x3.json",
+    }
+    assert listed == expected, f"旁注盖不全：缺 {expected - listed} · 多 {listed - expected}"
+    for e in data["文件"]:
+        assert e["臂标签"] in ("x1", "x2", "x3"), f"臂标签不对：{e}"
+        assert e["绑定旗"].endswith(e["臂标签"]), f"旗与臂不匹配：{e}"
+        assert (BACKEND / e["文件"]).exists(), f"旁注指向的文件不在：{e['文件']}"
+
+
+def test_manifest_has_no_absolute_paths() -> None:
+    """**旁注里不许写死本机绝对路径** ✓✓"""
+    manifest_path = BACKEND / "exp" / "holdout" / "ab_binding_criteria_manifest.json"
+    text = manifest_path.read_text(encoding="utf-8")
+    hits = re.findall(r"[A-Za-z]:[\\/]", text)
+    assert not hits, f"旁注里有绝对盘符：{hits}"
