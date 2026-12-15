@@ -2,18 +2,19 @@
 """留出集盲标包生成器 —— 产出两份文件 ✓✓
 
 1. `docs/V3.2-留出集-标注包.md`（**给标注员**）
-   每组：JD **逐条要求表**（编号 / 原文 / 级别 / 权重 / 硬性门槛标记）
-        + JD 全文 + 简历全文
-        + 【可选附录】产品逐要求判定与证据（**不含分数、不含档位、不含聚合分**）
+   每组：**JD 全文 + 简历全文**（**与「门槛 1 · 50 组标注包」同规格** ✓✓）
 2. `docs/V3.2-留出集-标注包-结果模板.md`（**两栏并排的共识/分歧裁决表**）
 
-⚠️ **盲标纪律的实现方式** ✓✓ ——
+⚠️ **2026-12-15 夜：按 50 组那轮的规格把「产品侧内容」撤出标注包** ✓✓ ——
+之前每组还带 **① JD 的逐条要求表**（级别/权重/硬性门槛 = **产品的分类与权重**）
+与 **【可选附录】产品逐要求判定与证据**（满足/部分满足/未满足 + 挂靠依据）⇒
+⚠️ **附录等于把答案摊在桌上** ⇒ 标注会被产品带跑 ⇒
+⚠️ 而且**看过附录就要把该组 `seen_score` 填 true** ⇒ 81 组几乎全变 true
+⇒ **「纯盲子集」直接清零** ⇒ 评测里那条「纯盲子集占比 ≥ 0.70」必然不过 ⇒ 留出集白测 ✓✗
+⇒ **50 组那轮本来就没有这些**（只有 JD 全文 + 简历全文）⇒ 现在对齐 ✓✓
+⇒ **产品侧材料一律留在仓库里给主理人看**（`exp/holdout/*`）⇒ **绝不发标注员** ✓✓
 
-* 主材料里**只有 JD 与简历**（与产品判定完全无关）⇒ 标注员的主判断天然独立 ✓✓；
-* 产品逐要求判定放进**每组末尾的「可选附录」**，标注员可用来定位证据，
-  但**看不到任何分数/档位/聚合结果** ⇒ 附录只能定位证据、不能"照抄答案" ✓✓；
-* 结果模板里每组记 **`seen_score`**（看过产品分数/档位/判定就算 true）
-  ⇒ 复核时能按「纯盲子集」分桶评估 ✓✓。
+⇒ 想要逐条要求表/产品附录时用 `--req-table` / `--appendix` 单独开（默认全关）✓✓
 
 ## 用法 ✓✓
 
@@ -85,7 +86,8 @@ def _appendix_table(rows: List[Dict[str, Any]]) -> str:
 
 def build_pack(manifest: Dict[str, Any],
                groups: Dict[str, List[Dict[str, Any]]],
-               with_appendix: bool = True) -> str:
+               with_appendix: bool = False,
+               with_req_table: bool = False) -> str:
     inputs = manifest["inputs"]
     L: List[str] = []
     A = L.append
@@ -138,12 +140,11 @@ def build_pack(manifest: Dict[str, Any],
     A("### 1.3 盲标纪律（红线）")
     A("")
     A("1. **标注期间与标注之前**，不要看本产品对这批组的任何**分数、档位、报告、判定包**；")
-    A("2. 每组末尾有一段 **「可选附录：产品逐要求判定与证据」** —— "
-      "它只给「判定状态 + 挂靠依据 + 检索用词 + 命中信号」，"
-      "**没有任何分数、没有档位、没有聚合结果**；"
-      "它是给你**定位证据**用的（避免在一大段简历里大海捞针），"
-      "**不是答案**。**建议：先按 JD + 简历定档，再回头看附录核对**；"
-      "看完就在文件2 里把该组的 `seen_score` 填 `true`（哪怕只是核对）。")
+    A("2. **这份包里没有任何产品侧的东西** —— 没有分数、没有档位、没有逐条要求表、"
+      "没有产品判定（**与「门槛 1 · 50 组标注包」同规格**）✓✓")
+    A("   ⇒ 所以你的判断**天然独立** ⇒ 这批组的标注才是**有效的独立复核** ✓✓")
+    A("   ⇒ 若你**从别处**看到了产品对这 81 组的分数/档位/判定（含别的渠道），"
+      "**必须**把该组 `seen_score` 填 `true`（哪怕只是瞄了一眼）—— 不诚实标记会让整批结论失真 ✓✓")
     A("3. **不要参考 `backend/exp/labels/` 下任何标注文件**（含 50 组的人工正本与模型标注）；")
     A("4. 一组一档，不反复横跳；凭整体印象 + 上面两个自检问题，"
       "**不要逐条数 JD 要求凑分**；")
@@ -157,7 +158,7 @@ def build_pack(manifest: Dict[str, Any],
     A("| `level` | 3 / 2 / 1 / 0 | 与 band 对应 |")
     A("| `confidence` | high / medium / low | 对这档有多确定 |")
     A("| `seen_score` | true / false | "
-      "**是否见过本产品对这组的分数/档位/判定**（含看过上面那段附录） |")
+      "**是否见过本产品对这组的分数/档位/判定**（本包里没有 ⇒ 正常都填 `false`） |")
     A("| `why` | 一句话 | 写给未来的自己核对用，不用长 |")
     A("")
     A("### 1.5 盲标声明（交回时附在文件2 末尾）")
@@ -166,8 +167,8 @@ def build_pack(manifest: Dict[str, Any],
     A("盲标声明")
     A("- 标注人：____________")
     A("- 标注日期：____________")
-    A(f"- 我确认：标注期间我没有查看本产品对这 {N} 组的分数、档位或判定包；")
-    A("  查看过附录的组，我已在文件2 里逐组标记 seen_score = true。")
+    A(f"- 我确认：标注期间我没有查看本产品对这 {N} 组的分数、档位或判定；")
+    A("  若从任何渠道看过，我已在文件2 里逐组标记 seen_score = true。")
     A("- 我确认：我没有打开 backend/exp/labels/ 下任何既有标注文件作为参考。")
     A(f"- 我确认：{N} 组全部标完，每组一档，没有反复横跳。")
     A("```")
@@ -224,8 +225,10 @@ def build_pack(manifest: Dict[str, Any],
     A("")
     A(f"## §4 标注材料：{len(inputs)} 组 JD 与简历原文")
     A("")
-    A("每组给三样：**① JD 的逐条要求表**（编号 / 级别 / 权重 / 硬性门槛标记）")
-    A("、**② JD 全文**、**③ 简历全文**；末尾是**可选附录**（产品逐要求判定与证据）。")
+    A("每组只给**两样**：**① JD 全文**、**② 简历全文** ——")
+    A("**与「门槛 1 · 50 组标注包」完全同规格** ✓✓")
+    A("（⚠️ 这里**没有**产品侧的逐条要求表、**没有**产品判定附录 ⇒ "
+      "你的判断不会被产品带跑 ✓✓）")
     A("")
     for it in inputs:
         name = it["name"]
@@ -234,17 +237,21 @@ def build_pack(manifest: Dict[str, Any],
         rs_text = _read(os.path.join(SAMPLES, it["resume"]))
         A(f"### {name}")
         A("")
-        A(f"**① JD 的逐条要求（{len(rows)} 条）**")
-        A("")
-        A(_req_table(rows))
-        A("")
-        A("**② JD 全文**")
+        idx = 1
+        if with_req_table:
+            A(f"**{'①②③'[idx-1]} JD 的逐条要求（{len(rows)} 条）**")
+            A("")
+            A(_req_table(rows))
+            A("")
+            idx += 1
+        A(f"**{'①②③'[idx-1]} JD 全文**")
         A("")
         A("```text")
         A(jd_text.strip())
         A("```")
         A("")
-        A("**③ 简历全文**")
+        idx += 1
+        A(f"**{'①②③'[idx-1]} 简历全文**")
         A("")
         A("```text")
         A(rs_text.strip())
@@ -324,25 +331,34 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="留出集盲标包生成器")
     ap.add_argument("--manifest", default=os.path.join(
         BACKEND, "exp", "samples", "manifest_holdout60.json"))
-    ap.add_argument("--reqs", required=True,
-                    help="重放产出的 aijm_caliber_reqs.json 绝对路径")
+    ap.add_argument("--reqs", default="",
+                    help="重放产出的 aijm_caliber_reqs.json 绝对路径"
+                         "（**只有要逐条要求表/产品附录时才需要**）✓✓")
     ap.add_argument("--out", default=os.path.join(
         ROOT, "docs", "V3.2-留出集-标注包.md"))
-    ap.add_argument("--template-out", default=os.path.join(
-        ROOT, "docs", "V3.2-留出集-标注包-结果模板.md"))
-    ap.add_argument("--no-appendix", action="store_true",
-                    help="不生成产品判定附录（更严格的盲标）")
+    ap.add_argument("--template-out", default="",
+                    help="⚠️ **默认不生成**「结果模板」—— 已被**两份独立答案纸**取代"
+                         "（`docs/V3.2-留出集-标注结果1.md` / `标注结果2.md`）⇒ "
+                         "与 50 组那轮同规格 ✓✓（真要再生成就显式给路径）")
+    ap.add_argument("--appendix", action="store_true",
+                    help="**加回**产品逐要求判定附录（⚠️ 会污染盲标 ⇒ 默认不加）")
+    ap.add_argument("--req-table", action="store_true",
+                    help="**加回**JD 逐条要求表（含产品侧的级别/权重 ⇒ 默认不加）")
     ap.add_argument("--selection", default="",
                     help="选点映射 JSON（留出名 → 宇宙普查名）；给了就从普查名取行")
     args = ap.parse_args()
 
     manifest = json.loads(_read(args.manifest))
-    rows = json.loads(_read(args.reqs))
     groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
-    for r in rows:
-        groups[r.get("组")].append(r)
-    for k in groups:
-        groups[k].sort(key=lambda r: r.get("req_code") or "")
+    if args.reqs:
+        rows = json.loads(_read(args.reqs))
+        for r in rows:
+            groups[r.get("组")].append(r)
+        for k in groups:
+            groups[k].sort(key=lambda r: r.get("req_code") or "")
+    elif args.appendix or args.req_table:
+        print("!! --appendix / --req-table 需要 --reqs ⇒ 停下。")
+        return 2
 
     # 留出名 → 重放里的组名（默认同名；给了映射就换名）✓✓
     alias: Dict[str, str] = {}
@@ -351,21 +367,29 @@ def main() -> int:
         alias = {it["name"]: it["census_name"] for it in sel}
 
     names = [it["name"] for it in manifest["inputs"]]
-    missing = [n for n in names if alias.get(n, n) not in groups]
-    if missing:
-        print(f"!! 重放产物里缺 {len(missing)} 组：{missing[:5]} ⇒ 停下。")
-        return 2
-    if alias:
-        groups = {n: groups[alias.get(n, n)] for n in names}
+    if args.reqs:
+        missing = [n for n in names if alias.get(n, n) not in groups]
+        if missing:
+            print(f"!! 重放产物里缺 {len(missing)} 组：{missing[:5]} ⇒ 停下。")
+            return 2
+        if alias:
+            groups = {n: groups[alias.get(n, n)] for n in names}
+    else:
+        print("⇒ 不带 --reqs ⇒ **不生成逐条要求表/产品附录** ⇒ 标注包里只有 JD 全文 + 简历全文 ✓✓")
 
-    pack = build_pack(manifest, groups, with_appendix=not args.no_appendix)
+    pack = build_pack(manifest, groups, with_appendix=args.appendix,
+                      with_req_table=args.req_table)
     with open(args.out, "w", encoding="utf-8") as fh:
         fh.write(pack)
-    tpl = build_template(manifest)
-    with open(args.template_out, "w", encoding="utf-8") as fh:
-        fh.write(tpl)
     print(f"标注包已生成：{args.out}（{len(names)} 组，{len(pack)} 字符）")
-    print(f"结果模板已生成：{args.template_out}（{len(tpl)} 字符）")
+    if args.template_out:
+        tpl = build_template(manifest)
+        with open(args.template_out, "w", encoding="utf-8") as fh:
+            fh.write(tpl)
+        print(f"结果模板已生成：{args.template_out}（{len(tpl)} 字符）")
+    else:
+        print("⇒ 未生成「结果模板」⇒ 请用**两份独立答案纸**"
+              "（docs/V3.2-留出集-标注结果1.md / 标注结果2.md）✓✓")
     return 0
 
 

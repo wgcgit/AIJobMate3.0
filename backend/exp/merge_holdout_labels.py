@@ -310,6 +310,71 @@ def merge(a_rows: List[Dict[str, Any]],
     return merged, {"统计": stats, "待裁决": pending}
 
 
+def _build_merged_md(merged: List[Dict[str, Any]],
+                     info: Dict[str, Any],
+                     who_a: str,
+                     who_b: str,
+                     n_expect: int) -> str:
+    """**合并版 Markdown 表** ✓✓ —— 与「门槛 1 · 标注结果-合并.md」**同规格** ✓✓
+
+    * 理由列前缀：**【共识】** / **【裁决】** / **【单人】** ✓✓
+    * 末尾附**汇总**（组数 / 共识 / 分歧 / 待裁决 / `seen_score=true` 数）✓✓
+    """
+    L: List[str] = []
+    A = L.append
+    A("# 留出集 · 人工标注结果（合并版）")
+    A("")
+    A(f"> 合并规则：两份独立盲标**共识直接合并**；**相邻档分歧按 JD 原文证据裁决**"
+      f"（裁决理由在理由列，主理人可逐行推翻 ⇒ 改 `--adjudications` 文件后重跑即可再生成）。")
+    A(">")
+    A(f"> 标注员：{who_a}" + (f" + {who_b}" if who_b else "（单人）")
+      + f" · 组数：**{n_expect}**")
+    A(">")
+    A("> **怎么生成这份表**（收到两份提交后，主理人跑）：")
+    A(">")
+    A("> ```bash")
+    A("> cd backend")
+    A("> PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py \\")
+    A(">   --a \"<标注员 A 的提交>\" --b \"<标注员 B 的提交>\" \\")
+    A(">   --expect 81 --out exp/labels/holdout81_human.json \\")
+    A(">   --md-out ../docs/V3.2-留出集-标注结果-合并.md")
+    A("> # exit 0 = 已合并 · exit 3 = 有相邻档分歧待裁决（裁决后带 --adjudications 重跑）")
+    A("> #        · exit 2 = 数据不对（缺组/多组/非法档位/格式不对）")
+    A("> ```")
+    A(">")
+    A("> **裁决**：相邻档分歧由主理人依据 JD 原文与简历原文逐组定档，写进 "
+      "`--adjudications` 文件（`{\"组名\": {\"band\": \"良好\", \"why\": \"证据句\"}}`）"
+      "⇒ 再跑一次同一条命令 ⇒ 分歧行变成【裁决】✓✓")
+    A("")
+    A("| 组名 | 档位 | 把握 | 见过产品分 | 一句话理由 |")
+    A("|---|---|---|---|---|")
+    adj_names = set(info.get("已裁决", []) or [])
+    for r in merged:
+        why = r.get("why") or ""
+        if not why:
+            why = "（无理由）"
+        if not why.startswith("【"):
+            why = ("【共识】" if len(why) and r["name"] not in adj_names
+                   else "【单人】") + why
+        A(f"| {r['name']} | {r['band']} | {r['confidence']} | "
+          f"{str(bool(r.get('seen_score'))).lower()} | {why} |")
+    A("")
+    A("## 汇总")
+    A("")
+    A("| 指标 | 值 |")
+    A("|---|---|")
+    A(f"| 标注组数 | {len(merged)} |")
+    A(f"| 双人共识组数 | {info['统计'].get('共识', 0)} |")
+    A(f"| 双人分歧组数 | {info['统计'].get('相邻档待裁决', 0) + info['统计'].get('已裁决', 0)} |")
+    A(f"| 已裁决组数 | {info['统计'].get('已裁决', 0)} |")
+    A(f"| 仍待裁决组数 | {len(info.get('待裁决', {}))} |")
+    A(f"| 单人提交组数 | {info['统计'].get('单人', 0)} |")
+    A(f"| `seen_score=true` 的组数 | {sum(1 for r in merged if r.get('seen_score'))} |")
+    A(f"| 纯盲子集组数（`seen_score=false`） | {sum(1 for r in merged if not r.get('seen_score'))} |")
+    A("")
+    return "\n".join(L) + "\n"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="留出集盲标合并 ⇒ exp/labels/holdout81_human.json（正本）")
@@ -321,6 +386,8 @@ def main() -> int:
                                                   "holdout81_human.json"))
     ap.add_argument("--expect", type=int, default=81,
                     help="应有的组数（缺组 ⇒ 报错停下；当前标注包 = 81 组）")
+    ap.add_argument("--md-out", default="",
+                    help="**合并版 Markdown 表**的输出路径（与 50 组那轮同规格）✓✓")
     args = ap.parse_args()
 
     who_a, a_rows = load_submission(args.a)
@@ -381,6 +448,12 @@ def main() -> int:
     with io.open(out_path, "w", encoding="utf-8") as f:
         json.dump(out_doc, f, ensure_ascii=False, indent=1)
     print(f"[写出] {out_path}（{len(merged)} 组）")
+    if args.md_out:
+        md_path = os.path.abspath(args.md_out)
+        os.makedirs(os.path.dirname(md_path), exist_ok=True)
+        with io.open(md_path, "w", encoding="utf-8") as f:
+            f.write(_build_merged_md(merged, info, who_a, who_b, args.expect))
+        print(f"[写出] {md_path}（合并版表格，与 50 组那版同规格）")
     print(f"[下一步] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe "
           f"exp/holdout_eval.py --eval --labels {out_path} "
           f"--freeze-file exp/holdout/holdout81_product_scores_final.json")

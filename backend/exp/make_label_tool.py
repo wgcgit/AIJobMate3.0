@@ -18,6 +18,29 @@
 ⇒ 走查模式是**另一个开关**，随时可以切，但**导出时分开存** ✓ ✓
 ⇒ 导出文件里有 `走查备注` 字段，但**档位永远来自标注人自己** ✓ ✓。
 
+## 多批次复用（2026-12-15 夜加）✓✓
+
+同一份模板现在能生成**任意批次**的标注工具（50 组锚定集 / 81 组留出集）✓✓：
+
+```bash
+# 留出集 81 组 ⇒ **盲标到骨头里**（--no-review ⇒ 连走查开关都没有）
+.venv/Scripts/python.exe exp/make_label_tool.py \\
+    --manifest exp/samples/manifest_holdout81.json \\
+    --out exp/label_tool/holdout81.html \\
+    --title "留出集标注工具 · 81 组" \\
+    --storage-key aijm_holdout81_labels_v1 \\
+    --export-name holdout81_human_side.json \\
+    --annotator "标注员" --no-review
+```
+
+⚠️ **`--no-review` ⇒ 连判定包都不载入** ✓✓ ——
+**产品侧的分数/档位绝不能进标注员手上的文件** ✓✓（盲标红线）⇒
+`--no-review` 时**直接不读 `--pack`** ⇒ 文件里只有 JD 与简历原文 ✓✓。
+
+⚠️ **storage key 必须按批次分开** ✓✓ ——
+`file://` 的 localStorage 在同一浏览器里是**共享的** ⇒ 共用 key 会让两个工具互相看到对方的进度 ⇒
+进度条与「已标 N 组」会算错 ⇒ 所以默认 key 带批次名，生成时务必显式传 ✓✓。
+
 ## 导出 ✓ ✓
 
 导出的 JSON 与 `exp/labels/anchor50_model_side.json` **同格式** ✓ ✓
@@ -53,7 +76,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
-<title>锚定集标注工具 · 50 组</title>
+<title>__TITLE__</title>
 <style>
   :root {
     --bg: #0f1115; --panel: #161a22; --line: #262c38; --fg: #e6e9ef;
@@ -106,12 +129,11 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>锚定集标注工具 · <span id="cnt"></span></h1>
+  <h1>__TITLE__ · <span id="cnt"></span></h1>
   <label class="hint">当前组
     <select id="picker" onchange="go(Number(this.value))"></select>
   </label>
-  <label class="hint"><input type="checkbox" id="review" onchange="render()">
-    走查模式（展开产品判定）</label>
+  __REVIEW_TOGGLE__
   <div class="grow"></div>
   <span id="saved" class="saved"></span>
   <button onclick="prev()">← 上一组</button>
@@ -165,7 +187,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
 
 <script>
 const DATA = __DATA__;
-const KEY = "aijm_anchor50_labels_v1";
+const KEY = "__STORAGE_KEY__";
 let store = {};
 try { store = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) { store = {}; }
 let cur = 0;
@@ -246,8 +268,9 @@ document.addEventListener("keydown", (e) => {
 });
 
 function render() {
-  const on = $("review").checked;
-  $("reviewBox").style.display = on ? "" : "none";
+  const box0 = $("reviewBox");
+  const on = !!($("review") && $("review").checked);
+  if (box0) box0.style.display = on ? "" : "none";
   if (!on) return;
   const g = DATA.groups[cur];
   const rows = (g.judgements || []);
@@ -289,8 +312,8 @@ function exportJson() {
   });
   const missing = labels.filter((l) => !l.band).length;
   const out = {
-    说明: "主理人侧的独立标注（U1）⇒ 与模型侧那份算双人一致率。",
-    标注者: "主理人",
+    说明: "__EXPORT_DESC__",
+    标注者: "__ANNOTATOR__",
     标注口径: {
       优秀: "核心要求几乎逐条被证明，且有可量化成果",
       良好: "核心要求大部分被证明，缺口是深度、加分项或边缘项",
@@ -304,7 +327,7 @@ function exportJson() {
   const blob = new Blob([JSON.stringify(out, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "anchor50_human_side.json";
+  a.download = "__EXPORT_NAME__";
   a.click();
   if (missing) alert(`还有 ${missing} 组没标档位 ⇒ 导出的文件里它们是空的。`);
 }
@@ -327,6 +350,19 @@ def main() -> None:
     ap.add_argument("--pack", default="",
                     help="判定包 JSON（走查模式用）⇒ **不给就自动找 exp/packs/ 下最新的那个** ✓ ✓")
     ap.add_argument("--out", default=str(HERE / "label_tool" / "anchor50.html"))
+    ap.add_argument("--title", default="锚定集标注工具 · 50 组",
+                    help="页面标题（按批次改）✓ ✓")
+    ap.add_argument("--storage-key", default="aijm_anchor50_labels_v1",
+                    help="localStorage 的键 ⇒ **批次之间必须不同**（否则进度互相污染）✓ ✓")
+    ap.add_argument("--export-name", default="anchor50_human_side.json",
+                    help="导出文件名 ✓ ✓")
+    ap.add_argument("--annotator", default="主理人",
+                    help="导出文件里的「标注者」字段 ✓ ✓")
+    ap.add_argument("--export-desc", default="主理人侧的独立标注（U1）⇒ 与模型侧那份算双人一致率。",
+                    help="导出文件里的「说明」字段 ✓ ✓")
+    ap.add_argument("--no-review", action="store_true",
+                    help="**盲标到骨头里**：去掉走查开关，且**不载入任何判定包** ⇒ "
+                         "产品侧数据绝不进这个文件 ✓ ✓（留出集必须用这个）✓ ✓")
     args = ap.parse_args()
 
     manifest_path = Path(args.manifest)
@@ -336,7 +372,10 @@ def main() -> None:
     # ⚠️ **默认自动带上判定包** ✓ ✓ ——
     # 漏了 ⇒ 走查模式就空了 ⇒ 主理人 U2 打开一看没东西 ✓ ✗
     pack_path = args.pack
-    if not pack_path:
+    if args.no_review:
+        pack_path = ""          # ⚠️ **盲标批次 ⇒ 连判定包都不读** ✓✓
+        print("⇒ --no-review ⇒ **判定包不载入** ⇒ 文件里只有 JD 与简历原文 ✓✓")
+    elif not pack_path:
         # ⚠️ **只认「判定包_*.json」** ✓ ✓ ——
         # 以前是 `glob("*.json")` 取最后一个 ⇒ ⇒ 目录里**放任何一个别的 json**
         # （例如走查体检结果）⇒ ⇒ 就会被当成判定包 ⇒ ⇒ 工具直接崩 ✗✗
@@ -382,6 +421,14 @@ def main() -> None:
 
     html = HTML_TEMPLATE.replace("__DATA__", json.dumps(
         {"groups": groups}, ensure_ascii=False))
+    html = html.replace("__TITLE__", args.title)
+    html = html.replace("__STORAGE_KEY__", args.storage_key)
+    html = html.replace("__EXPORT_NAME__", args.export_name)
+    html = html.replace("__EXPORT_DESC__", args.export_desc)
+    html = html.replace("__ANNOTATOR__", args.annotator)
+    html = html.replace("__REVIEW_TOGGLE__", "" if args.no_review else
+                         '<label class="hint"><input type="checkbox" id="review" '
+                         'onchange="render()">走查模式（展开产品判定）</label>')
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(html, encoding="utf-8")

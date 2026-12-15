@@ -55,12 +55,11 @@
 </head>
 <body>
 <header>
-  <h1>锚定集标注工具 · <span id="cnt"></span></h1>
+  <h1>锚定集标注工具 · 50 组 · <span id="cnt"></span></h1>
   <label class="hint">当前组
     <select id="picker" onchange="go(Number(this.value))"></select>
   </label>
-  <label class="hint"><input type="checkbox" id="review" onchange="render()">
-    走查模式（展开产品判定）</label>
+  <label class="hint"><input type="checkbox" id="review" onchange="render()">走查模式（展开产品判定）</label>
   <div class="grow"></div>
   <span id="saved" class="saved"></span>
   <button onclick="prev()">← 上一组</button>
@@ -195,8 +194,9 @@ document.addEventListener("keydown", (e) => {
 });
 
 function render() {
-  const on = $("review").checked;
-  $("reviewBox").style.display = on ? "" : "none";
+  const box0 = $("reviewBox");
+  const on = !!($("review") && $("review").checked);
+  if (box0) box0.style.display = on ? "" : "none";
   if (!on) return;
   const g = DATA.groups[cur];
   const rows = (g.judgements || []);
