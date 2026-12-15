@@ -281,8 +281,25 @@ def _reordering(xs: Sequence[float], ys: Sequence[float]) -> Dict[str, Any]:
         "可比对数": comparable,
         "可比占比": round(comparable / pairs, 4) if pairs else None,
         "重排一致率": round(correct / comparable, 4) if comparable else None,
+        "重排一致率_原始": (correct / comparable) if comparable else None,
+        "正确对数": correct,
         "产品并列对数": ties,
     }
+
+
+def _wilson(k: float, n: int, z: float = 1.96) -> Optional[Tuple[float, float]]:
+    """**Wilson 95% 置信区间**（比例）✓✓ —— 小样本/贴边时比正态近似稳 ✓✓
+
+    ⇒ 用途：层 A 排序项的**区间**（不是只有点估计）⇒ 结论不能被当成「硬过/硬不过」✓✓
+    ⇒ ⚠️ **不参与判据**（判据只看点估计，阈值一字未动）⇒ 这里只是**把话说全** ✓✓
+    """
+    if not n:
+        return None
+    p = k / n
+    d = 1.0 + z * z / n
+    c = p + z * z / (2 * n)
+    hw = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5)
+    return (max(0.0, (c - hw) / d), min(1.0, (c + hw) / d))
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
@@ -382,6 +399,17 @@ def cmd_eval(args: argparse.Namespace) -> int:
     bB = next(b for b in blocks if b["子集"].startswith("**层 B**"))
     main_b = blocks[0]
 
+    # ---- 层 A 排序项的 **95% 区间**（Wilson）⇒ 把话说全，不改判据 ✓✓ ----
+    _thr_rank = CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
+    _n_cmp = bA["产品线重排"]["可比对数"]
+    _ci = _wilson(bA["产品线重排"]["正确对数"], _n_cmp)
+    _p = bA["产品线重排"]["重排一致率"]
+    _跨线 = bool(_ci and _ci[0] < _thr_rank["层内重排一致率_下限"] <= _ci[1])
+    _区间文案 = (f"95% 区间 [{_ci[0]:.4f}, {_ci[1]:.4f}]（Wilson，n={_n_cmp} 可比对）"
+                 if _ci else "区间不可用（无可比对）")
+    _硬度 = ("⚠️ **区间跨线 ⇒ 点估计过线但**不排除**不过线** ⇒ 结论只能写「达线、未坐实」"
+             if _跨线 else "区间不跨线 ⇒ 结论较硬")
+
     # ---- 判据判定（先定死）✓✓ ----
     checks = [
         {"判据": "【层 A · 主判定】整体一致率（产品侧定稿线）≥ 0.75",
@@ -395,6 +423,8 @@ def cmd_eval(args: argparse.Namespace) -> int:
          "分母": f"可比对 {bA['产品线重排']['可比对数']} / 总对 "
                  f"{bA['产品线重排']['总对数']}（产品并列对 "
                  f"{bA['产品线重排']['产品并列对数']}）",
+         "区间": _区间文案,
+         "结论硬度": _硬度,
          "通过": (bA["产品线重排"]["重排一致率"] or 0)
                  >= CRITERIA["分层"]["A:C≥0.60（档位一致率主判定 population）"]
                  ["层内重排一致率_下限"],
@@ -482,12 +512,27 @@ def cmd_eval(args: argparse.Namespace) -> int:
         verdict = "证据不足（纯盲子集占比不够）⇒ 需补标"
     else:
         verdict = "不通过 ⇒ 定稿格不采纳（降级为待复核），档位开关继续关"
+    # ⚠️ **区间跨线 ⇒ 只加一句提醒，不改判据的通过/不通过** ✓✓
+    # ⇒ （阈值与判定规则一字未动；这里只是把「这个结论有多硬」写出来）✓✓
+    if _跨线:
+        verdict += ("（⚠️ **层 A 排序项的 95% 区间跨线** ⇒ 结论只能写「达线、未坐实」"
+                    "⇒ 建议扩样本后再开档位开关）")
 
     doc = {
         "冻结件": os.path.basename(freeze_path),
         "产品侧列": {"分": pcol_s, "档": pcol_b},
         "人工正本": os.path.basename(args.labels),
         "判据": CRITERIA,
+        "层A排序项_区间": {
+            "点估计": _p,
+            "95%区间(Wilson)": (list(_ci) if _ci else None),
+            "可比对数": _n_cmp,
+            "阈值": _thr_rank["层内重排一致率_下限"],
+            "区间是否跨线": _跨线,
+            "结论硬度": _硬度,
+            "说明": "⚠️ **区间只用于把话说全，不参与判据**（判据只看点估计、阈值一字未动）⇒"
+                    "结论引用时必须连区间一起引 ⇒ 别把点估计当成硬结论 ✓✓",
+        },
         "分块结果": blocks,
         "判据判定": checks,
         "总判定": verdict,
@@ -525,6 +570,9 @@ def cmd_eval(args: argparse.Namespace) -> int:
         mark = "·" if c["通过"] is None else ("✓" if c["通过"] else "✗")
         extra = f"（{c['分母']}）" if c.get("分母") else ""
         print(f"  [{mark}] {c['判据']}{extra} ⇒ 实测 {c['实测']}")
+        if c.get("区间"):
+            print(f"      ├ {c['区间']}")
+            print(f"      └ {c['结论硬度']}")
     print(f"\n总判定：{doc['总判定']}")
     print(f"落盘：{getattr(args, 'report', '') or REPORT_PATH}")
     return 0
