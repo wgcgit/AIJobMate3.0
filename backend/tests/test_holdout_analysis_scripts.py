@@ -206,3 +206,83 @@ def test_attribution_classifies_line_fixable_vs_interleaved(tmp_path):
     g = res["逐组"][0]
     assert g["归类"] in ("一致", "线可修", "真交错")
     assert g["错档方向"] == "一致"
+
+
+# ---------------------------------------------------------------- 5. 抽证规则模拟（靶子 A）✓✓
+#
+# 锁住**三条已经查清、以后不许悄悄变**的结论 ✓✓：
+#   ① **基线必须与冻结件逐位对账相同**（模拟同格口径）✓✓
+#   ② **挂靠侧规则天花板很低**（R1 只把错档压 3 组）⇒ 修法必须走证据侧 ✓✓
+#   ③ **族先验类规则是净害**（假升降、假杀涨）⇒ 不做 ✓✓
+
+SIM = os.path.join(EXP, "holdout", "holdout81_evidence_check_sim.json")
+BIND = os.path.join(EXP, "packs", "抽证绑定候选清单_v0.json")
+BLIND = os.path.join(EXP, "labels", "holdout81_blind.json")
+
+
+def _sim():
+    if not os.path.exists(SIM):
+        pytest.skip("抽证规则模拟产物未生成")
+    return _load(SIM)
+
+
+def test_evidence_sim_baseline_matches_freeze():
+    """**基线必须与冻结件一致** ⇒ 否则模拟是另一格口径 ⇒ 全部读数作废 ✓✓"""
+    sim = _sim()
+    assert sim["基线指标"]["全体"]["组数"] == 81
+    assert sim["基线指标"]["全体"]["一致率"] == pytest.approx(0.6296, abs=1e-4)
+    assert sim["基线指标"]["全体"]["假升"] == 26
+    assert sim["基线指标"]["全体"]["假杀"] == 4
+
+
+def test_evidence_sim_anchor_side_rules_have_low_ceiling():
+    """**挂靠侧规则天花板 ≤ 3 组** ⇒ 修法必须走证据侧（设计稿 §2 读数 1）✓✓"""
+    sim = _sim()
+    base = sim["基线指标"]["全体"]
+    base_err = base["假升"] + base["假杀"]
+    r1 = sim["规则模拟"]["R1"]["指标"]["全体"]
+    assert base_err - (r1["假升"] + r1["假杀"]) <= 3, "R1 的收益超过 3 组 ⇒ 设计稿的天花板读数要改"
+    # 每条规则都**不许**让错档变多 ✓✓
+    for rule, res in sim["规则模拟"].items():
+        m = res["指标"]["全体"]
+        assert m["假升"] + m["假杀"] <= base_err + 3, f"{rule} 让错档明显变多：{m}"
+
+
+def test_evidence_sim_family_rule_is_net_harm():
+    """**族先验类规则（R3）是净害**：假升降但假杀涨 ⇒ 不做 ✓✓"""
+    sim = _sim()
+    base = sim["基线指标"]["全体"]
+    r3 = sim["规则模拟"]["R3"]["指标"]["全体"]
+    assert r3["假升"] < base["假升"], "R3 没降假升 ⇒ 「族先验是净害」的结论要重核"
+    assert r3["假杀"] > base["假杀"] + 4, "R3 没显著涨假杀 ⇒ 「族先验是净害」的结论要重核"
+
+
+def test_binding_candidates_are_self_consistent():
+    """候选清单必须**自洽**（统计 = 列表实况）⇒ 不许手改出漂移 ✓✓"""
+    if not os.path.exists(BIND):
+        pytest.skip("绑定候选清单未生成")
+    d = _load(BIND)
+    items = d["要求清单"]
+    assert d["统计"]["归并后要求条数"] == len(items)
+    assert d["统计"]["含门槛行的要求条数"] == sum(1 for m in items if m["含门槛行"])
+    assert all(m["出现次数"] >= 1 for m in items)
+    # 每条都要能指出问题（泛词挂靠 或 错域挂靠）✓✓
+    assert all(m["泛词name挂靠"] or m["错域挂靠"] for m in items)
+
+
+def test_binding_candidates_are_draft_only():
+    """候选清单**不许自动生效** ⇒ 「圈定」栏必须还是空的 ✓✓"""
+    if not os.path.exists(BIND):
+        pytest.skip("绑定候选清单未生成")
+    d = _load(BIND)
+    assert all((m.get("圈定") or "") == "" for m in d["要求清单"]), "候选清单被圈定了 ⇒ 要走实跑验证再入表"
+
+
+def test_binding_candidates_carry_gate_rows():
+    """**门槛项必须在清单里** ⇒ 门槛失守 = 「不匹配」档发不出来 ✓✓"""
+    if not os.path.exists(BIND):
+        pytest.skip("绑定候选清单未生成")
+    d = _load(BIND)
+    gates = [m for m in d["要求清单"] if m["含门槛行"]]
+    assert gates, "清单里没有门槛项 ⇒ 靶子 A 的门槛失守没被覆盖"
+    assert all(m["层级集合"] and "must" in m["层级集合"] for m in gates)
