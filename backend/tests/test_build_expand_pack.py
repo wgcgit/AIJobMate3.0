@@ -104,3 +104,42 @@ def test_new_groups_have_cache_hits() -> None:
             assert load_resume_evidences(sess, resume_hash(cv_text)), f"{it['name']} 简历缓存没命中"
     finally:
         sess.close()
+
+
+def test_sampling_order_is_hash_based_not_filename() -> None:
+    """**🔴 抽样排序键必须是 hash** ⇒ ⇒ 不许用文件名排序 ⚠️⚠️
+
+    ⇒ ⇒ **实测过的坑**：「按文件名取前 N」会专挑 `resume_01…08`（弱简历）⇒
+    ⇒ ⇒ **45/45 新组覆盖度 < 0.40 ⇒ 全落层 C** ⇒ ⇒ **把一致率系统性拉低** ⚠️⚠️⚠️
+    """
+    import hashlib
+
+    jd, r1, r2 = "jd_01_trade.txt", "resume_01_java_basic.txt", "resume_20_frontend_junior.txt"
+    key = P._order_key(jd, r1)
+    assert key == hashlib.sha256(f"{jd}\x00{r1}".encode("utf-8")).hexdigest()
+    #: ⇒ ⇒ **排序键不许依赖文件名** ⇒ ⇒ 两个不同名的简历 ⇒ 顺序与「名字大小」无关 ✓✓
+    assert P._order_key(jd, r1) != P._order_key(jd, r2)
+
+
+def test_new_groups_resume_indexes_are_spread() -> None:
+    """**🔴 新 45 组的简历序号必须分散** ⇒ ⇒ 直接钉住「隐性偏差」这个形态 ✓✓⚠️
+
+    ⇒ ⇒ 第一版抽样：1–8 号占 38/45 ⇒ ⇒ **系统性偏弱** ⇒ ⇒ 已作废重做 ✓✓
+    ⇒ ⇒ 现在要求：**1–8 号占比不许超过一半** ⇒ ⇒ 偏了就会红 ✓✓
+    """
+    added = _inputs("manifest_holdout126.json")[81:]
+    idx = [int(it["resume"].split("_")[1]) for it in added]
+    low = sum(1 for i in idx if i <= 8)
+    assert low <= len(idx) / 2, f"1–8 号占 {low}/{len(idx)} ⇒ 又是隐性偏差 ⇒ 停下"
+
+
+def test_packs_and_manifest_come_from_same_sampling() -> None:
+    """**派发包与 manifest 必须来自同一版抽样** ⇒ ⇒ 不许手改其一 ✓✓"""
+    added = _inputs("manifest_holdout126.json")[81:]
+    pairs = {(it["name"], it["jd"], it["resume"]) for it in added}
+    seen = set()
+    for p in sorted(TASKS.glob("holdout126_r*.json")):
+        doc = json.loads(p.read_text(encoding="utf-8"))
+        for g in doc["组"]:
+            seen.add((g["name"], g["jd"], g["resume"]))
+    assert seen == pairs, "派发包里的组与 manifest 对不上 ⇒ 两版抽样混了 ⇒ 停下"

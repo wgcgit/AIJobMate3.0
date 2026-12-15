@@ -140,14 +140,23 @@ def build(sources: List[tuple]) -> Dict[str, Any]:
     for tag, rows in per_source.items():
         if tag == base_tag:
             continue
-        other = {lay: [n for n in sorted(rows) if rows[n]["层"] == lay]
+        #: ⚠️ **两个源的组集可能不一样**（例：126 组 vs 81 组）⇒ ⇒
+        #: ⇒ **只在交集上核对**；**只在某一源里有的组**单独列出来（不判漂）✓✓
+        common = sorted(set(base) & set(rows))
+        only_base = sorted(set(base) - set(rows))
+        only_other = sorted(set(rows) - set(base))
+        other = {lay: [n for n in common if rows[n]["层"] == lay]
                  for lay in ("A", "B", "C")}
-        same = all(other[lay] == roster[lay] for lay in ("A", "B", "C"))
-        checks.append({"源": tag, "层成员与基线源一致": same,
-                       "各层组数": {lay: len(other[lay]) for lay in ("A", "B", "C")}})
+        mine = {lay: [n for n in common if base[n]["层"] == lay]
+                for lay in ("A", "B", "C")}
+        same = all(other[lay] == mine[lay] for lay in ("A", "B", "C"))
+        checks.append({"源": tag, "交集组数": len(common),
+                       "层成员与基线源一致": same,
+                       "各层组数(交集)": {lay: len(other[lay]) for lay in ("A", "B", "C")},
+                       "只在基线源": only_base, "只在该源": only_other})
         if not same:
-            diff = {lay: {"基线": roster[lay], "该源": other[lay]}
-                    for lay in ("A", "B", "C") if other[lay] != roster[lay]}
+            diff = {lay: {"基线": mine[lay], "该源": other[lay]}
+                    for lay in ("A", "B", "C") if other[lay] != mine[lay]}
             raise SystemExit(f"❌ 源之间层成员不一致 ⇒ 尺子漂了 ⇒ 停下：{json.dumps(diff, ensure_ascii=False)[:600]}")
 
     #: 冻结件自带的「层」字段也要核对（防的是「规则改了但名单没重锁」）✓✓
@@ -175,6 +184,17 @@ def attach_baseline(doc: Dict[str, Any], rows: Dict[str, Dict[str, Any]],
     doc["基线固定population读数"] = baseline_readings(rows, labels_path)
     doc["基线读数说明"] = ("基线对基线 ⇒ 就是「基线臂的层内错档结构」⇒ "
                            "守卫钉住它 ⇒ **尺子漂了立刻红** ✓✓✓")
+    #: ⚠️ **没有正本的组不参与读数** ⇒ ⇒ 必须**显式标出来**（空口径不许装作测到了）✓✓
+    with open(_abs(labels_path), "r", encoding="utf-8") as fh:
+        lab = json.load(fh)
+    labeled = {r["name"] for r in (lab.get("labels") if isinstance(lab, dict)
+                                   and "labels" in lab else lab)}
+    unlabeled = sorted(set(rows) - labeled)
+    doc["没有正本因而没测到的组"] = unlabeled
+    if unlabeled:
+        doc["没测到说明"] = (f"**{len(unlabeled)} 组没有盲标正本 ⇒ 不参与层内读数 ⇒ "
+                             f"这些组是「没测到」，不是「过了」** ⇒ ⇒ "
+                             f"扩样标注回来后要重算 ✓✓")
     return doc
 
 
@@ -182,6 +202,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="判据 V2 固定 population 名单落盘器（只读）")
     ap.add_argument("--scores", default="", help="冻结件产品分 JSON")
     ap.add_argument("--reqs", default="", help="离线探针产物（aijm_caliber_reqs.json）")
+    ap.add_argument("--base", default="", choices=["", "scores", "reqs"],
+                    help="基线源（名单的主来源）：scores=冻结件 · reqs=探针产物 ⇒ "
+                         "**换样本集重锁时必须指到新样本集的那一份** ✓✓")
     ap.add_argument("--labels", default="exp/labels/holdout81_blind.json",
                     help="盲标正本（用来算基线的层内读数）")
     ap.add_argument("--out", default="exp/holdout/criteria_v2_population.json")
@@ -194,6 +217,11 @@ def main() -> int:
         sources.append(("探针", from_reqs, args.reqs))
     if not sources:
         raise SystemExit("至少给 --scores 或 --reqs 其中一个")
+    #: ⇒ **基线源 = 这份名单的主来源**（其余源只做交叉核对）⚠️
+    #: ⚠️ **换样本集重锁时，基线源必须换成新样本集的那一份** ⇒ ⇒ **不能只靠参数顺序** ✓✓
+    if args.base:
+        want = {"scores": "冻结件", "reqs": "探针"}[args.base]
+        sources.sort(key=lambda x: 0 if x[0] == want else 1)
 
     doc = build(sources)
     if args.labels:
@@ -205,7 +233,8 @@ def main() -> int:
         json.dump(doc, fh, ensure_ascii=False, indent=1)
     print(f"[population] 各层组数：{doc['各层组数']} ⇒ 落盘 {args.out}")
     for c in doc["交叉核对"]:
-        print(f"  交叉核对 {c['源']}：一致={c['层成员与基线源一致']} · {c['各层组数']}")
+        print(f"  交叉核对 {c['源']}：交集 {c.get('交集组数', '-')} 组 · "
+              f"一致={c['层成员与基线源一致']} · {c.get('各层组数(交集)', c.get('各层组数'))}")
     if "基线固定population读数" in doc:
         for lay, rec in doc["基线固定population读数"].items():
             print(f"  基线 层{lay}：组数 {rec['组数']} · "

@@ -32,6 +32,7 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/build_expand_pack.py --targe
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import sys
@@ -67,6 +68,21 @@ def load_inputs(name: str) -> List[Dict[str, Any]]:
     with open(os.path.join(SAMPLES, name), "r", encoding="utf-8") as fh:
         man = json.load(fh)
     return list(man.get("inputs") or [])
+
+
+def _order_key(jd: str, resume: str) -> str:
+    """**组内排序键 = `sha256(jd+resume)`** ⇒ ⇒ **与文件名顺序解耦** ✓✓⚠️
+
+    🔴 **为什么不能用「按文件名排序」**（2026-12-17 04:4x 实测出来的坑）⚠️⚠️：
+    文件名序号与简历强弱**相关**（`resume_01..08` 多为基础/弱简历）⇒ ⇒
+    「按文件名取前 N」⇒ ⇒ **等价于专挑弱简历** ⇒ ⇒ 实测后果：
+    **45/45 新组覆盖度 < 0.3974 ⇒ 全部落进层 C** ⇒ ⇒ **一致率被系统性拉低、层分布被污染** ⚠️⚠️⚠️
+    ⇒ ⇒ ⇒ **⇒ ⇒ 「抽样不许看分数」只防了显式看分数，防不住排序规则带来的隐性偏差** ⇒ ⇒
+    ⇒ ⇒ **⇒ ⇒ 纪律要升级：抽样规则必须与「文件名顺序」解耦 + 抽样结果要做「层分布体检」** ✓✓✓✓
+    ⇒ ⇒ **hash 排序 = 确定性的（同一批永远同一批）+ 无偏的（与任何文件属性无关）** ✓✓
+    """
+    raw = f"{jd}\x00{resume}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def allocate(available: Dict[str, List[str]], target: int) -> Dict[str, int]:
@@ -120,7 +136,8 @@ def main() -> int:
             continue
         available.setdefault(it["jd"], []).append(it["resume"])
     for j in available:
-        available[j] = sorted(available[j])
+        #: ⚠️ **按 hash 排序（不是按文件名）** ⇒ ⇒ 与文件名顺序解耦 ⇒ ⇒ 无偏 ✓✓
+        available[j] = sorted(available[j], key=lambda r: _order_key(j, r))
 
     total_available = sum(len(v) for v in available.values())
     print(f"[宇宙] {len(universe)} 对 ⇒ 已被别的集合用掉 ⇒ 可扩 {total_available} 对")
@@ -145,7 +162,8 @@ def main() -> int:
             "宇宙": UNIVERSE,
             "避开": list(EXISTING),
             "分层": "按 JD 等额起步 + 剩余名额按可用量补（最大余数法的确定性版本）",
-            "组内排序": "按简历文件名排序 ⇒ 可复现",
+            "组内排序": "**按 sha256(jd+resume) 排序** ⇒ 与文件名顺序解耦 ⇒ 无偏且可复现 ⚠️⚠️"
+                         "（2026-12-17 实测：按文件名排序会专挑弱简历 ⇒ 45/45 落层 C ⇒ 抽了有偏样本）",
             "纪律": "**抽样不看分数 / 不看档位 / 不看判定** ⇒ 不挑有利样本",
         },
         "inputs": list(hold) + added,
