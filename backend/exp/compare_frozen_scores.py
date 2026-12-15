@@ -10,9 +10,15 @@
 
 ## 怎么算 ✓✓
 
-冻结件里的「定稿分」**就是尺子的「现状分数」**（`exp/holdout_eval.py --freeze` 读的就是
-探针产物 `aijm_caliber_reqs.json` ⇒ 同一把尺子）✓✓
-⇒ ⇒ 所以：**重跑一次留出集探针 ⇒ 逐组比「现状分数」/「覆盖度」** ⇒ 全等 ⇒ 冻结件没脏 ✓✓
+⚠️ **别拿探针产物里的「现状分数」直接比** ✓✓ —— 那是**另一个量**：
+低覆盖组在探针那边是 `None`，在冻结件这边是**兜底分**（数字）⇒ 比出来会误报 36 组「有差异」⚠️⚠️
+
+⇒ ⇒ **正确口径 = 冻结件自己的计算路径** ✓✓ ⇒ 复用
+`exp/ab_binding_compare.py::score_rows`（= `recompute(rows, FINAL_SPEC)`，
+`FINAL_SPEC` 就是**定稿格**：六件臂 + γ=0 + 护栏 0.40 ✓✓）
+⇒ ⇒ 这也是 `ab_binding_compare.py` 自己**硬停对账**时用的那一套 ✓✓ ⇒ **同一把尺子** ✓✓
+
+⇒ ⇒ **比对**：新产物算出的 `S`/`C` vs 冻结件里的「定稿分」/「定稿覆盖度」⇒ 全等 ⇒ 冻结件没脏 ✓✓
 
 ## 用法 ✓✓
 
@@ -21,9 +27,8 @@ cd backend
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/compare_frozen_scores.py <探针产物目录>
 ```
 
-⚠️ 产物目录里要有 `aijm_caliber_probe.json`（探针自己写的那个）✓✓
-⚠️ 冻结件路径**默认取仓库内的** `exp/holdout/holdout60_product_scores_final.json` ✓✓
-（不写死本机盘符 ⇒ 不破仓库卫生 ✓✓）
+⚠️ 产物目录里要有 `aijm_caliber_reqs.json`（探针写的那个）✓✓
+⚠️ 冻结件路径**默认取仓库内的**（81 组那版优先）✓✓（不写死本机盘符 ⇒ 不破仓库卫生 ✓✓）
 """
 from __future__ import annotations
 
@@ -34,6 +39,12 @@ from pathlib import Path
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 BACKEND = Path(__file__).resolve().parent.parent
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(BACKEND))
+
+from ab_binding_compare import score_rows  # noqa: E402  —— 冻结件同款计算路径 ✓✓
+
 #: **当前闸门件 = 81 组定稿格冻结件**（扩样并入后重冻）✓✓ —— 存在就优先用它 ✓✓
 FROZEN_81 = BACKEND / "exp" / "holdout" / "holdout81_product_scores_final.json"
 FROZEN_60 = BACKEND / "exp" / "holdout" / "holdout60_product_scores_final.json"
@@ -51,19 +62,17 @@ def main() -> None:
         print("用法：compare_frozen_scores.py <探针产物目录>")
         sys.exit(1)
     out_dir = Path(sys.argv[1])
-    probe_path = out_dir / "aijm_caliber_probe.json"
-    if not probe_path.is_file():
-        print(f"[错] 找不到探针产物：{probe_path}")
+    reqs_path = out_dir / "aijm_caliber_reqs.json"
+    if not reqs_path.is_file():
+        print(f"[错] 找不到探针产物：{reqs_path}")
         sys.exit(1)
     frozen_path = _pick_frozen()
     if not frozen_path.is_file():
         print(f"[错] 找不到冻结件：{frozen_path}")
         sys.exit(1)
 
-    probe = {
-        r["name"]: r
-        for r in json.loads(probe_path.read_text(encoding="utf-8"))["rows"]
-    }
+    # ⚠️ **冻结件同款计算路径**（`recompute(rows, FINAL_SPEC)` = 定稿格）✓✓
+    scored = score_rows(str(reqs_path))
     frozen = json.loads(frozen_path.read_text(encoding="utf-8"))
     prod = frozen["产品侧"]
 
@@ -71,40 +80,34 @@ def main() -> None:
     details = []
     for item in prod:
         name = item["name"]
-        row = probe.get(name)
-        if row is None:
+        sc = scored.get(name)
+        if sc is None:
             missing += 1
-            details.append((name, ["探针产物里没有这一组"]))
+            details.append((name, ["重算产物里没有这一组"]))
             continue
         bad = []
-        # 分数：探针的「现状分数」== 产品口径
-        # （2026-12-17 实跑取证：dw15_21 探针 36.961337092227 == 生产报告 36.961337092227，逐位相同）✓✓
-        pv, fv = row.get("现状分数"), item.get("定稿分")
-        if pv is None or fv is None:
-            if pv is not fv:
-                bad.append(f"现状分数(探针 {pv}) vs 定稿分(冻结 {fv})")
-        elif isinstance(pv, float) and isinstance(fv, float):
-            if abs(pv - fv) > 1e-9:
-                bad.append(f"定稿分: {fv:.9f} → {pv:.9f}")
-        elif pv != fv:
-            bad.append(f"定稿分: {fv} → {pv}")
-        # 覆盖度：探针行没有顶层「覆盖度」⇒ 取「各选项.a.覆盖度」
-        # （a 变体不改对齐 ⇒ 它的覆盖度就是现制覆盖度）✓✓
-        cov_pv = ((row.get("各选项") or {}).get("a") or {}).get("覆盖度")
-        cov_fv = item.get("定稿覆盖度")
-        if cov_pv is None or cov_fv is None:
-            if cov_pv is not cov_fv:
-                bad.append(f"覆盖度(探针 {cov_pv}) vs 定稿覆盖度(冻结 {cov_fv})")
-        elif abs(cov_pv - cov_fv) > 1e-9:
-            bad.append(f"定稿覆盖度: {cov_fv:.9f} → {cov_pv:.9f}")
+        # 分数 ✓✓（两边的 None 都要当真值比，不能当 0）
+        s_new, s_frozen = sc.get("S"), item.get("定稿分")
+        if s_new is None or s_frozen is None:
+            if s_new is not s_frozen:
+                bad.append(f"定稿分: {s_frozen} → {s_new}")
+        elif abs(s_new - s_frozen) > 1e-9:
+            bad.append(f"定稿分: {s_frozen:.9f} → {s_new:.9f}")
+        # 覆盖度 ✓✓
+        c_new, c_frozen = sc.get("C"), item.get("定稿覆盖度")
+        if c_new is None or c_frozen is None:
+            if c_new is not c_frozen:
+                bad.append(f"定稿覆盖度: {c_frozen} → {c_new}")
+        elif abs(c_new - c_frozen) > 1e-9:
+            bad.append(f"定稿覆盖度: {c_frozen:.9f} → {c_new:.9f}")
         if bad:
             diff += 1
             details.append((name, bad))
         else:
             same += 1
 
-    print(f"[对账] 冻结件 {frozen_path.name}（{len(prod)} 组）· 探针 {len(probe)} 组")
-    print(f"[对账] **逐位相同 {same} 组** · **有差异 {diff} 组** · **探针里缺 {missing} 组**")
+    print(f"[对账] 冻结件 {frozen_path.name}（{len(prod)} 组）· 重算 {len(scored)} 组")
+    print(f"[对账] **逐位相同 {same} 组** · **有差异 {diff} 组** · **缺 {missing} 组**")
     for name, bad in details[:20]:
         print(f"    ✗ {name}：" + " | ".join(bad))
     if diff == 0 and missing == 0:
