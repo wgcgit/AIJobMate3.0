@@ -1,0 +1,223 @@
+{
+ "说明": "数仓家族专用样本 40 组（5 JD × 8 简历）⇒ **用来测 x1 的真伤/矩阵一致率/假升**（锚定集与留出集里都没有数仓 JD ⇒ 这三条口径原本空转）✓✓；jd_03_data 是**非数仓对照组** ⇒ 看 x1 在非数仓 JD 上是否仍然零影响 ✓✓",
+ "生成时间": "2026-12-16",
+ "JD说明": {
+  "15": "数仓开发",
+  "17": "实时数仓",
+  "18": "数据治理与质量",
+  "19": "数据资产与指标平台",
+  "03": "数据分析（对照组）"
+ },
+ "简历说明": {
+  "21": "数仓开发 6 年",
+  "22": "数据治理 7 年",
+  "23": "实时数仓 4 年",
+  "24": "初级数仓 2 年",
+  "07": "数据分析师 4 年",
+  "04": "数据分析师 5 年",
+  "10": "Java 后端",
+  "11": "后端/基础架构"
+ },
+ "inputs": [
+  {
+   "name": "dw15_21",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_21_dw_dev.txt"
+  },
+  {
+   "name": "dw15_22",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_22_dw_gov.txt"
+  },
+  {
+   "name": "dw15_23",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_23_dw_realtime.txt"
+  },
+  {
+   "name": "dw15_24",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_24_dw_jr.txt"
+  },
+  {
+   "name": "dw15_07",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "dw15_04",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "dw15_10",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "dw15_11",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "dw17_21",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_21_dw_dev.txt"
+  },
+  {
+   "name": "dw17_22",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_22_dw_gov.txt"
+  },
+  {
+   "name": "dw17_23",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_23_dw_realtime.txt"
+  },
+  {
+   "name": "dw17_24",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_24_dw_jr.txt"
+  },
+  {
+   "name": "dw17_07",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "dw17_04",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "dw17_10",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "dw17_11",
+   "jd": "newjd_drafts/jd_17_dw_realtime.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "dw18_21",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_21_dw_dev.txt"
+  },
+  {
+   "name": "dw18_22",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_22_dw_gov.txt"
+  },
+  {
+   "name": "dw18_23",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_23_dw_realtime.txt"
+  },
+  {
+   "name": "dw18_24",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_24_dw_jr.txt"
+  },
+  {
+   "name": "dw18_07",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "dw18_04",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "dw18_10",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "dw18_11",
+   "jd": "newjd_drafts/jd_18_dw_gov.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "dw19_21",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_21_dw_dev.txt"
+  },
+  {
+   "name": "dw19_22",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_22_dw_gov.txt"
+  },
+  {
+   "name": "dw19_23",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_23_dw_realtime.txt"
+  },
+  {
+   "name": "dw19_24",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_24_dw_jr.txt"
+  },
+  {
+   "name": "dw19_07",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "dw19_04",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "dw19_10",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "dw19_11",
+   "jd": "newjd_drafts/jd_19_dw_asset.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "dw03_21",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_21_dw_dev.txt"
+  },
+  {
+   "name": "dw03_22",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_22_dw_gov.txt"
+  },
+  {
+   "name": "dw03_23",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_23_dw_realtime.txt"
+  },
+  {
+   "name": "dw03_24",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_24_dw_jr.txt"
+  },
+  {
+   "name": "dw03_07",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "dw03_04",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "dw03_10",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "dw03_11",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_11_java_infra.txt"
+  }
+ ]
+}

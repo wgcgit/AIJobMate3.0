@@ -1,0 +1,327 @@
+{
+ "labels": [
+  {
+   "name": "dw15_21",
+   "band": "良好",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "数仓建模、Hive/Spark批处理、质量血缘及指标沉淀均有实证且有量化成果，但复杂SQL性能优化未明确证明。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw15_22",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "7年数据治理与质量经验且学历达标，但SQL、数仓建模开发及Hive/Spark批处理均缺证。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw15_23",
+   "band": "良好",
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "4年本科门槛满足，具备Hive/Spark SQL、实时数仓分层及监控经验，但维度建模、离线调度和血缘质量证据不足。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw15_24",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "虽具备SQL、Hive和批处理经验，但仅2年经历，未达3年硬门槛，且建模与数据质量血缘能力未证明。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw15_07",
+   "band": "一般",
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有4年数据分析及SQL/Hive/Python基础，但数仓建模、调度、性能优化和质量血缘未体现。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw15_04",
+   "band": "一般",
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "具备SQL、Hive、Python及数据处理经验，但未证明数仓建模、调度、质量血缘和3年数仓开发经历。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw15_10",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "以Java后端为主，仅有MySQL建模和复杂SQL，缺少数仓分层、Hive/Spark及调度质量经验。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw15_11",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "以Java后端和高并发为主，仅有MySQL复杂SQL与建模经历，未证明数仓核心栈及相关经验。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_21",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "年限学历及数仓建模达标，但缺少Flink、Kafka、CDC等实时链路经验",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_22",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历聚焦数据治理与质量，未证明Flink/Kafka、CDC、实时数仓建模或大数据开发经验。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_23",
+   "band": "良好",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "4年本科满足门槛，核心实时栈与湖仓均有实绩，但复杂SQL及性能优化未充分证明。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_24",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "仅2年且以Hive离线跑批为主，未体现Flink、Kafka、CDC或实时数仓经验。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_07",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历以数据分析为主，未证明Flink、Kafka、CDC、实时数仓建模及大数据开发经验。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_04",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历以数据分析为主，未证明Flink/Kafka、CDC、实时数仓或湖仓开发经验，岗位核心不匹配。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_10",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "以Java后端为主，缺乏Flink、CDC、实时数仓建模及湖仓经验",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw17_11",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历以Java后端为主，仅有Kafka接入和SQL经验，缺Flink、CDC、实时数仓及大数据开发证据。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_21",
+   "band": "良好",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6年数据开发且本科达标，质量监控、元数据、血缘和资产实践有量化成果，但数据标准、对账及安全分级未明确。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_22",
+   "band": "优秀",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "7年相关经验且本科，满足门槛；集团级治理、质量、血缘及资产实践均有量化成果。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_23",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备4年数据开发及数仓建模经验，但未证明元数据、数据标准、质量规则、对账、血缘和资产登记等核心能力。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_24",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "仅2年相关经验，未达3年门槛，且缺少元数据、数据标准、质量监控及血缘实践。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_07",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "4年数据分析但未体现治理、元数据、质量监控、血缘或数据开发经验，核心门槛与岗位族均不匹配。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_04",
+   "band": "一般",
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有5年数据分析及SQL/Python经验，但未体现元数据、数据标准、质量监控、血缘和对账闭环，治理核心能力缺证。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_10",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "以Java后端为主，仅有数据库建模与SQL经历，未体现数据治理、质量监控及血缘经验",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw18_11",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历核心是Java后端与高并发，未证明数据治理、质量监控、元数据、血缘或对账经验，岗位族不符。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_21",
+   "band": "良好",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6年本科门槛满足，数仓建模、指标沉淀及离线调度经验扎实，但资产服务化与指标平台证据不足。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_22",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "年限学历达标，资产登记、口径统一及血缘质量经验扎实，但数仓建模、SQL调度和平台服务化缺证",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_23",
+   "band": "一般",
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "具备实时数仓、指标计算和SQL经验且门槛达标，但资产服务、统一口径及离线调度缺证明显。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_24",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "仅2年相关经验，未达3年硬门槛，且指标体系、资产服务及数仓建模均缺证。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_07",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "有指标体系与SQL经验，但数仓建模、调度及资产服务化等核心能力缺证。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_04",
+   "band": "一般",
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "有指标体系、SQL和取数经验，但数仓建模、资产服务、调度及平台开发未证明，相关年限也有疑问。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_10",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历以Java后端和高并发为主，缺少数仓分层、指标体系、数据资产服务及离线调度经验，岗位族不匹配。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw19_11",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "虽满足年限学历且有SQL建模，但缺乏数仓、指标体系、资产服务及离线调度经验。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_21",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "年限学历及SQL达标，但缺少Python、统计实验和增长分析证据，核心职责匹配不足。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_22",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历聚焦数据治理与质量工程，未证明SQL、Python、统计实验或增长分析经验，核心岗位栈明显不符。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_23",
+   "band": "一般",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备SQL、报表及指标看板经验，但缺Python、统计实验和增长分析证据。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_24",
+   "band": "一般",
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "具备统计学本科及SQL、Python数据处理基础，但仅2年经验且缺少增长分析、A/B实验等核心证据。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_07",
+   "band": "良好",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "4年本科统计背景满足门槛，增长分析、SQL/Python、A/B实验和用户分层均有实证，但复杂SQL及建模证据略弱。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_04",
+   "band": "良好",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "5年数据分析、统计学硕士，增长、SQL/Python、A/B实验和用户分层均有量化实绩；复杂SQL与建模证据略弱。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_10",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历主要为后端开发，虽有SQL和数据库建模，但未证明Python、统计/A-B、增长分析或数据分析年限，岗位族不匹配。",
+   "_轮次": "R2"
+  },
+  {
+   "name": "dw03_11",
+   "band": "不匹配",
+   "confidence": "high",
+   "seen_score": false,
+   "why": "简历以Java后端架构为主，仅有SQL报表经验，缺Python、统计学、A/B实验及增长分析证据。",
+   "_轮次": "R2"
+  }
+ ],
+ "失败": [],
+ "轮次": "R2",
+ "模型": "Minimax-M4"
+}

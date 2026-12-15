@@ -462,6 +462,8 @@ def main() -> int:
                                                   "holdout81_human.json"))
     ap.add_argument("--expect", type=int, default=81,
                     help="应有的组数（缺组 ⇒ 报错停下；当前标注包 = 81 组）")
+    ap.add_argument("--manifest", default="",
+                    help="**组名清单**（给了就用清单里的组名当「应有组名」⇒ 别的样本用同款机制）✓✓")
     ap.add_argument("--md-out", default="",
                     help="**合并版 Markdown 表**的输出路径（与 50 组那轮同规格）✓✓")
     args = ap.parse_args()
@@ -481,14 +483,22 @@ def main() -> int:
 
     got = {r["name"] for r in merged}
     pending_names = set(info["待裁决"])
-    missing = [f"留出_{i:02d}" for i in range(1, args.expect + 1)
-               if f"留出_{i:02d}" not in got and f"留出_{i:02d}" not in pending_names]
-    # ⚠️ **多出来的组**（提交里有、但超出 --expect 的范围）⇒ 停下 ✓✓
+    # ⚠️ **应有组名清单** ✓✓ ——
+    #   默认 = 留出集的 `留出_01`…`留出_<expect>`；
+    #   给了 `--manifest` ⇒ **清单里的组名就是应有组名**（别的样本用同款机制）✓✓
+    if args.manifest:
+        _man = json.loads(_read(args.manifest))
+        expected = [i["name"] for i in _man.get("inputs", [])]
+    else:
+        expected = [f"留出_{i:02d}" for i in range(1, args.expect + 1)]
+    if args.expect and len(expected) != args.expect:
+        print(f"[组数] 清单里有 {len(expected)} 组，但 --expect={args.expect} ⇒ 停下")
+        return 2
+    exp_set = set(expected)
+    missing = [n for n in expected if n not in got and n not in pending_names]
+    # ⚠️ **多出来的组**（提交里有、但超出应有组名清单）⇒ 停下 ✓✓
     # ⇒ 否则「只标了前 60 组」会**假装完整**地写出一份「81 组正本」⇒ 评估脚本照样能跑 ⇒ **静默半份** ⚠️
-    extra = sorted(n for n in got
-                   if n not in pending_names
-                   and not (n.startswith("留出_") and n[3:].isdigit()
-                            and 1 <= int(n[3:]) <= args.expect))
+    extra = sorted(n for n in got if n not in pending_names and n not in exp_set)
     if extra:
         print(f"[多组] 提交里有 {len(extra)} 组超出 --expect={args.expect} 的范围："
               f"{', '.join(extra[:12])}" + (" …" if len(extra) > 12 else ""))
@@ -517,7 +527,7 @@ def main() -> int:
         return 3
 
     out_doc = {
-        "说明": f"留出集人工盲标正本（{args.expect} 组）"
+        "说明": f"盲标正本（{args.expect} 组）"
                 f"：标注员 {who_a}" + (f" + {who_b}" if who_b else "（单人）")
                 + (" + 主理人裁决" if adjudications else ""),
         "标注者": who_a + (f" + {who_b}" if who_b else ""),

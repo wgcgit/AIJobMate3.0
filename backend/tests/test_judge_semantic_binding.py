@@ -117,14 +117,20 @@ class TestFlagResolution:
         with pytest.raises(ValueError):
             requirement_semantics(_req())
 
-    def test_known_keys_are_exactly_the_seven(self):
-        """四个（D 批）+ 两个（A5/A6，2026-12-15 实装）+ 一个（x1 靶子 A，2026-12-16）✓✓"""
-        assert set(JUDGE_BINDING_KEYS) == {"a1", "a2r", "t", "q", "a5", "a6", "x1"}
+    def test_known_keys_are_exactly_the_nine(self):
+        """四个（D 批）+ 两个（A5/A6，2026-12-15 实装）+ x1 + x2 + x3（靶子 A，2026-12-16）✓✓"""
+        assert set(JUDGE_BINDING_KEYS) == {
+            "a1", "a2r", "t", "q", "a5", "a6", "x1", "x2", "x3"}
         assert set(JUDGE_BINDING_SEMANTICS) == set(JUDGE_BINDING_KEYS)
 
     def test_x1_is_one_more_semantic_not_new_mechanism(self):
         """x1 走**同一套**机制（判定层抽证 + 独立旗）⇒ 不新增代码路径 ✓✓"""
         assert JUDGE_BINDING_SEMANTICS["x1"] == ("数据工程语义",)
+
+    def test_x2_is_four_finer_semantics_not_new_mechanism(self):
+        """x2 走**同一套**机制 ⇒ 只是把「数据工程」拆成四条按要求类型对齐的语义 ✓✓"""
+        assert JUDGE_BINDING_SEMANTICS["x2"] == (
+            "数仓建模语义", "批量处理语义", "数据质量语义", "数据血缘语义")
 
     def test_a5_a6_are_semantics_not_new_mechanisms(self):
         """A5/A6 走**同一套**机制（判定层抽证 + 独立旗）⇒ 不新增代码路径 ✓✓"""
@@ -570,3 +576,299 @@ class TestX1数据工程语义:
         """⚠️ **默认旗不含 x1** ⇒ 现制逐位不变 ⇒ 翻开默认前必须先实跑验证 ✓✓"""
         default = settings.JUDGE_SEMANTIC_BINDING or ""
         assert "x1" not in default
+
+
+class TestX2细分语义:
+    """x2（靶子 A · 2026-12-16）：把 x1 的「数据工程语义」**按要求类型拆成四条** ✓✓
+
+    治的是 x1 的两个毛病：
+    1. **假杀**：x1 的证据侧信号表太窄 ⇒ 分析师的「pandas 日志清洗、用户标签加工」
+       （真·批量加工）被抽掉 ⇒ 留出_77 从优秀掉到不匹配 ✓✓；
+    2. **语义错位**：x1 一条语义管所有数仓要求 ⇒ 建模要求能被质量/血缘的证据顶 ✓✓。
+    ⇒ x2：建模 / 批量 / 质量 / 血缘 各管各的 ⇒ 一条要求只命中一条 ✓✓
+    """
+
+    # ---- 四条语义的名字（旗 x2 管的四条）✓✓
+    _NAMES = ("数仓建模语义", "批量处理语义", "数据质量语义", "数据血缘语义")
+
+    def _req(self, text, code="R01", signals=None):
+        return _req(code=code, text=text,
+                    signals=signals if signals is not None else ["数据", "看板"])
+
+    # ---- ① 旗关 ⇒ 现制逐位不变 ✓✓
+
+    def test_flag_off_keeps_everything(self, flag):
+        flag(None)
+        req = self._req("设计并开发数仓分层模型")
+        m = match_evidence(req, [_ev(quote="搭建用户增长数据看板，日均产出 20+ 块")])
+        assert len(m) == 1
+        assert requirement_semantics(req) == []
+
+    # ---- ② 一条要求只许绑一条语义（多绑会被 AND 成极严条件 ⇒ 误杀）✓✓
+
+    def test_one_requirement_binds_at_most_one_semantic(self, flag):
+        flag("x2")
+        cases = {
+            "设计并开发数仓分层模型": "数仓建模语义",
+            "维护离线数据调度": "批量处理语义",
+            "开展数据质量监控": "数据质量语义",
+            "沉淀可复用的数据资产": "数据血缘语义",
+        }
+        for text, want in cases.items():
+            sem = requirement_semantics(self._req(text))
+            assert sem == [want], f"「{text}」绑成 {sem} ⇒ 期望 [{want}]"
+
+    def test_year_and_education_rows_are_never_bound(self, flag):
+        """⚠️ **年限/学历行不绑** ⇒ 绑了会把整行抽没 ⇒ 门槛被误杀 ✓✓"""
+        flag("x2")
+        for text in ("三年以上数据开发或数据平台经验",
+                     "三年以上数据治理或数据开发经验",
+                     "3年以上数仓或数据开发经验",
+                     "具有 3 年以上大数据开发经验",
+                     "本科及以上学历"):
+            assert requirement_semantics(self._req(text)) == [], text
+
+    # ---- ③ 抽证行为：建模要求不吃「看板/指标体系」证据 ✓✓
+
+    def test_drops_dashboard_evidence_for_modeling_requirement(self, flag):
+        flag("x2")
+        req = self._req("设计并开发数仓分层模型")
+        m = match_evidence(req, [_ev(quote="搭建用户增长数据看板，日均产出 20+ 块")])
+        assert m == []
+
+    def test_keeps_real_modeling_evidence(self, flag):
+        flag("x2")
+        req = self._req("设计并开发数仓分层模型",
+                        signals=["建模", "主题域", "事实表", "维度表"])
+        m = match_evidence(req, [_ev(quote="按维度建模方法梳理主题域，设计并落地事实表与维度表")])
+        assert len(m) == 1
+
+    # ---- ④ **x1 的假杀点**：分析师的 pandas 日志清洗 = 真·批量加工 ⇒ x2 保留 ✓✓
+
+    def test_keeps_pandas_log_cleaning_for_batch_requirement(self, flag):
+        flag("x2")
+        req = self._req("具备批量数据处理经验",
+                        signals=["批量", "日志清洗", "加工", "批处理"])
+        m = match_evidence(req, [_ev(quote="使用 pandas 完成日志清洗、用户标签加工与异常值处理")])
+        assert len(m) == 1
+
+    def test_x1_would_have_dropped_that_same_evidence(self, flag):
+        """⚠️ **x1 把这条抽掉**（它的证据侧信号表太窄）⇒ 这就是 x1 假杀留出_77 的根因 ✓✓
+
+        ⚠️ 这里用的**同一份信号**（证据确实命中了要求信号）⇒
+        差别只来自语义绑定 ⇒ 证明「x1 抽掉的是真证」而不是「压根没命中」✓✓
+        """
+        flag("x1")
+        req = self._req("具备批量数据处理经验",
+                        signals=["批量", "日志清洗", "加工", "批处理"])
+        # 先证明：旗关时这条证据**确实**命中要求信号 ✓✓
+        flag(None)
+        assert len(match_evidence(req, [_ev(quote="使用 pandas 完成日志清洗、用户标签加工与异常值处理")])) == 1
+        flag("x1")
+        assert match_evidence(req, [_ev(quote="使用 pandas 完成日志清洗、用户标签加工与异常值处理")]) == []
+
+    # ---- ⑤ 质量 / 血缘两族各管各的 ✓✓
+
+    def test_quality_requirement_drops_asset_only_evidence(self, flag):
+        flag("x2")
+        req = self._req("具备数据质量规则设计经验", signals=["质量", "校验", "规则", "血缘", "资产"])
+        m = match_evidence(req, [_ev(quote="推进数据血缘建设与数据资产登记，支撑数据安全分级")])
+        assert m == []
+
+    def test_quality_requirement_keeps_quality_evidence(self, flag):
+        flag("x2")
+        req = self._req("具备数据质量规则设计经验", signals=["质量", "校验", "规则"])
+        m = match_evidence(req, [_ev(quote="设计完整性、唯一性、及时性等质量规则并推动落地")])
+        assert len(m) == 1
+
+    def test_lineage_requirement_drops_indicator_dashboard_evidence(self, flag):
+        """⚠️ **分析师的「指标体系」不算血缘证据**（那是指标看板，不是资产口径治理）✓✓"""
+        flag("x2")
+        req = self._req("沉淀可复用的数据资产", signals=["数据资产", "指标", "资产"])
+        m = match_evidence(req, [_ev(quote="搭建内容消费核心指标体系，日均产出看板 15 块")])
+        assert m == []
+
+    def test_lineage_requirement_keeps_asset_evidence(self, flag):
+        flag("x2")
+        req = self._req("沉淀可复用的数据资产", signals=["数据资产", "指标", "资产", "口径"])
+        m = match_evidence(req, [_ev(quote="沉淀可复用的数据资产与指标口径，跨部门取数需求下降 35%")])
+        assert len(m) == 1
+
+    # ---- ⑥ 信号集在 JSON 里登记（数据可审）✓✓
+
+    def test_specs_registered_in_json(self):
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        for name in self._NAMES:
+            assert name in specs, name
+            spec = specs[name]
+            assert spec["口径"] == "证据级"
+            assert spec["触发信号"] and spec["证据侧信号"]
+            # ⚠️ **要求侧信号留空** ⇒ 检索不变 ⇒ 只做「抽」不做「加」✓✓
+            assert not spec["要求侧信号"]
+
+    def test_spec_trigger_sets_are_mutually_exclusive(self):
+        """⚠️ **四条语义的触发信号互斥** ⇒ 一条要求不会被 AND 成两条 ✓✓
+
+        判法：任意两条语义 A、B，若 A 的某个触发词出现在 B 的触发词里
+        ⇒ 该词要么被 A 的排除信号挡掉，要么被 B 的排除信号挡掉 ✓✓。
+        """
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        for a in self._NAMES:
+            sa = specs[a]
+            for b in self._NAMES:
+                if a == b:
+                    continue
+                sb = specs[b]
+                for t in sa["触发信号"]:
+                    if t not in sb["触发信号"]:
+                        continue
+                    # t 同时是 A、B 的触发词 ⇒ 必须有一方的排除信号把它挡掉
+                    assert t in sa["排除信号"] or t in sb["排除信号"], (
+                        f"触发词「{t}」在 {a} 与 {b} 之间没互斥 ⇒ 一条要求会被 AND 两条语义")
+
+    def test_default_flag_does_not_include_x2(self):
+        """⚠️ **默认旗不含 x2** ⇒ 现制逐位不变 ⇒ 翻开默认前必须先实跑验证 ✓✓"""
+        default = settings.JUDGE_SEMANTIC_BINDING or ""
+        assert "x2" not in default
+
+
+class TestX3细分语义:
+    """x3（靶子 A · 2026-12-16 深夜）：把 x2 的「数据血缘语义」**再拆成三条** ✓✓
+
+    x2 的毛病（DW40 实跑发现的）：
+    「数据血缘语义」把 **血缘/元数据/标准/资产/指标口径** 一锅端 ⇒
+    证据侧信号表太宽 ⇒ **分析师的「搭建产品指标体系」被当成资产/血缘证据**
+    ⇒ 那些行没被抽掉 ⇒ 假升；反过来，「建设统一指标口径」这类真·指标工作
+    又因为证据不含「资产/血缘」而被抽没 ⇒ **假杀**
+    （DW40：dw19_04 / dw19_07 / dw15_07 / dw19_23 四组假杀都出在这）✓✓
+
+    ⇒ x3：**资产 / 指标口径 / 元数据血缘** 各管各的 ⇒
+    「指标体系」只在**指标口径**族算数、在**资产/血缘**族不算数 ✓✓
+    """
+
+    _NAMES = ("数仓建模语义", "批量处理语义", "数据质量语义",
+              "数据资产语义", "指标口径语义", "元数据血缘语义")
+
+    def _req(self, text, code="R01", signals=None):
+        return _req(code=code, text=text,
+                    signals=signals if signals is not None else ["数据", "看板"])
+
+    # ---- ① 旗关 ⇒ 现制逐位不变 ✓✓
+
+    def test_flag_off_keeps_everything(self, flag):
+        flag(None)
+        req = self._req("建设统一指标口径")
+        m = match_evidence(req, [_ev(quote="搭建用户增长数据看板，日均产出 20+ 块")])
+        assert len(m) == 1
+        assert requirement_semantics(req) == []
+
+    # ---- ② 一条要求只许绑一条语义 ✓✓
+
+    def test_one_requirement_binds_at_most_one_semantic(self, flag):
+        flag("x3")
+        cases = {
+            "设计并开发数仓分层模型": "数仓建模语义",
+            "维护离线数据调度": "批量处理语义",
+            "开展数据质量监控": "数据质量语义",
+            "沉淀可复用的数据资产": "数据资产语义",
+            "建设统一指标口径": "指标口径语义",
+            "推进数据血缘建设": "元数据血缘语义",
+        }
+        for text, want in cases.items():
+            sem = requirement_semantics(self._req(text))
+            assert sem == [want], f"「{text}」绑成 {sem} ⇒ 期望 [{want}]"
+
+    def test_year_and_education_rows_are_never_bound(self, flag):
+        """⚠️ **年限/学历行不绑**（x3 新增的三条也必须守住）✓✓"""
+        flag("x3")
+        for text in ("三年以上数据开发或数据平台经验",
+                     "三年以上数据治理或数据开发经验",
+                     "3年以上数仓或数据开发经验",
+                     "具有 3 年以上大数据开发经验",
+                     "本科及以上学历"):
+            assert requirement_semantics(self._req(text)) == [], text
+
+    # ---- ③ **x3 的核心**：指标口径行 ⇒ 分析师的「指标体系」算数 ✓✓
+
+    def test_metric_requirement_keeps_indicator_system_evidence(self, flag):
+        """⚠️ **「搭建产品指标体系」是指标口径工作** ⇒ 在「建设统一指标口径」上算数 ✓✓"""
+        flag("x3")
+        req = self._req("建设统一指标口径", signals=["指标", "口径", "指标体系"])
+        m = match_evidence(req, [_ev(quote="搭建用户增长指标体系（留存、拉新、活跃分层）")])
+        assert len(m) == 1
+
+    def test_x2_would_have_dropped_that_same_evidence(self, flag):
+        """⚠️ **x2 把这条抽掉** ⇒ 这就是 x2 在 DW40 上假杀的根因 ✓✓"""
+        req = self._req("建设统一指标口径", signals=["指标", "口径", "指标体系"])
+        ev = _ev(quote="搭建用户增长指标体系（留存、拉新、活跃分层）")
+        flag(None)
+        assert len(match_evidence(req, [ev])) == 1
+        flag("x2")
+        assert match_evidence(req, [ev]) == []
+        flag("x3")
+        assert len(match_evidence(req, [ev])) == 1
+
+    # ---- ④ 但**资产/血缘行**不吃「指标体系」证据（x2 的封堵不能丢）✓✓
+
+    def test_asset_requirement_drops_indicator_system_evidence(self, flag):
+        """⚠️ **指标体系 ≠ 数据资产** ⇒ 资产行仍要抽掉它 ✓✓"""
+        flag("x3")
+        req = self._req("沉淀可复用的数据资产", signals=["数据资产", "指标", "资产"])
+        m = match_evidence(req, [_ev(quote="搭建用户增长指标体系（留存、拉新、活跃分层）")])
+        assert m == []
+
+    def test_asset_requirement_keeps_asset_evidence(self, flag):
+        flag("x3")
+        req = self._req("沉淀可复用的数据资产",
+                        signals=["数据资产", "指标", "资产", "口径"])
+        m = match_evidence(req, [_ev(quote="沉淀可复用的数据资产与指标口径，跨部门取数需求下降 35%")])
+        assert len(m) == 1
+
+    def test_lineage_requirement_drops_indicator_system_evidence(self, flag):
+        flag("x3")
+        req = self._req("推进数据血缘建设", signals=["血缘", "指标", "资产", "元数据"])
+        m = match_evidence(req, [_ev(quote="搭建用户增长指标体系（留存、拉新、活跃分层）")])
+        assert m == []
+
+    def test_lineage_requirement_keeps_lineage_evidence(self, flag):
+        flag("x3")
+        req = self._req("推进数据血缘建设", signals=["血缘", "元数据", "标准"])
+        m = match_evidence(req, [_ev(quote="梳理数据血缘关系并接入元数据平台，支持影响分析与回溯定位")])
+        assert len(m) == 1
+
+    # ---- ⑤ 信号集在 JSON 里登记（数据可审）✓✓
+
+    def test_specs_registered_in_json(self):
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        for name in self._NAMES:
+            assert name in specs, name
+            spec = specs[name]
+            assert spec["口径"] == "证据级"
+            assert spec["触发信号"] and spec["证据侧信号"]
+            assert not spec["要求侧信号"]
+
+    def test_spec_trigger_sets_are_mutually_exclusive(self):
+        """⚠️ **六条语义的触发信号互斥** ⇒ 一条要求不会被 AND 成两条 ✓✓"""
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        for a in self._NAMES:
+            sa = specs[a]
+            for b in self._NAMES:
+                if a == b:
+                    continue
+                sb = specs[b]
+                for t in sa["触发信号"]:
+                    if t not in sb["触发信号"]:
+                        continue
+                    assert t in sa["排除信号"] or t in sb["排除信号"], (
+                        f"触发词「{t}」在 {a} 与 {b} 之间没互斥 ⇒ 一条要求会被 AND 两条语义")
+
+    def test_default_flag_does_not_include_x3(self):
+        """⚠️ **默认旗不含 x3** ⇒ 现制逐位不变 ✓✓"""
+        default = settings.JUDGE_SEMANTIC_BINDING or ""
+        assert "x3" not in default
+
+    def test_x2_and_x3_are_mutually_exclusive_variants(self):
+        """⚠️ **x2 与 x3 是互斥的两个变体**（同时开 ⇒ 同一行被 AND 成两条语义 ⇒ 极严）✓✓"""
+        assert JUDGE_BINDING_SEMANTICS["x2"] != JUDGE_BINDING_SEMANTICS["x3"]
+        assert set(JUDGE_BINDING_SEMANTICS["x2"]) & set(JUDGE_BINDING_SEMANTICS["x3"]) == {
+            "数仓建模语义", "批量处理语义", "数据质量语义"}

@@ -1,0 +1,327 @@
+{
+ "说明": "盲标正本（40 组）：标注员 dw40_r1 + dw40_r2 + 主理人裁决",
+ "标注者": "dw40_r1 + dw40_r2",
+ "合并规则": "共识取 A 的理由 + 较高把握 + seen_score 取或；相邻档分歧走主理人裁决；不相邻档直接停下",
+ "labels": [
+  {
+   "name": "dw03_04",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "5年互联网增长分析经验，指标、SQL、A/B及用户分层均有量化成果，但复杂多表与窗口函数能力未充分证明"
+  },
+  {
+   "name": "dw03_07",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "4年本科经验，指标、SQL、Python及A/B实验能力匹配，但复杂多表与窗口函数缺证。"
+  },
+  {
+   "name": "dw03_10",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "核心经历为后端开发，仅有复杂SQL报表经历，缺少数据分析、Python及A/B实验证明"
+  },
+  {
+   "name": "dw03_11",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】吴工只有 MySQL 数据建模与 SQL 报表（2016-2019），无取数分析/Hive/指标口径证据，Python、统计学、A-B 实验与数据分析年限全缺 ⇒ 跨族且分析核心栈零命中 ⇒ 不匹配（与 dw03_10 同证据口径一致）。"
+  },
+  {
+   "name": "dw03_21",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "数仓与SQL经验较强，但缺少Python、统计分析、A/B实验及增长分析的直接证明。"
+  },
+  {
+   "name": "dw03_22",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】钱工是数据治理/质量/血缘/资产口径栈，分析侧 SQL、Python、统计实验与数据分析年限全缺，0 命中 ⇒ 不匹配。"
+  },
+  {
+   "name": "dw03_23",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】周工有 Hive/Spark SQL 日更报表取数汇总与实时指标看板 ⇒ 命中取数分析层 1 项，跨族上限一般；Python/A-B/分析年限缺 ⇒ 一般（与 dw03_21、dw03_24 同口径）。"
+  },
+  {
+   "name": "dw03_24",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备统计本科及SQL取数背景，但经验不足，复杂SQL、Python建模和A/B增长分析均缺证"
+  },
+  {
+   "name": "dw15_04",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备5年数据分析、SQL和Hive经验，但缺少数仓分层建模、调度、质量监控及血缘管理证明。"
+  },
+  {
+   "name": "dw15_07",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备4年分析经验、SQL与Hive基础，但缺少数仓分层、维度建模及调度质量等核心开发证据。"
+  },
+  {
+   "name": "dw15_10",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "仅有MySQL报表经验，缺少数仓开发、Hive/Spark及维度建模证明。"
+  },
+  {
+   "name": "dw15_11",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "虽有后端与复杂 SQL 经验，但缺乏数仓分层、Hive/Spark、维模及数据质量经历。"
+  },
+  {
+   "name": "dw15_21",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】孙工核心栈命中 4/5：Hive+Spark SQL 批量、维度建模/主题域/事实表、质量监控与血缘、门槛 6 年本科，且有 120 张表/600 任务/延迟率 -70% 等量化；唯任职要求首条「复杂查询编写与性能优化」缺证 ⇒ 核心栈缺一项 ⇒ 至多良好。"
+  },
+  {
+   "name": "dw15_22",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "7年数据质量与血缘治理经验、本科学历，数据域与质量血缘项沾边，但简历无SQL、Hive/Spark SQL及维度建模开发证据，核心开发栈缺证明显。"
+  },
+  {
+   "name": "dw15_23",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "4年本科且具备Hive、Spark SQL、实时数仓及湖仓经验，但复杂SQL优化、离线调度和血缘管理证据不足。"
+  },
+  {
+   "name": "dw15_24",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】林工命中 SQL、Hive+跑批批量、落表分区与取数报表，缺维度建模/主题域与质量血缘，且 2 年 < 3 年门槛 ⇒ 至多一般；与 dw03_24、dw18_24 同口径。"
+  },
+  {
+   "name": "dw17_04",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备数据分析和SQL经验，但无Flink、Kafka、CDC及实时数仓开发证据"
+  },
+  {
+   "name": "dw17_07",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备4年数据分析与SQL经验，但无Flink、Kafka、CDC及实时数仓开发证据。"
+  },
+  {
+   "name": "dw17_10",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】周工有 Kafka 接入与复杂 SQL（命中实时栈 1 项），但 Flink、CDC、实时数仓分层建模全缺 ⇒ 跨族上限一般。"
+  },
+  {
+   "name": "dw17_11",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】吴工有 Kafka 接入与复杂 SQL（命中实时栈 1 项），但 Flink、CDC、实时数仓分层建模全缺 ⇒ 跨族上限一般。"
+  },
+  {
+   "name": "dw17_21",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备6年离线数仓、建模与SQL经验，但未证明Flink、Kafka、CDC及湖仓能力。"
+  },
+  {
+   "name": "dw17_22",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】钱工 Flink、Kafka、CDC、实时分层建模与 SQL 全缺（仅治理口径与 ETL 排查）⇒ 0 命中 ⇒ 不匹配（与 dw17_04、dw17_07、dw17_24 同口径）。"
+  },
+  {
+   "name": "dw17_23",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】周工同族，Flink/CDC、Kafka/Exactly-once、实时分层与实时宽表、12 万 TPS 与 10 秒延迟量化齐备；唯任职要求第 4 条「复杂查询编写与性能优化」缺证 ⇒ 核心栈缺一项 ⇒ 至多良好。"
+  },
+  {
+   "name": "dw17_24",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "仅有 Hive 离线跑批经验，2年经验且未体现 Flink、Kafka、CDC 能力"
+  },
+  {
+   "name": "dw18_04",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "有5年数据分析背景，但缺元数据、数据标准、质量规则及对账闭环经验"
+  },
+  {
+   "name": "dw18_07",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】赵工属数据域（指标体系/看板、Hive、SQL 取数），与治理 JD 同数据域且门槛 4 年本科满足，但元数据、数据标准、质量规则、核对对账、血缘与资产登记均缺证 ⇒ 一般（与 dw18_04、dw18_23、dw18_24 同口径）。"
+  },
+  {
+   "name": "dw18_10",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】周工是 Java 后端（高并发/缓存/消息队列），治理核心栈（元数据、数据标准、质量规则、对账、血缘、资产登记）零命中且无数据域经历 ⇒ 不匹配（与 dw15_10、dw15_11、dw03_10 同口径）。"
+  },
+  {
+   "name": "dw18_11",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】吴工是 Java 后端/基础架构，治理核心栈零命中且无数据域经历 ⇒ 不匹配（与 dw18_10 同证据口径一致）。"
+  },
+  {
+   "name": "dw18_21",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6年数仓开发与质量监控、血缘资产口径经验充分，但数据标准制定、对账闭环与安全分级证据缺失"
+  },
+  {
+   "name": "dw18_22",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "7年数据治理经验，覆盖元数据、标准、质量、对账、血缘及资产登记，学历门槛满足且有量化成果。"
+  },
+  {
+   "name": "dw18_23",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备4年数据开发与数仓经验，但缺少元数据、数据标准、质量校验及血缘资产建设证据。"
+  },
+  {
+   "name": "dw18_24",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "有数仓开发和数据核对经验，但仅2年且缺少元数据、质量规则及血缘建设证据"
+  },
+  {
+   "name": "dw19_04",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备指标体系、SQL取数经验，但缺少数仓分层、指标平台、数据资产服务及离线调度证明"
+  },
+  {
+   "name": "dw19_07",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "具备指标体系、SQL取数和Hive经验，但缺少数仓分层、平台建设、调度及数据服务证据"
+  },
+  {
+   "name": "dw19_10",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】周工是 Java 后端，资产核心栈（数仓分层模型、指标体系、资产登记与服务化、离线调度）零命中，无数据域经历 ⇒ 不匹配（与 dw03_10 同口径）。"
+  },
+  {
+   "name": "dw19_11",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "【裁决】吴工是 Java 后端/基础架构，资产核心栈零命中，无数据域经历 ⇒ 不匹配（与 dw19_10 同证据口径一致）。"
+  },
+  {
+   "name": "dw19_21",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "6年本科满足门槛，数仓分层、指标口径及SQL调度均有实证，仅资产服务接口经验偏弱"
+  },
+  {
+   "name": "dw19_22",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "数据治理与资产经验相关，但缺指标平台、SQL调度及数仓分层证明"
+  },
+  {
+   "name": "dw19_23",
+   "band": "一般",
+   "level": 1,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "满足年限学历且具备数仓、SQL和实时指标经验，但数据资产服务化、统一口径及跨部门推动证据不足。"
+  },
+  {
+   "name": "dw19_24",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "仅2年经验，低于3年门槛，且缺少指标平台与数据资产服务建设证据"
+  }
+ ]
+}

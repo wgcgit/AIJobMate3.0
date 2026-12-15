@@ -1,0 +1,53 @@
+{
+ "轮次": "R2",
+ "分片": "r2_03",
+ "基准目录": "exp/samples",
+ "说明": "每行一组：只读 jd 与 resume 两个文件，按《标注任务书（模型盲标）》给四档 + 把握 + 一句话理由 ⇒ 写入 --out 指定的 JSON。",
+ "组": [
+  {
+   "name": "留出_19",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_20",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "留出_21",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "留出_22",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "留出_23",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "留出_24",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "留出_25",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_26",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_27",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_10_java_backend2.txt"
+  }
+ ]
+}
