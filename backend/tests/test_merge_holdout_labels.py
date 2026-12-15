@@ -26,6 +26,7 @@
 ⚠️ **不碰判据**（`exp/holdout_eval.py::CRITERIA` 一个字没动）✓✓
 """
 
+import json
 import os
 import sys
 
@@ -108,6 +109,120 @@ def test_blank_rows_are_skipped_not_fatal(tmp_path):
     _, rows = M.load_submission(_write(
         tmp_path, "A.md", _template(s1=["优秀", "", "一般"])))
     assert [r["name"] for r in rows] == ["留出_01", "留出_03"]
+
+
+# ------------------------------------------------- 待裁决清单的**落盘**与**闸门** ✓✓
+
+## 2026-12-15 深夜演练整条链路时发现的两个洞 ✓ ✗
+##
+## ① `--adjudications` 文件**从来没被写过** —— 脚本 docstring 与合并版 Markdown 都写着
+##    「写 `--adjudications` 文件」，而代码只**读**不写 ⇒ 待裁决清单只在 stdout
+##    ⇒ 主理人得**手抄**一份 JSON ⇒ 照文档办事会卡住 ✓ ✗
+## ② 落盘闸门写成 `if info["待裁决"] and not adjudications` ⇒ **给了裁决文件时闸门失效**
+##    ⇒ 若文件里还有组没填 band ⇒ 照样**默默写出一份少了几组的正本** ⇒
+##    `--expect` 的缺组闸不算分歧组 ⇒ 放行 ⇒ **半份正本流到评估脚本** ⚠️ ✓ ✗
+##
+## 这几条守：清单会落盘 / 有分歧一律不落正本 / 已填的裁决不被覆盖 ✓✓
+
+
+def _two_subs(tmp_path, a_band="优秀", b_band="良好"):
+    """A/B 各一份，只有一组分歧 ⇒ 触发「相邻档待裁决」✓✓"""
+    A = _write(tmp_path, "A.json", json.dumps(
+        {"标注者": "A", "labels": [
+            {"name": "留出_01", "band": a_band, "confidence": "high",
+             "seen_score": False, "why": "A 理由"},
+            {"name": "留出_02", "band": "一般", "confidence": "high",
+             "seen_score": False, "why": "同档"},
+            {"name": "留出_03", "band": "良好", "confidence": "high",
+             "seen_score": False, "why": "同档"}]}, ensure_ascii=False))
+    B = _write(tmp_path, "B.json", json.dumps(
+        {"标注者": "B", "labels": [
+            {"name": "留出_01", "band": b_band, "confidence": "high",
+             "seen_score": False, "why": "B 理由"},
+            {"name": "留出_02", "band": "一般", "confidence": "high",
+             "seen_score": False, "why": "同档"},
+            {"name": "留出_03", "band": "良好", "confidence": "high",
+             "seen_score": False, "why": "同档"}]}, ensure_ascii=False))
+    return A, B
+
+
+def _run_merge(args, cwd):
+    import subprocess
+    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    return subprocess.run([sys.executable,
+                           os.path.join(ROOT, "exp", "merge_holdout_labels.py")] + args,
+                          capture_output=True, text=True, encoding="utf-8",
+                          cwd=cwd, env=env)
+
+
+def test_pending_list_is_written_to_adjudications_file(tmp_path):
+    """**待裁决清单要真的落盘** ✓✓（以前只在 stdout ⇒ 主理人得手抄）"""
+    A, B = _two_subs(tmp_path)
+    adj = tmp_path / "adj.json"
+    out = tmp_path / "merged.json"
+    r = _run_merge(["--a", A, "--b", B, "--expect", "3",
+                    "--out", str(out), "--adjudications", str(adj)], str(ROOT))
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert adj.exists(), "待裁决清单没落盘 ⚠️（文档承诺过要写）"
+    doc = json.loads(adj.read_text(encoding="utf-8"))
+    assert "留出_01" in doc
+    assert doc["留出_01"]["band"] == "", "模板里的 band 应该是空的，等人填"
+    assert doc["留出_01"]["A"] == "优秀" and doc["留出_01"]["B"] == "良好", \
+        "模板里应带上两人的档位，方便主理人判"
+
+
+def test_no_canonical_file_while_dispute_unresolved(tmp_path):
+    """**还有分歧 ⇒ 一律不落正本**（哪怕给了裁决文件）✓✓
+
+    ⚠️ 以前会默默写出**少了一组**的正本 ⇒ `--expect` 闸放行 ⇒ 半份流到评估脚本 ✓ ✗
+    """
+    A, B = _two_subs(tmp_path)
+    adj = tmp_path / "adj.json"
+    out = tmp_path / "merged.json"
+    # 裁决文件存在，但 band **还没填**
+    adj.write_text(json.dumps({"留出_01": {"band": "", "why": ""}},
+                               ensure_ascii=False), encoding="utf-8")
+    r = _run_merge(["--a", A, "--b", B, "--expect", "3",
+                    "--out", str(out), "--adjudications", str(adj)], str(ROOT))
+    assert r.returncode == 3, r.stdout + r.stderr
+    assert not out.exists(), "有分歧却落了正本 ⇒ 半份正本 ⚠️"
+
+
+def test_filled_adjudication_produces_full_canonical_file(tmp_path):
+    """**填好 band ⇒ exit 0 + 正本 81/3 组齐全、无空档位** ✓✓"""
+    A, B = _two_subs(tmp_path)
+    adj = tmp_path / "adj.json"
+    out = tmp_path / "merged.json"
+    adj.write_text(json.dumps({"留出_01": {"band": "优秀", "why": "证据句"}},
+                               ensure_ascii=False), encoding="utf-8")
+    r = _run_merge(["--a", A, "--b", B, "--expect", "3",
+                    "--out", str(out), "--adjudications", str(adj)], str(ROOT))
+    assert r.returncode == 0, r.stdout + r.stderr
+    doc = json.loads(out.read_text(encoding="utf-8"))
+    rows = doc["labels"]
+    assert len(rows) == 3
+    assert all(x["band"] for x in rows), "正本里不该有空档位"
+    assert any("【裁决】" in (x.get("why") or "") for x in rows), "裁决理由没落进去"
+
+
+def test_writing_pending_keeps_already_filled_rulings(tmp_path):
+    """**重跑时别把主理人填好的裁决抹掉** ✓✓"""
+    A, B = _two_subs(tmp_path)
+    adj = tmp_path / "adj.json"
+    out = tmp_path / "merged.json"
+    # 先跑一次拿到模板
+    _run_merge(["--a", A, "--b", B, "--expect", "3",
+                "--out", str(out), "--adjudications", str(adj)], str(ROOT))
+    doc = json.loads(adj.read_text(encoding="utf-8"))
+    doc["留出_01"]["band"] = "优秀"
+    doc["留出_01"]["why"] = "我判优秀"
+    adj.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    # 再跑一次（还有别的分歧 ⇒ 会重写清单）⇒ 已填的那条必须还在
+    _run_merge(["--a", A, "--b", B, "--expect", "3",
+                "--out", str(out), "--adjudications", str(adj)], str(ROOT))
+    doc2 = json.loads(adj.read_text(encoding="utf-8"))
+    assert doc2["留出_01"]["band"] == "优秀", "已填的裁决被抹掉了 ⚠️"
+    assert doc2["留出_01"]["why"] == "我判优秀"
 
 
 # ------------------------------------------------- JSON 交付路径（**工具导出**那条）

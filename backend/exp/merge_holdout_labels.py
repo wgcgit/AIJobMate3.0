@@ -296,12 +296,24 @@ def merge(a_rows: List[Dict[str, Any]],
             else:
                 da = abs(ra["level"] - rb["level"])
                 adj = adjudications.get(n)
-                if adj:
+                adj_band = str((adj or {}).get("band") or "").strip()
+                if adj and adj_band in BAND_LEVEL:
                     stats["已裁决"] += 1
-                    band = str(adj["band"])
+                    band = adj_band
                     why = f"【裁决】{adj.get('why', '')}".strip()
                     conf = "high"
                     seen = ra["seen_score"] or rb["seen_score"]
+                elif adj:
+                    # ⚠️ 裁决表里这一行**还没填 band**（或填了非法值）⇒ 仍算「待裁决」✓✓
+                    # ⇒ 否则会把**空档位**写进正本 ⇒ 评估脚本拿到一个空 band ⇒ 静默算错 ✓ ✗
+                    stats["相邻档待裁决"] += 1
+                    pending[n] = {
+                        "A": ra["band"], "B": rb["band"],
+                        "A理由": ra["why"], "B理由": rb["why"],
+                        "档距": da,
+                        "裁决模板": {"band": "", "why": ""},
+                    }
+                    continue
                 elif da == 1:
                     stats["相邻档待裁决"] += 1
                     pending[n] = {
@@ -392,6 +404,53 @@ def _build_merged_md(merged: List[Dict[str, Any]],
     return "\n".join(L) + "\n"
 
 
+def _write_pending(path: str, pending: Dict[str, Any]) -> None:
+    """**把待裁决清单写成「主理人填 band/why」就能用的文件** ✓✓
+
+    ⚠️ 2026-12-15 深夜发现：**这个文件从来没被写过** ✓ ✗
+    —— 脚本 docstring 与合并版 Markdown 都写着「写 `--adjudications` 文件」，
+    而代码只**读**不写 ⇒ 待裁决清单只在 stdout 里 ⇒ 主理人得**手抄**一份 JSON
+    ⇒ 文档承诺与行为不符 ⇒ 照文档办事会卡住 ✓ ✗
+
+    ⇒ 现在：有相邻档分歧且**没给裁决表**时 ⇒ 把清单落盘（模板里 band/why 留空）✓✓
+    ⇒ 填好 band/why 后**原样重跑**同一命令 ⇒ 分歧行才被裁决值覆盖 ✓✓
+    """
+    if not path:
+        print("    ⇒ 提示：加 `--adjudications <路径>` 可让这份清单自动落盘"
+              "（本次没给路径 ⇒ 只打印在下面）")
+        print("    ⇒ 清单 JSON（填 band/why 后原样重跑本命令）：")
+        print(json.dumps({n: {"band": "", "why": "",
+                              "A": d.get("A"), "B": d.get("B")}
+                          for n, d in pending.items()},
+                         ensure_ascii=False, indent=2))
+        return
+    existing: Dict[str, Any] = {}
+    if os.path.exists(path):
+        try:
+            existing = json.loads(_read(path))
+        except Exception:
+            existing = {}
+    doc: Dict[str, Any] = {}
+    for n, d in pending.items():
+        old = existing.get(n) if isinstance(existing, dict) else None
+        old = old if isinstance(old, dict) else {}
+        doc[n] = {"band": str(old.get("band") or ""),
+                  "why": str(old.get("why") or ""),
+                  "A": d.get("A"), "B": d.get("B"), "档距": d.get("档距")}
+    # ⇒ 已经填好的裁决（本次没分歧的组）**原样保留** ⇒ 别把主理人填的抹掉 ✓✓
+    if isinstance(existing, dict):
+        for n, v in existing.items():
+            if n not in doc and isinstance(v, dict):
+                doc[n] = v
+    abs_path = os.path.abspath(path)
+    os.makedirs(os.path.dirname(abs_path), exist_ok=True)
+    with io.open(abs_path, "w", encoding="utf-8") as f:
+        json.dump(doc, f, ensure_ascii=False, indent=2)
+    print(f"[写出] {abs_path}（待裁决 {len(doc)} 组）")
+    print("    ⇒ 填每行的 `band`（优秀/良好/一般/不匹配）与 `why`（一句话理由）")
+    print("    ⇒ 填好后**原样重跑本命令**（带上同一个 --adjudications）⇒ 分歧行被裁决值覆盖 ✓✓")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(
         description="留出集盲标合并 ⇒ exp/labels/holdout81_human.json（正本）")
@@ -447,8 +506,14 @@ def main() -> int:
               + (" …" if len(missing) > 12 else ""))
         print("    ⇒ 缺组就不写正本（宁可不写，也不要喂半份给评估脚本）")
         return 2
-    if info["待裁决"] and not adjudications:
-        print("    ⇒ 还有相邻档分歧没裁决 ⇒ 正本先不落盘")
+    if info["待裁决"]:
+        # ⚠️ **只要还有待裁决 ⇒ 一律不落正本** ✓✓
+        # ⇒ 哪怕「给了裁决文件」也一样：文件里可能**有组还没填 band**（或填了非法值）
+        # ⇒ 以前写成 `and not adjudications` ⇒ 那种情况下会**默默写出一份少了几组的正本** ✓ ✗
+        # ⇒ 而 `--expect` 的缺组闸**不算**待裁决组（它们是分歧，不是缺）⇒ 闸放行 ⇒ 半份正本流到评估脚本 ⚠️
+        print("    ⇒ 还有相邻档分歧没裁决 ⇒ 正本先不落盘"
+              "（宁可不写，也不要喂半份给评估脚本）")
+        _write_pending(args.adjudications, info["待裁决"])
         return 3
 
     out_doc = {
