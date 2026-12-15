@@ -117,10 +117,14 @@ class TestFlagResolution:
         with pytest.raises(ValueError):
             requirement_semantics(_req())
 
-    def test_known_keys_are_exactly_the_six(self):
-        """四个（D 批）+ 两个（A5/A6，2026-12-15 实装）✓✓"""
-        assert set(JUDGE_BINDING_KEYS) == {"a1", "a2r", "t", "q", "a5", "a6"}
+    def test_known_keys_are_exactly_the_seven(self):
+        """四个（D 批）+ 两个（A5/A6，2026-12-15 实装）+ 一个（x1 靶子 A，2026-12-16）✓✓"""
+        assert set(JUDGE_BINDING_KEYS) == {"a1", "a2r", "t", "q", "a5", "a6", "x1"}
         assert set(JUDGE_BINDING_SEMANTICS) == set(JUDGE_BINDING_KEYS)
+
+    def test_x1_is_one_more_semantic_not_new_mechanism(self):
+        """x1 走**同一套**机制（判定层抽证 + 独立旗）⇒ 不新增代码路径 ✓✓"""
+        assert JUDGE_BINDING_SEMANTICS["x1"] == ("数据工程语义",)
 
     def test_a5_a6_are_semantics_not_new_mechanisms(self):
         """A5/A6 走**同一套**机制（判定层抽证 + 独立旗）⇒ 不新增代码路径 ✓✓"""
@@ -492,3 +496,77 @@ class TestA5A6旗解析与独立性:
         markers = [m.lower() for m in specs["云原生框架语义"]["证据侧信号"]]
         assert "spring boot" not in markers
         assert not any("boot" in m for m in markers)
+
+
+class TestX1数据工程语义:
+    """x1（靶子 A，2026-12-16）：要求要的是**数仓/数据开发**⇒ 证据必须真在讲这件事 ✓✓
+
+    治「`name` 字面挂靠『数据』⇒ 挂到『数据运营』（运营族）⇒ 靠看板/指标判满足 5 分
+    ⇒ 连门槛项都放行」（留出_76：JD=数仓开发 / 简历=数据分析师）✓✓
+    """
+
+    def _dw_req(self, text="设计并开发数仓分层模型", signals=None):
+        # ⚠️ 信号要**像留出_76 那样泛**（「数据」「看板」都能被数据分析师的简历喂饱）
+        # ⇒ 那样才复现「字面挂靠 ⇒ 判满足 ⇒ 顶分」这条链 ✓✓
+        return _req(code="R01", text=text,
+                    signals=signals if signals is not None else ["数据", "看板"])
+
+    #: 数据分析师的简历原话（留出_76 同款：看板/漏斗/A-B，零数仓证据）✓✓
+    _ANALYST_QUOTE = "搭建用户增长数据看板，日均产出 20+ 块"
+
+    def test_flag_off_keeps_dashboard_evidence(self, flag):
+        """旗关 ⇒ 看板/漏斗这类证据照旧算数（现制逐位不变）✓✓"""
+        flag(None)
+        m = match_evidence(self._dw_req(), [_ev(quote=self._ANALYST_QUOTE)])
+        assert len(m) == 1
+
+    def test_x1_drops_dashboard_only_evidence(self, flag):
+        """旗开 ⇒ 只讲看板/漏斗的证据**不算数** ✓✓"""
+        flag("x1")
+        m = match_evidence(self._dw_req(), [_ev(quote=self._ANALYST_QUOTE)])
+        assert m == []
+
+    def test_x1_keeps_real_warehouse_evidence(self, flag):
+        """真数仓证据**照旧算数**（不许误杀真证）✓✓"""
+        flag("x1")
+        m = match_evidence(self._dw_req(),
+                           [_ev(quote="负责数据仓库分层模型开发与离线调度")])
+        assert len(m) == 1
+
+    def test_x1_binds_on_data_engineering_requirements_only(self, flag):
+        """旗开 ⇒ 不含数仓/数据开发类词的要求**不绑** ✓✓"""
+        flag("x1")
+        req = _req(code="R05", text="负责用户服务接口开发", signals=["服务", "接口"])
+        m = match_evidence(req, [_ev(quote="参与后端服务接口开发与联调")])
+        assert len(m) == 1
+        assert requirement_semantics(req) == []
+
+    def test_x1_trace_records_dropped_evidence(self, flag):
+        """抽证留痕 ✓✓"""
+        flag("x1")
+        req = self._dw_req()
+        match_evidence(req, [_ev(code="E09", quote=self._ANALYST_QUOTE)])
+        trace = req.search_trace[JUDGE_BINDING_TRACE_KEY]
+        assert "E09" in trace["抽掉证据"]
+
+    def test_spec_registered_in_json(self):
+        """语义在保留段里登记了（数据可审）✓✓"""
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        assert "数据工程语义" in specs
+        spec = specs["数据工程语义"]
+        assert spec["口径"] == "证据级"
+        assert spec["触发信号"] and spec["证据侧信号"]
+        # ⚠️ **要求侧信号留空** ⇒ 检索不变 ⇒ 只做「抽」不做「加」✓✓
+        assert not spec["要求侧信号"]
+
+    def test_dashboard_words_are_not_evidence_markers(self):
+        """防呆：看板/漏斗/A-B 这些**不得**进证据侧信号（否则抽不掉）✓✓"""
+        specs = load_requirement_signal_overrides(DEFAULT_OVERRIDES_PATH)
+        markers = [m.lower() for m in specs["数据工程语义"]["证据侧信号"]]
+        for bad in ("看板", "漏斗", "a/b", "ab实验", "日报", "指标体系", "hive"):
+            assert bad not in markers, f"「{bad}」进了证据侧信号 ⇒ 数据分析师的简历照样算数"
+
+    def test_default_flag_does_not_include_x1(self):
+        """⚠️ **默认旗不含 x1** ⇒ 现制逐位不变 ⇒ 翻开默认前必须先实跑验证 ✓✓"""
+        default = settings.JUDGE_SEMANTIC_BINDING or ""
+        assert "x1" not in default
