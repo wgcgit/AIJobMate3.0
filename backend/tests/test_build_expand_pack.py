@@ -81,7 +81,10 @@ def test_manifest_carries_no_scores() -> None:
 
 def test_new_groups_have_cache_hits() -> None:
     """**新组必须能跑尺子** ⇒ JD/简历缓存全命中 ✓✓✓"""
+    import pytest
+
     from app.db.database import SessionLocal
+    from app.models.cache import ModelInputCache
     from app.services.input_cache import load_jd_requirements, load_resume_evidences
     from app.services.structuring import jd_hash
     from app.services.analysis import resume_hash
@@ -89,6 +92,10 @@ def test_new_groups_have_cache_hits() -> None:
     added = _inputs("manifest_holdout126.json")[81:]
     sess = SessionLocal()
     try:
+        #: ⚠️ **CI 的库是现建的 ⇒ 没有模型输入缓存** ⇒ ⇒ 这一条在 CI 里属于「**没测到**」
+        #: （不许为了让 CI 绿就改口径 ⇒ 显式跳过 + 显式写明原因 ✓✓）
+        if sess.query(ModelInputCache).count() == 0:
+            pytest.skip("本地库没有模型输入缓存 ⇒ 「新组能跑尺子」这条在 CI 里没测到 ✓")
         for it in added:
             jd_path = it["jd"] if "/" in it["jd"] else it["jd"]
             jd_text = (SAMPLES / jd_path).read_text(encoding="utf-8")
