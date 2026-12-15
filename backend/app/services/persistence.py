@@ -167,14 +167,19 @@ def persist_analysis(
     #
     # ⚠️ **要求集缓存的是「对齐前」的那一份** ✓ ✓ ——
     # 见 `app/services/input_cache.py` 的模块说明 ✓ ✓。
+    #
+    # ⚠️ **这里用 `publish_*`（先到先得）而不是 `store_*`（覆盖写）** ✓ ✓ ——
+    # 生产链路已经在**结构化跑完那一刻**发布过正本了 ✓ ✓；
+    # 到这里再覆盖写 ⇒ 把正本换掉 ⇒ 并发跑的那几条又各算各的 ✓ ✗。
+    # （`publish_*` 遇到已有正本会**保留它** ✓ ✓ ⇒ 这里只是幂等兜底 ✓ ✓。）
     from app.services.input_cache import (
-        store_jd_requirements,
-        store_resume_evidences,
+        publish_jd_requirements,
+        publish_resume_evidences,
     )
     from app.services.structuring import StructuredRequirement
 
     if result.structure_cacheable and result.structured_requirements:
-        store_jd_requirements(
+        publish_jd_requirements(
             db,
             result.jd_hash,
             [
@@ -183,7 +188,7 @@ def persist_analysis(
             ],
         )
     if result.evidence_cacheable and result.evidences:
-        store_resume_evidences(db, result.resume_hash, result.evidences)
+        publish_resume_evidences(db, result.resume_hash, result.evidences)
 
     # ---- 2. 输入快照
     #

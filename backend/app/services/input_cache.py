@@ -58,6 +58,23 @@ PRD §性能与成本说的「单任务模型调用超过 40 次时，该次评�
 ⚠️ **老行会留在库里** ✓ ✓ —— 键变了 ⇒ 老行再也命中不了 ✓ ✓
 （占点地方，不影响正确性 ✓ ✓；要清就按 kind 清 ✓ ✓）。
 
+## 「正本」语义 —— **先到先得，不许覆盖** ✓ ✓
+
+⚠️ **这是 2026-12-16 实跑踩出来的坑** ✓ ✓（`docs/V3.2-判定层改造-抽证绑定实跑报告-v0.md` §12）✓ ✓：
+同一份 JD **并发**提交三条分析时，三条**同时**未命中缓存（缓存是分析**结束**才写的）✓ ✗
+⇒ 三条各自跑了一次结构化 ⇒ **出了三套不同的要求集**（23 / 22 / 21 条）✓ ✗
+⇒ `requirement_set_hash` 三个值 ⇒ 权重档案**永远对不上** ✓ ✗
+⇒ PRD §权重第 4 条「同一 jd_hash 不重算」在生产上**根本不成立** ✓ ✗
+⇒ **「同一份 JD 的分数会飘」不是判据的问题，是要求集本身在飘** ✓ ✓。
+
+⇒ 修法：**结构化一跑完就把要求集「发布」成这份 JD 的正本** ✓ ✓，
+发布是**先到先得**（谁先提交谁是正本，后来者**采用正本**而不是自己的）✓ ✓
+⇒ 并发的同一份 JD **收敛到同一套要求集** ⇒ 权重档案对得上 ⇒ 分数可比 ✓ ✓。
+
+⚠️ **正本一旦定下就不许被覆盖** ✓ ✓ ——
+否则「谁最后写谁赢」⇒ 缓存内容随最后一次跑动漂移 ⇒ 等于没缓存 ✓ ✗。
+（唯一例外：**正本的结构对不上现在的字段**（老数据 / 字段改过）⇒ 覆盖重写 ✓ ✓。）
+
 ## 本模块只做存取，不做业务判断 ✓ ✓
 
 「什么时候该复用、什么时候该重算」是编排层（`analysis.run_analysis`）的事 ✓ ✓。
@@ -68,8 +85,9 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import asdict
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.cache import ModelInputCache
@@ -138,6 +156,87 @@ def _store(db: Session, kind: str, content_hash: str, payload: Any) -> None:
     db.flush()
 
 
+def _publish(
+    db: Session,
+    kind: str,
+    content_hash: str,
+    payload: Any,
+    parse: Callable[[Any], Optional[Any]],
+) -> Any:
+    """把 payload 发布成这份内容哈希的**正本**，返回**正本** ✓ ✓
+
+    语义（**先到先得**）✓ ✓：
+    - 库里没有 ⇒ 自己就是正本 ⇒ 写进去、返回自己 ✓ ✓
+    - 库里已有且**结构对得上** ⇒ 库里那份才是正本 ⇒ **不覆盖**、返回它 ✓ ✓
+    - 库里已有但**结构对不上**（老数据 / 字段改过）⇒ 当作没有 ⇒ 覆盖重写 ✓ ✓
+
+    并发兜底 ✓ ✓：两人同时发布 ⇒ 唯一约束（`kind` + `content_hash`）让**一个人赢** ✓ ✓
+    ⇒ 输的那个 IntegrityError ⇒ 回读正本、采用它 ✓ ✓
+    ⇒ **同一份 JD 并发跑多少条，最后都收敛到同一套要求集** ✓ ✓。
+    """
+    if not content_hash or payload is None:
+        return payload
+    key = _cache_key(kind, content_hash)
+    try:
+        # 用 SAVEPOINT 兜住唯一约束冲突 —— 冲突不能把整个事务废掉 ✓ ✓
+        with db.begin_nested():
+            db.add(ModelInputCache(kind=kind, content_hash=key, payload=payload))
+            db.flush()
+        # 自己就是正本 ⇒ 返回**对象形态**（payload 是字典形态）✓ ✓
+        return parse(payload) if parse(payload) is not None else payload
+    except IntegrityError:
+        pass
+    # 别人抢先发布了 ⇒ 读他的正本 ✓ ✓
+    row = (
+        db.query(ModelInputCache)
+        .filter(
+            ModelInputCache.kind == kind,
+            ModelInputCache.content_hash == key,
+        )
+        .with_for_update()
+        .first()
+    )
+    if row is None:  # 极少见：冲突了却读不到 ⇒ 当自己赢
+        return parse(payload) if parse(payload) is not None else payload
+    parsed = parse(row.payload)
+    if parsed is None:
+        # 正本的结构对不上现在的字段 ⇒ 覆盖重写 ✓ ✓
+        row.payload = payload
+        db.flush()
+        return parse(payload) if parse(payload) is not None else payload
+    return parsed
+
+
+def _parse_requirements(payload: Any) -> Optional[List[StructuredRequirement]]:
+    """把缓存里的 payload 还原成要求集 —— **对不上就返回 None** ✓ ✓"""
+    if not isinstance(payload, list) or not payload:
+        return None
+    requirements: List[StructuredRequirement] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            return None
+        try:
+            requirements.append(StructuredRequirement(**item))
+        except TypeError:
+            return None
+    return requirements or None
+
+
+def _parse_evidences(payload: Any) -> Optional[List[EvidenceBlock]]:
+    """把缓存里的 payload 还原成证据集 —— **对不上就返回 None** ✓ ✓"""
+    if not isinstance(payload, list) or not payload:
+        return None
+    evidences: List[EvidenceBlock] = []
+    for item in payload:
+        if not isinstance(item, dict):
+            return None
+        try:
+            evidences.append(EvidenceBlock(**item))
+        except TypeError:
+            return None
+    return evidences or None
+
+
 # ---------------------------------------------------------------- 要求集
 
 
@@ -154,19 +253,7 @@ def load_jd_requirements(
     row = _load(db, KIND_JD_REQUIREMENTS, jd_hash)
     if row is None:
         return None
-    payload = row.payload
-    if not isinstance(payload, list) or not payload:
-        return None
-    requirements: List[StructuredRequirement] = []
-    for item in payload:
-        if not isinstance(item, dict):
-            return None
-        try:
-            requirements.append(StructuredRequirement(**item))
-        except TypeError:
-            # 字段对不上（结构改过）—— 当作没命中 ✓ ✓
-            return None
-    return requirements or None
+    return _parse_requirements(row.payload)
 
 
 def store_jd_requirements(
@@ -183,6 +270,32 @@ def store_jd_requirements(
     if not requirements:
         return
     _store(db, KIND_JD_REQUIREMENTS, jd_hash, [asdict(r) for r in requirements])
+
+
+def publish_jd_requirements(
+    db: Session,
+    jd_hash: str,
+    requirements: Sequence[StructuredRequirement],
+) -> List[StructuredRequirement]:
+    """**发布**这份 JD 的要求集正本，返回**正本** ✓ ✓
+
+    ⚠️ **传进来的必须是「对齐前」的** ✓ ✓ —— 同 `store_jd_requirements` ✓ ✓。
+
+    与 `store_*` 的区别 ✓ ✓：
+    - `store_*`：**覆盖写**（离线脚本用来强制刷新缓存）✓ ✓
+    - `publish_*`：**先到先得**（生产链路用 ⇒ 并发同 JD 收敛到同一套）✓ ✓
+
+    ⚠️ **调用方必须采用返回值** ✓ ✓ ——
+    返回的可能是**别人**的正本 ⇒ 不采用就等于白发布 ✓ ✗
+    （`analysis.run_analysis` 的 `requirements_publisher` 钩子负责采用 ✓ ✓）。
+    """
+    if not requirements:
+        return list(requirements)
+    canonical = _publish(
+        db, KIND_JD_REQUIREMENTS, jd_hash,
+        [asdict(r) for r in requirements], _parse_requirements,
+    )
+    return list(canonical) if canonical else list(requirements)
 
 
 # ---------------------------------------------------------------- 证据集
@@ -219,3 +332,21 @@ def store_resume_evidences(
     if not evidences:
         return
     _store(db, KIND_RESUME_EVIDENCES, resume_hash, [asdict(e) for e in evidences])
+
+
+def publish_resume_evidences(
+    db: Session,
+    resume_hash: str,
+    evidences: Sequence[EvidenceBlock],
+) -> List[EvidenceBlock]:
+    """**发布**这份简历的证据集正本，返回**正本** ✓ ✓
+
+    与 `publish_jd_requirements` 同一个语义 ✓ ✓ —— **先到先得** ✓ ✓。
+    """
+    if not evidences:
+        return list(evidences)
+    canonical = _publish(
+        db, KIND_RESUME_EVIDENCES, resume_hash,
+        [asdict(e) for e in evidences], _parse_evidences,
+    )
+    return list(canonical) if canonical else list(evidences)

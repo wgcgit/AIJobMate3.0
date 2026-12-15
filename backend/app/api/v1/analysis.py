@@ -378,6 +378,44 @@ async def _run_analysis_task(key: str) -> None:
                     s.close()
                 return reqs, evs
 
+            def _publish_requirements(reqs):
+                """**发布这份 JD 的要求集正本** ✓ ✓
+
+                ⚠️ **为什么在结构化跑完就发，而不是分析结束时才写缓存** ✓ ✓：
+                缓存若是「结束才写」，并发的同一份 JD 会**同时**未命中 ⇒
+                各跑各的结构化 ⇒ **三套不同的要求集** ⇒ 权重档案永远对不上 ⇒
+                **同一份 JD 的分数会飘** ✓ ✗
+                （2026-12-16 实跑取证，见实跑报告 §12）✓ ✓。
+
+                ⚠️ **自己的 session、立刻提交** ✓ ✓ ——
+                同理：提交完就走 ⇒ 不占着锁把并发的那条堵住 ✓ ✓。
+                """
+                from app.services.input_cache import publish_jd_requirements
+                from app.services.structuring import jd_hash
+
+                s = SessionLocal()
+                try:
+                    canonical = publish_jd_requirements(
+                        s, jd_hash(task["jd_text"]), reqs)
+                    s.commit()
+                    return canonical
+                finally:
+                    s.close()
+
+            def _publish_evidences(evs):
+                """**发布这份简历的证据集正本** ✓ ✓（与要求集同一个语义 ✓ ✓）"""
+                from app.services.analysis import resume_hash
+                from app.services.input_cache import publish_resume_evidences
+
+                s = SessionLocal()
+                try:
+                    canonical = publish_resume_evidences(
+                        s, resume_hash(task["resume_text"]), evs)
+                    s.commit()
+                    return canonical
+                finally:
+                    s.close()
+
             def _persist(result):
                 s = SessionLocal()
                 try:
@@ -416,6 +454,8 @@ async def _run_analysis_task(key: str) -> None:
                 stored_requirement_set_hash=stored_hash,
                 stored_requirements=stored_requirements,
                 stored_evidences=stored_evidences,
+                requirements_publisher=_publish_requirements,
+                evidences_publisher=_publish_evidences,
             )
 
             report_id = await asyncio.to_thread(_persist, result)
@@ -433,8 +473,13 @@ async def _run_analysis_task(key: str) -> None:
         except AnalysisTimeout as e:
             # ⚠️ **端到端超时** ✓ ✓（PRD §性能：「超时按失败处理并允许重试」✓ ✓）
             # ⇒ 任务失败、**不落库**（`_persist` 压根没跑到 ✓ ✓）
-            # ⇒ **不写缓存**（模型输入缓存也是 `_persist` 里写的 ✓ ✓
-            #   —— PRD §失败处理：「解析失败或关键节点超时 | 允许重试，**不写缓存**」✓ ✓）
+            # ⇒ **不写评分结果缓存** ✓ ✓（PRD §失败处理：「解析失败或关键节点超时 |
+            #   允许重试，**不写缓存**」✓ ✓ —— 这里指的是**评分结果缓存** ✓ ✓）
+            # ⇒ ⚠️ **要求集/证据集的正本可能已经留在库里** ✓ ✓ ——
+            #   结构化/抽证跑成功那一刻就发布了正本 ✓ ✓（并发收敛要靠它 ✓ ✓）
+            #   ⇒ 重试时直接复用 ⇒ **省 2 次调用**、且**结果一致** ✓ ✓
+            #   ⇒ 这不是「写评分结果缓存」✓ ✓，是两个不同的东西 ✓ ✓
+            #   （`app/services/input_cache.py` 模块说明里写清了 ✓ ✓）
             # ⇒ 错误码 `E_TIMEOUT`，**允许重试** ✓ ✓
             task["status"] = "失败"
             task["error"] = str(e)

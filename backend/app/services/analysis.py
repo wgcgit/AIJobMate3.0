@@ -242,6 +242,29 @@ def resume_hash(text: str) -> str:
     return hashlib.sha256(norm.encode("utf-8")).hexdigest()
 
 
+# **正本发布钩子** ✓ ✓ —— 编排层（API）把「发布正本 + 采用正本」这件事交给本层 ✓ ✓
+# 本服务本身**不碰数据库** ✓ ✓（保持纯函数内核 ✓ ✓）。
+RequirementsPublisher = Callable[
+    [List[StructuredRequirement]], List[StructuredRequirement]
+]
+EvidencesPublisher = Callable[
+    [List[EvidenceBlock]], List[EvidenceBlock]
+]
+
+
+def _same_requirement_set(
+    a: Sequence[StructuredRequirement],
+    b: Sequence[StructuredRequirement],
+) -> bool:
+    """两份要求集**是不是同一套** ✓ ✓（只看编号与文案 ✓ ✓）"""
+    if len(a) != len(b):
+        return False
+    return all(
+        x.req_code == y.req_code and x.text == y.text
+        for x, y in zip(a, b)
+    )
+
+
 def run_analysis(
     jd_text: str,
     resume_text: str,
@@ -257,6 +280,8 @@ def run_analysis(
     stored_requirement_set_hash: Optional[str] = None,
     stored_requirements: Optional[List[StructuredRequirement]] = None,
     stored_evidences: Optional[List[EvidenceBlock]] = None,
+    requirements_publisher: Optional[RequirementsPublisher] = None,
+    evidences_publisher: Optional[EvidencesPublisher] = None,
     deadline: Optional[Deadline] = None,
 ) -> AnalysisResult:
     """跑完整条评分链路。
@@ -278,10 +303,21 @@ def run_analysis(
       （`app/services/input_cache.py`）。命中即复用 ⇒ **不重跑那两次模型调用** ✓ ✓
       ⇒ 上游方差归零 ✓ ✓（`docs/V3.1-稳定性实测报告.md` §2.1）。
       ⚠️ **要求集是「对齐前」的** ✓ ✓ —— 对齐每次都重跑（纯检索、零模型调用）✓ ✓。
+    - requirements_publisher / evidences_publisher: **正本发布钩子** ✓ ✓ ——
+      结构化/抽证**一跑完**就把结果发布成这份 JD / 简历的**正本** ✓ ✓，
+      并**采用正本**（返回的可能是别人抢先发布的正本）✓ ✓。
+      ⚠️ **为什么要有它** ✓ ✓：并发提交同一份 JD 时，几条分析会**同时**未命中缓存
+      （缓存是分析**结束**才写的）✓ ✗ ⇒ 各跑各的结构化 ⇒ **三套不同的要求集** ✓ ✗
+      ⇒ 权重档案永远对不上 ⇒ **同一份 JD 的分数会飘** ✓ ✗
+      （2026-12-16 实跑取证，见 `docs/V3.2-判定层改造-抽证绑定实跑报告-v0.md` §12）✓ ✓。
+      ⚠️ **发布必须在「对齐之前」** ✓ ✓ —— 对齐会改写要求项 ⇒ 发了就废 ✓ ✗。
+      不给钩子（单测 / 离线脚本）⇒ 行为不变 ✓ ✓。
     - deadline: 端到端时限 ✓ ✓（PRD §性能：「超时按失败处理并允许重试」✓ ✓）。
       不给就按 `settings.ANALYSIS_END_TO_END_TIMEOUT` 建一个 ✓ ✓。
-      **超时抛 `AnalysisTimeout` ⇒ 整次评分失败、不落库、不写缓存** ✓ ✓
-      （PRD §失败处理：「解析失败或关键节点超时 | 允许重试，**不写缓存**」✓ ✓）。
+      **超时抛 `AnalysisTimeout` ⇒ 整次评分失败、不落库** ✓ ✓
+      （PRD §失败处理：「解析失败或关键节点超时 | 允许重试，**不写缓存**」✓ ✓ ——
+      指的是**评分结果缓存** ✓ ✓；**要求集/证据集的正本**若在结构化/抽证之后已发布，
+      会**留在库里** ⇒ 下次重试直接复用 ⇒ **省 2 次调用**、**结果一致** ✓ ✓）
       详见 `app/services/deadline.py` ✓ ✓。
     """
     def report(stage: str, done: int, total: int, msg: str = ""):
@@ -318,6 +354,27 @@ def run_analysis(
                 # **模型跑出来的才进缓存** ✓ ✓ ——
                 # 兜底（规则匹配）出来的结果不进 ✓ ✓
                 result.structure_cacheable = True
+                # ---- 正本发布 + 采用正本 ✓ ✓
+                #
+                # ⚠️ **必须在「对齐之前」** ✓ ✓ —— 对齐会改写要求项 ✓ ✗
+                # ⇒ 发布的是「对齐前」的那一份 ✓ ✓（与缓存的约定一致）✓ ✓
+                #
+                # ⚠️ **发布失败不许拖垮整次评分** ✓ ✓ ——
+                # 发布只是「登记正本」✓ ✓；发不出去就用自己的这一份跑完 ✓ ✓
+                # （只是这次没收敛到正本 ⇒ 下次再收敛 ✓ ✓）。
+                if requirements_publisher is not None:
+                    try:
+                        canonical = requirements_publisher(requirements)
+                    except Exception as e:  # noqa: BLE001
+                        canonical = None
+                        notes.append(f"要求集正本发布失败（{e}），本次用自己的结果")
+                    if canonical and not _same_requirement_set(requirements, canonical):
+                        notes.append(
+                            "本次结构化结果与库中正本不一致，已采用正本"
+                            "（同一份 JD 的要求集全局一致）"
+                        )
+                    if canonical:
+                        requirements = list(canonical)
             except Exception as e:  # noqa: BLE001
                 # PRD §错误码 E_SCHEMA_INVALID：「无需操作，系统降级」
                 # 模型输出不合契约不是用户的错，不该把错误甩回给用户。
@@ -436,6 +493,15 @@ def run_analysis(
                 # 抽取失败兜底出来的空集不进 ✓ ✓
                 # （空集缓存下去 ⇒ 以后永远不再抽证 ✓ ✗）
                 result.evidence_cacheable = True
+                # ---- 正本发布 + 采用正本 ✓ ✓（同要求集那套语义 ✓ ✓）
+                if evidences_publisher is not None:
+                    try:
+                        canonical = evidences_publisher(evidences)
+                    except Exception as e:  # noqa: BLE001
+                        canonical = None
+                        enotes.append(f"证据集正本发布失败（{e}），本次用自己的结果")
+                    if canonical:
+                        evidences = list(canonical)
             except Exception as e:  # noqa: BLE001
                 # 简历里抽不出可验证的证据（如只写了姓名与联系方式），
                 # **不是失败**，是「证据不足」——
