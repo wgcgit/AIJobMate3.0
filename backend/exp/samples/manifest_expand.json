@@ -1,0 +1,154 @@
+{
+ "说明": "**扩样标注包**（立项卡 J 的执行段）：11 组来自 jd_06_payment/07_content/15_dw 三份**新文本 JD**（新 JD ⇒ 文本级独立）⇒ 全部是层 A（覆盖度 ≥0.60）⇒ 用于把「层内重排一致率」的精度从 ±0.130 压到 ±0.081；另附 4 组层 B 作「出分下限」加固抽查 ✓✓",
+ "生成时间": "2026-12-15",
+ "组数": 21,
+ "inputs": [
+  {
+   "name": "E01",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_01_java_basic.txt",
+   "覆盖度": 0.714,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "E02",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_02_java_strong.txt",
+   "覆盖度": 0.6426,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "E03",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_03_java_brief.txt",
+   "覆盖度": 0.6542,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "E06",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_06_java_ecom.txt",
+   "覆盖度": 0.7571,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "E10",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "覆盖度": 0.8803,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "E11",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_11_java_infra.txt",
+   "覆盖度": 0.9035,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "E18",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_18_java_to_data.txt",
+   "覆盖度": 0.6175,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "07_content_01",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_01_java_basic.txt",
+   "覆盖度": 0.8311,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "07_content_03",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_03_java_brief.txt",
+   "覆盖度": 0.7762,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "07_content_06",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_06_java_ecom.txt",
+   "覆盖度": 0.6429,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "07_content_10",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "覆盖度": 0.8118,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "07_content_11",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_11_java_infra.txt",
+   "覆盖度": 0.9452,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "15_dw_04",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_04_data.txt",
+   "覆盖度": 0.7112,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "15_dw_07",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_07_data2.txt",
+   "覆盖度": 0.6025,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "15_dw_10",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_10_java_backend2.txt",
+   "覆盖度": 0.7233,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "15_dw_11",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_11_java_infra.txt",
+   "覆盖度": 0.7382,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "15_dw_14",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_14_operation.txt",
+   "覆盖度": 0.6259,
+   "层": "A:C≥0.60"
+  },
+  {
+   "name": "15_dw_01",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_01_java_basic.txt",
+   "覆盖度": 0.5924,
+   "层": "B:0.40≤C<0.60"
+  },
+  {
+   "name": "07_content_02",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_02_java_strong.txt",
+   "覆盖度": 0.5881,
+   "层": "B:0.40≤C<0.60"
+  },
+  {
+   "name": "07_content_18",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_18_java_to_data.txt",
+   "覆盖度": 0.5881,
+   "层": "B:0.40≤C<0.60"
+  },
+  {
+   "name": "16_supply_13",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_13_product.txt",
+   "覆盖度": 0.5749,
+   "层": "B:0.40≤C<0.60"
+  }
+ ]
+}

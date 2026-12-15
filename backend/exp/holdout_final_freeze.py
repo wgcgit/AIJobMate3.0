@@ -262,10 +262,11 @@ def _band_dist_of(scored: List[Tuple[str, float, int]]) -> Dict[str, int]:
 # ------------------------------------------------------------------ 60 组冻结
 
 
-def freeze_60(reqs60: str, thr: Dict[str, float]) -> Dict[str, Any]:
+def freeze_60(reqs60: str, thr: Dict[str, float],
+              manifest60: str = MANIFEST60) -> Dict[str, Any]:
     """按定稿格冻结 60 组的产品侧 ✓✓"""
     groups = load_group_rows(reqs60)
-    manifest = _read(MANIFEST60)
+    manifest = _read(manifest60)
     names = [i["name"] for i in manifest["inputs"]]
     missing = [n for n in names if n not in groups]
     if missing:
@@ -329,6 +330,8 @@ def main() -> int:
     ap.add_argument("--reps", type=int, default=40)
     ap.add_argument("--boot", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=20261214)
+    ap.add_argument("--manifest60", default=MANIFEST60,
+                    help="留出集清单（60 组默认；扩样并入后用 manifest_holdout81.json）")
     ap.add_argument("--out", default=FINAL_FREEZE_PATH)
     ap.add_argument("--no-write", action="store_true", help="只出预判、不落盘")
     args = ap.parse_args()
@@ -339,7 +342,7 @@ def main() -> int:
     # ---- 现制基准（相对优势那一侧）✓✓
     from holdout_eval import CRITERIA  # noqa: PLC0415
     prev["判据(先定死)"] = CRITERIA
-    doc = freeze_60(args.reqs60, thr)
+    doc = freeze_60(args.reqs60, thr, args.manifest60)
     doc["判据（先定死）"] = CRITERIA
     doc["50 组基线上的参考数"] = {
         k: v for k, v in prev.items() if not k.startswith("_") and k != "判据(先定死)"

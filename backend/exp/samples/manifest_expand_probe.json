@@ -1,0 +1,106 @@
+{
+ "说明": "扩样试水：1 份新 JD（jd_06_payment）× 20 份已有简历 ⇒ 量「新文本的层 A 率」（结构化 1 次调用，证据侧全部命中缓存 ⇒ 只 1 次 chat）✓✓",
+ "生成时间": "2026-12-15",
+ "inputs": [
+  {
+   "name": "E01",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "E02",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "E03",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "E04",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "E05",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "E06",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "E07",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "E08",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_08_frontend2.txt"
+  },
+  {
+   "name": "E09",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "E10",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "E11",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "E12",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "E13",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "E14",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "E15",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "E16",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_16_hr.txt"
+  },
+  {
+   "name": "E17",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "E18",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "E19",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "E20",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  }
+ ]
+}

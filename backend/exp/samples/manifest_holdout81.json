@@ -1,0 +1,413 @@
+{
+ "说明": "**留出集 81 组** = 原留出 60 组 + 扩样 21 组（其中 6 组来自全新 JD 文本）⇒ 与锚定集/宇宙 200 零重合 ✓✓",
+ "生成时间": "2026-12-15",
+ "seed": null,
+ "组数": 81,
+ "inputs": [
+  {
+   "name": "留出_01",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_02",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_03",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "留出_04",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "留出_05",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "留出_06",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_07",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "留出_08",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "留出_09",
+   "jd": "jd_01_trade.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "留出_10",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "留出_11",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_12",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "留出_13",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_14",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "留出_15",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "留出_16",
+   "jd": "jd_02_ecom.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "留出_17",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_18",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "留出_19",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_20",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "留出_21",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "留出_22",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "留出_23",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "留出_24",
+   "jd": "jd_03_data.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "留出_25",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_26",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_27",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_28",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_29",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "留出_30",
+   "jd": "jd_04_frontend.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "留出_31",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "留出_32",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "留出_33",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "留出_34",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_08_frontend2.txt"
+  },
+  {
+   "name": "留出_35",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_36",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_37",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "留出_38",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_39",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_40",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_41",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "留出_42",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "留出_43",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "留出_44",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_45",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "留出_46",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "留出_47",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_48",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "留出_49",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_16_hr.txt"
+  },
+  {
+   "name": "留出_50",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "留出_51",
+   "jd": "jd_10_operation.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "留出_52",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "留出_53",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_54",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "留出_55",
+   "jd": "jd_11_marketing.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "留出_56",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "留出_57",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "留出_58",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "留出_59",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "留出_60",
+   "jd": "jd_12_hr.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "留出_61",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_62",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "留出_63",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_64",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "留出_65",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_66",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_67",
+   "jd": "jd_06_payment.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "留出_68",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_69",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "留出_70",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_71",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "留出_72",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_73",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_74",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "留出_75",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_76",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "留出_77",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "留出_78",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "留出_79",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "留出_80",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "留出_81",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_13_product.txt"
+  }
+ ]
+}

@@ -1,0 +1,406 @@
+{
+ "说明": "扩样试水：4 份**新岗位族** JD（SRE / 算法 / 数仓 / 供应链）× 20 份已有简历 = 80 对 ⇒ 量「新族 JD 的层 A 率 × 跨族比例」⇒ 决定补几份（重放 0 chat；结构化已各花 1 次调用）✓✓",
+ "生成时间": "2026-12-15",
+ "inputs": [
+  {
+   "name": "13_sre_01",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "13_sre_02",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "13_sre_03",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "13_sre_04",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "13_sre_05",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "13_sre_06",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "13_sre_07",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "13_sre_08",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_08_frontend2.txt"
+  },
+  {
+   "name": "13_sre_09",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "13_sre_10",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "13_sre_11",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "13_sre_12",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "13_sre_13",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "13_sre_14",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "13_sre_15",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "13_sre_16",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_16_hr.txt"
+  },
+  {
+   "name": "13_sre_17",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "13_sre_18",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "13_sre_19",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "13_sre_20",
+   "jd": "newjd_drafts/jd_13_sre.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "14_alg_01",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "14_alg_02",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "14_alg_03",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "14_alg_04",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "14_alg_05",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "14_alg_06",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "14_alg_07",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "14_alg_08",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_08_frontend2.txt"
+  },
+  {
+   "name": "14_alg_09",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "14_alg_10",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "14_alg_11",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "14_alg_12",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "14_alg_13",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "14_alg_14",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "14_alg_15",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "14_alg_16",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_16_hr.txt"
+  },
+  {
+   "name": "14_alg_17",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "14_alg_18",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "14_alg_19",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "14_alg_20",
+   "jd": "newjd_drafts/jd_14_alg.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "15_dw_01",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "15_dw_02",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "15_dw_03",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "15_dw_04",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "15_dw_05",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "15_dw_06",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "15_dw_07",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "15_dw_08",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_08_frontend2.txt"
+  },
+  {
+   "name": "15_dw_09",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "15_dw_10",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "15_dw_11",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "15_dw_12",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "15_dw_13",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "15_dw_14",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "15_dw_15",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "15_dw_16",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_16_hr.txt"
+  },
+  {
+   "name": "15_dw_17",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "15_dw_18",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "15_dw_19",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "15_dw_20",
+   "jd": "newjd_drafts/jd_15_dw.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  },
+  {
+   "name": "16_supply_01",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "16_supply_02",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "16_supply_03",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "16_supply_04",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "16_supply_05",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "16_supply_06",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "16_supply_07",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "16_supply_08",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_08_frontend2.txt"
+  },
+  {
+   "name": "16_supply_09",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "16_supply_10",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "16_supply_11",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "16_supply_12",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "16_supply_13",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "16_supply_14",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "16_supply_15",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "16_supply_16",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_16_hr.txt"
+  },
+  {
+   "name": "16_supply_17",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "16_supply_18",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "16_supply_19",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "16_supply_20",
+   "jd": "newjd_drafts/jd_16_supply.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  }
+ ]
+}

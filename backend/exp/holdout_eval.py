@@ -245,7 +245,10 @@ def _product_columns(prod: Dict[str, Dict[str, Any]]) -> Tuple[str, str]:
 
 
 def cmd_eval(args: argparse.Namespace) -> int:
-    freeze_path, frozen = _pick_freeze()
+    if args.freeze_file:
+        freeze_path, frozen = args.freeze_file, _read(args.freeze_file)
+    else:
+        freeze_path, frozen = _pick_freeze()
     labels = load_labels(args.labels)
     prod = {r["name"]: r for r in frozen["产品侧"]}
     names = [r["name"] for r in frozen["产品侧"]]
@@ -313,7 +316,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
     layerB = [n for n in names if prod[n].get("层", "").startswith("B")]
     layerC = [n for n in names if prod[n].get("层", "").startswith("C")]
     blocks = [
-        block(names, "矩阵口径 · 全部 60 组"),
+        block(names, f"矩阵口径 · 全部 {len(names)} 组"),
         block(out_groups, f"对外口径 · 出分组（现制护栏 0.60，{len(out_groups)} 组）"),
         block([n for n in names if prod[n].get("出分(覆盖度≥0.4)")],
               f"对外口径 · 出分组（新护栏 0.40，"
@@ -438,7 +441,7 @@ def cmd_eval(args: argparse.Namespace) -> int:
              "出分(覆盖度≥0.4)": prod[n].get("出分(覆盖度≥0.4)")}
             for n in names],
     }
-    with open(REPORT_PATH, "w", encoding="utf-8") as fh:
+    with open(getattr(args, "report", "") or REPORT_PATH, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, indent=1)
 
     for b in blocks:
@@ -446,17 +449,17 @@ def cmd_eval(args: argparse.Namespace) -> int:
         print(f"  现制回校线一致率 {b['现制回校线一致率']:.4f} · "
               f"产品侧一致率 {b['产品线一致率']:.4f} · "
               f"Δ {b['Δ(产品线−现制)']:+.4f}")
-        print(f"  ρ：现制 {b['现制rho']} · γ=0.1 {b['γ=0.1rho']}")
+        print(f"  ρ：现制 {b['现制rho']} · 产品侧 {b['产品线rho']}")
         print(f"  非兜底子集（{b['非兜底子集组数']} 组）：现制 "
               f"{b['现制非兜底一致率']} · 产品侧 {b['产品线非兜底一致率']}")
         print(f"  「不匹配」召回（{b['人工不匹配组数']} 组）：现制 "
               f"{b['现制不匹配召回']} · 产品侧 {b['产品线不匹配召回']}")
-        print(f"  误升档数：现制 {b['现制误升档数']} · γ=0.1 {b['γ=0.1误升档数']}")
+        print(f"  误升档数：现制 {b['现制误升档数']} · 产品侧 {b['产品线误升档数']}")
     print("\n=== 判据判定（先定死）===")
     for c in checks:
         print(f"  [{'✓' if c['通过'] else '✗'}] {c['判据']} ⇒ 实测 {c['实测']}")
     print(f"\n总判定：{doc['总判定']}")
-    print(f"落盘：{REPORT_PATH}")
+    print(f"落盘：{getattr(args, 'report', '') or REPORT_PATH}")
     return 0
 
 
@@ -470,6 +473,10 @@ def main() -> int:
         BACKEND, "exp", "samples", "manifest_holdout60.json"))
     ap.add_argument("--selection", default="", help="选点映射 JSON（留出名→普查名）")
     ap.add_argument("--labels", default=HUMAN_PATH)
+    ap.add_argument("--freeze-file", default="",
+                    help="产品侧冻结件路径（默认取定稿件；扩样并入后用 holdout81 件）")
+    ap.add_argument("--report", default="",
+                    help="结论报告落盘路径（默认 holdout60_eval.json）")
     args = ap.parse_args()
     if args.freeze:
         if not args.reqs or not args.baseline_reqs:

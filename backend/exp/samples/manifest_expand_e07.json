@@ -1,0 +1,106 @@
+{
+ "说明": "扩样：jd_07_content（内容平台·后端族，缓存已存在 ⇒ 0 次调用）× 20 简历",
+ "生成时间": "2026-12-15",
+ "inputs": [
+  {
+   "name": "07_content_01",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "07_content_02",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "07_content_03",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "07_content_04",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "07_content_05",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "07_content_06",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "07_content_07",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_07_data2.txt"
+  },
+  {
+   "name": "07_content_08",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_08_frontend2.txt"
+  },
+  {
+   "name": "07_content_09",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_09_qa.txt"
+  },
+  {
+   "name": "07_content_10",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_10_java_backend2.txt"
+  },
+  {
+   "name": "07_content_11",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_11_java_infra.txt"
+  },
+  {
+   "name": "07_content_12",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_12_uiux.txt"
+  },
+  {
+   "name": "07_content_13",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "07_content_14",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_14_operation.txt"
+  },
+  {
+   "name": "07_content_15",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_15_marketing.txt"
+  },
+  {
+   "name": "07_content_16",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_16_hr.txt"
+  },
+  {
+   "name": "07_content_17",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_17_uiux_junior.txt"
+  },
+  {
+   "name": "07_content_18",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_18_java_to_data.txt"
+  },
+  {
+   "name": "07_content_19",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_19_test_in_dev.txt"
+  },
+  {
+   "name": "07_content_20",
+   "jd": "jd_07_content.txt",
+   "resume": "resume_20_frontend_junior.txt"
+  }
+ ]
+}
