@@ -1,0 +1,85 @@
+{
+ "说明": "留出集模型盲标 · R2 · 分片 r2_09",
+ "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+ "标注口径": {
+  "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+  "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+  "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+  "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+ },
+ "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+ "labels": [
+  {
+   "name": "留出_73",
+   "band": "优秀",
+   "level": 3,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "Java/Spring Boot、MySQL建模索引、Redis缓存全证明，8年本科，99.99%可用性、响应降40%有量化"
+  },
+  {
+   "name": "留出_74",
+   "band": "良好",
+   "level": 2,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "Java/Spring Boot接口、Redis缓存、5年本科均达标，复杂SQL有证，但缺量化结果与数据库性能优化硬证"
+  },
+  {
+   "name": "留出_75",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "JD核心为数仓分层/维度建模/HiveSpark，简历纯Java后端无任何数仓建模与调度证据"
+  },
+  {
+   "name": "留出_76",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "SQL、Hive、指标体系有沾边，5年本科达标，但无分层模型、维度建模、调度与数据质量经验"
+  },
+  {
+   "name": "留出_77",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "SQL与Hive取数、标签加工可沾边，4年本科过门槛，但缺数仓分层建模、维度建模与调度经验"
+  },
+  {
+   "name": "留出_78",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "MySQL建模与复杂SQL报表沾边、6年本科达标，但Hive/Spark、分层与维度建模全无"
+  },
+  {
+   "name": "留出_79",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "8年经验本科、MySQL建模与SQL报表有证，但无Hive/Spark、数仓分层与维度建模核心证据"
+  },
+  {
+   "name": "留出_80",
+   "band": "不匹配",
+   "level": 0,
+   "confidence": "high",
+   "seen_score": false,
+   "why": "JD要采购寻源与供应商管理，简历是用户运营，供应链3年硬门槛完全无证"
+  },
+  {
+   "name": "留出_81",
+   "band": "一般",
+   "level": 1,
+   "confidence": "medium",
+   "seen_score": false,
+   "why": "供应链SaaS产品线与SQL分析沾边、6年本科，但寻源比价合同、供应商与交付异常等采购核心零证"
+  }
+ ]
+}

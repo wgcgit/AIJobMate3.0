@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_01",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_01",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java+Spring Boot做200万日单订单系统，MySQL分库分表慢查询1.2万降30，Redis分布式锁治超卖，6年本科计算机"
+    },
+    {
+      "name": "留出_02",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "同为Java/Spring Boot订单链路+MySQL慢查询治理+Redis分布式锁，6年本科；简历精简致模型与索引佐证稍弱"
+    },
+    {
+      "name": "留出_03",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/Spring Boot/Spring Cloud交易系统千万级请求，12亿单表拆64分表，Redis分布式锁+Kafka+JVM调优，7年本科"
+    },
+    {
+      "name": "留出_04",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD核心是Java后端交易系统；简历是数据分析师，只用SQL/Python/看板，无Java后端经历"
+    },
+    {
+      "name": "留出_05",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "JD要精通Java构建服务；简历为Python测试开发，仅压测与复杂SQL沾边，无Java后端与分布式锁"
+    },
+    {
+      "name": "留出_06",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "逐条对应：订单系统架构+MySQL模型索引方案+Redis分布式锁秒杀+Spring Cloud+Kafka，8年本科计算机"
+    },
+    {
+      "name": "留出_07",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD为Java高级后端；简历为B端产品经理，PRD与指标体系为主，无任何Java后端开发证据"
+    },
+    {
+      "name": "留出_08",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD核心栈Java/Spring Boot；简历为用户运营主管，市场营销本科，仅SQL取数，无后端开发经历"
+    },
+    {
+      "name": "留出_09",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java/Spring Boot对账清算服务、Redis缓存、5年本科达标；但MySQL仅报表查询无索引/慢查询治理，无分布式锁"
+    }
+  ]
+}

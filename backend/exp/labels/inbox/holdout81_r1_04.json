@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_04",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_28",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java基础架构后端8年，全篇无JS/TS、React/Vue等前端证据，岗位族对不上"
+    },
+    {
+      "name": "留出_29",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "后端数据方向，只有Java/SQL/Hive，无任何前端框架与构建工具证据"
+    },
+    {
+      "name": "留出_30",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "后端开发兼写pytest接口用例，但零前端经验，与高级前端岗族不符"
+    },
+    {
+      "name": "留出_31",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "资深Java后端，全篇无自动化测试框架/用例/质量看板证据，2年测试门槛不满足"
+    },
+    {
+      "name": "留出_32",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "有GitLab CI流水线、核心链路自动化测试与压测，但缺pytest/Selenium与度量看板"
+    },
+    {
+      "name": "留出_33",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "数据分析师，仅SQL/Python与看板经验，无自动化测试框架及CI/CD实践"
+    },
+    {
+      "name": "留出_34",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "前端工程师（Vue3/TS），无任何测试开发、接口自动化与CI证据，岗位族不符"
+    },
+    {
+      "name": "留出_35",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "后端有压测与需求评审、SQL熟练，但缺pytest等框架、CI与测试方案输出"
+    },
+    {
+      "name": "留出_36",
+      "band": "一般",
+      "level": 1,
+      "confidence": "low",
+      "seen_score": false,
+      "why": "8年后端含压测与容量规划，缺接口自动化、CI与质量度量看板证据"
+    }
+  ]
+}

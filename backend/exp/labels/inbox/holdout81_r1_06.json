@@ -1,0 +1,31 @@
+{
+  "说明": "留出集模型盲标 · R1/R2 · 分片 r1_06",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {"name": "留出_46", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "7年Java后端，全篇高并发与中间件，无用户分层、活动策划、埋点运营"},
+    {"name": "留出_47", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "订单系统后端6年，与用户运营/社群运营/内容运营核心要求无交集"},
+    {"name": "留出_48", "band": "一般", "level": 1, "confidence": "low",
+     "seen_score": false, "why": "有活动页设计与转化率提升9%、可用性测试，但无用户分群与埋点数据分析"},
+    {"name": "留出_49", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "HRBP做招聘绩效员工关系，与用户运营活动策划、数据增长全不对应"},
+    {"name": "留出_50", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "2年UI设计不达3年门槛，且无用户运营、活动执行与数据复盘"},
+    {"name": "留出_51", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "1年前端只做Vue3页面还原，活动落地页非运营，运营核心项全缺证"},
+    {"name": "留出_52", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "资深后端全篇Java与中间件，无SEM/SEO投放、ROI评估与品牌营销"},
+    {"name": "留出_53", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "后端工程师，无任何品牌营销、渠道投放或营销活动策划经历"},
+    {"name": "留出_54", "band": "不匹配", "level": 0, "confidence": "medium",
+     "seen_score": false, "why": "高级前端4年，页面与组件开发为主，无SEM/SEO/信息流投放及预算ROI经验"}
+  ]
+}

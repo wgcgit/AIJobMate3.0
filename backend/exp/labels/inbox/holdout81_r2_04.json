@@ -1,0 +1,31 @@
+{
+  "说明": "留出集模型盲标 · R2 · 分片 r2_04",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {"name": "留出_28", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "JD要3年前端+JS/TS/React/Vue，简历是8年Java后端基础设施，无任何前端栈证据"},
+    {"name": "留出_29", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "JD核心是前端组件库与性能优化，简历为Java后端数据方向(报表/对账)，前端零沾边"},
+    {"name": "留出_30", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "JD要前端工程化与跨端，简历是Java后端测试方向，无JS/TS/Vue/构建工具任何证明"},
+    {"name": "留出_31", "band": "一般", "level": 1, "confidence": "low",
+     "seen_score": false, "why": "JD要2年测试+pytest/Selenium与CI/CD，简历仅Java后端与MySQL，无自动化测试用例证据"},
+    {"name": "留出_32", "band": "良好", "level": 2, "confidence": "medium",
+     "seen_score": false, "why": "Java写自动化测试+建CI/CD流水线+大促压测容量评估，核心栈多证；缺用例方案/度量看板"},
+    {"name": "留出_33", "band": "不匹配", "level": 0, "confidence": "medium",
+     "seen_score": false, "why": "JD核心是自动化测试框架与CI/CD，简历为数据分析师(SQL/看板/A-B实验)，测试栈未证"},
+    {"name": "留出_34", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "JD要Python/Java自动化测试与CI/CD，简历是5年前端(Vue3/React/Vite)，无测试经历"},
+    {"name": "留出_35", "band": "一般", "level": 1, "confidence": "medium",
+     "seen_score": false, "why": "有Java接口开发+压测容量规划+SQL，但无自动化测试框架、无pytest/Selenium与CI/CD"},
+    {"name": "留出_36", "band": "一般", "level": 1, "confidence": "medium",
+     "seen_score": false, "why": "JD要自动化测试框架与CI/CD，简历为8年Java基础架构后端，仅压测与SQL沾边"}
+  ]
+}

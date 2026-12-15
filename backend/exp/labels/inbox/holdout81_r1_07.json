@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_07",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_55",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "1年前端开发，无任何市场营销/SEM投放/ROI经验，岗位族不符"
+    },
+    {
+      "name": "留出_56",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "5年数据分析师，无招聘/绩效/员工关系经历，HR岗位族对不上"
+    },
+    {
+      "name": "留出_57",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "7年Java后端工程师，全无HR相关经历，岗位族完全不符"
+    },
+    {
+      "name": "留出_58",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "5年UI设计师，无招聘全流程与绩效管理证据，岗位族不符"
+    },
+    {
+      "name": "留出_59",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "5年数据方向后端，无任何HR经历，岗位族对不上"
+    },
+    {
+      "name": "留出_60",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "4年测试向Java后端，无HR招聘与员工关系经验，岗位族不符"
+    },
+    {
+      "name": "留出_61",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java、MySQL分表与Redis分布式锁均达标，但无支付对账/幂等证据"
+    },
+    {
+      "name": "留出_62",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "支付网关+千万级请求+分表+分布式锁+Kafka，核心栈与量化全达标"
+    },
+    {
+      "name": "留出_63",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java栈与分表、缓存、分布式锁达标，但简历简略且无支付对账证据"
+    }
+  ]
+}

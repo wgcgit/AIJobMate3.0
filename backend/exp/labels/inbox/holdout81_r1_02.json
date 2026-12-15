@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_02",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_10",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/SpringBoot 千万级订单、分库分表、Redis 秒杀锁、Kafka 异步全有实证，6年本科，量化充分"
+    },
+    {
+      "name": "留出_11",
+      "band": "良好",
+      "level": 2,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/SpringBoot+分库分表+Redis 分布式锁都证明，6年本科达标，缺 Kafka 与千万级高并发"
+    },
+    {
+      "name": "留出_12",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD 核心栈为 Java 后端高并发，简历是数据分析师，SQL/Python 与订单系统不对口"
+    },
+    {
+      "name": "留出_13",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java/SpringCloud/MySQL/Redis/Kafka 全栈含大促容量规划与压测，6年本科有量化，仅未提分库分表与K8s"
+    },
+    {
+      "name": "留出_14",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "UI 设计 2 年经验，与 Java 服务端后端岗岗位族完全不符，无任何服务端证据"
+    },
+    {
+      "name": "留出_15",
+      "band": "一般",
+      "level": 1,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/SpringBoot/MySQL/Redis 与5年本科达标，但业务域是支付对账报表，无高并发/Kafka/秒杀"
+    },
+    {
+      "name": "留出_16",
+      "band": "一般",
+      "level": 1,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "有 Java/SpringBoot 接口开发但偏测试方向，无分库分表/Kafka/秒杀，且4年经验不达五年门槛"
+    },
+    {
+      "name": "留出_17",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD 要数据分析师，简历是 Java 后端，仅沾边写 SQL，无 Python/pandas/A-B 与增长分析"
+    },
+    {
+      "name": "留出_18",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "测试开发岗，SQL 仅用于账务校验，无 pandas 建模、A/B 实验与增长指标体系，年限口径不符"
+    }
+  ]
+}

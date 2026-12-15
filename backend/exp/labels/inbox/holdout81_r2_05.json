@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R2 · 分片 r2_05",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_37",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "UI设计师投测试开发岗，无测试用例/自动化框架/CI任何证据"
+    },
+    {
+      "name": "留出_38",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "6年Java后端投UI设计岗，无Figma交付、设计系统与视觉设计经历"
+    },
+    {
+      "name": "留出_39",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java后端投B端产品经理岗，无PRD撰写、需求调研与指标体系经历"
+    },
+    {
+      "name": "留出_40",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "高级后端投产品经理岗，全篇无产品需求/竞品分析/推动落地证据"
+    },
+    {
+      "name": "留出_41",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "测试方向后端投产品经理岗，缺B端产品经验与指标体系搭建能力"
+    },
+    {
+      "name": "留出_42",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "1年前端投产品经理岗，年限不足且无PRD、需求评审与数据分析能力"
+    },
+    {
+      "name": "留出_43",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "资深后端投用户运营岗，无用户分群、活动策划与内容社群运营经历"
+    },
+    {
+      "name": "留出_44",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "高级后端投用户运营岗，全文只有后端开发，无运营活动与拉新留存证据"
+    },
+    {
+      "name": "留出_45",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "数据分析有增长指标体系、漏斗定位流失、分层运营落地，但无活动策划与内容社群运营"
+    }
+  ]
+}

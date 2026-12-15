@@ -1,0 +1,31 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_08",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {"name": "留出_64", "band": "优秀", "level": 3, "confidence": "high",
+     "seen_score": false, "why": "7年Java/支付网关经历，Spring Boot+分库分表+Redis分布式锁+Kafka全中，有12亿表拆分等量化"},
+    {"name": "留出_65", "band": "良好", "level": 2, "confidence": "medium",
+     "seen_score": false, "why": "Java/Spring Boot/MySQL慢查询治理/Redis分布式锁全证明，但无支付对账与幂等账务证据"},
+    {"name": "留出_66", "band": "良好", "level": 2, "confidence": "medium",
+     "seen_score": false, "why": "8年支付公司订单系统，栈与年限学历达标，但缺对账幂等与慢查询治理的直接证据"},
+    {"name": "留出_67", "band": "一般", "level": 1, "confidence": "medium",
+     "seen_score": false, "why": "有对账清算服务背景，但偏Hive报表，缺Spring Cloud/分布式锁/分库分表等核心栈证明"},
+    {"name": "留出_68", "band": "优秀", "level": 3, "confidence": "high",
+     "seen_score": false, "why": "6年本科，Java+Spring Boot+MySQL分库分表慢查询治理+Redis分布式锁逐条有证，日订单200万"},
+    {"name": "留出_69", "band": "优秀", "level": 3, "confidence": "high",
+     "seen_score": false, "why": "Java/Spring Boot核心栈全证明，12亿表拆分64表、千万级请求、支付网关200万笔等量化齐全"},
+    {"name": "留出_70", "band": "优秀", "level": 3, "confidence": "medium",
+     "seen_score": false, "why": "简历虽简，Java/Spring Boot/MySQL慢查询/Redis分布式锁与6年本科门槛均满足并有量化"},
+    {"name": "留出_71", "band": "优秀", "level": 3, "confidence": "high",
+     "seen_score": false, "why": "7年本科，Java/Spring Boot/Spring Cloud/MySQL/Redis全覆盖，分库分表与千万级请求量化充分"},
+    {"name": "留出_72", "band": "优秀", "level": 3, "confidence": "high",
+     "seen_score": false, "why": "6年本科，Java/Spring Boot/Spring Cloud/MySQL慢查询治理/Redis/Kafka逐条证明且有P99等量化"}
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_05",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_37",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD核心是自动化测试与pytest/CI，简历是UI设计师（切图/Figma），无任何测试证据"
+    },
+    {
+      "name": "留出_38",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD要3年UI/UX与Figma交付，简历是6年Java后端，无任何设计稿或设计系统证据"
+    },
+    {
+      "name": "留出_39",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "JD要3年B端产品与PRD/指标体系，简历纯Java后端订单系统，无产品职责或需求评审"
+    },
+    {
+      "name": "留出_40",
+      "band": "一般",
+      "level": 1,
+      "confidence": "low",
+      "seen_score": false,
+      "why": "有需求评审、方案设计与跨团队协作及SQL报表沾边，但无B端产品经验与PRD/指标体系"
+    },
+    {
+      "name": "留出_41",
+      "band": "一般",
+      "level": 1,
+      "confidence": "low",
+      "seen_score": false,
+      "why": "参与需求评审并输出验收清单、SQL数据校验，沾测试与产品边界；缺PRD与指标体系"
+    },
+    {
+      "name": "留出_42",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "JD要3年B端产品经验，简历1年前端落地页，既无产品职责也无数据分析能力"
+    },
+    {
+      "name": "留出_43",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "low",
+      "seen_score": false,
+      "why": "JD核心是用户分群与活动运营复盘，简历是Java后端，仅大促技术支撑，无运营与埋点证据"
+    },
+    {
+      "name": "留出_44",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "JD要3年用户运营与埋点分析，简历是纯Java后端订单系统，无任何运营或数据分析证据"
+    },
+    {
+      "name": "留出_45",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "用户分层指标体系、漏斗定位流失节点、分层运营落地均有量化证据；缺内容社群与活动策划"
+    }
+  ]
+}

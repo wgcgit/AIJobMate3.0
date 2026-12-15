@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_09",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_73",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/Spring Boot接口、MySQL建模优化、Redis缓存逐条命中，8年本科达标且有99.99%可用性等量化"
+    },
+    {
+      "name": "留出_74",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java/Spring Boot/MySQL/Redis命中、5年本科达标，但MySQL设计与性能优化、稳定性建设缺证，量化少"
+    },
+    {
+      "name": "留出_75",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "数仓分层建模、Hive/Spark SQL、维度建模全无，仅MySQL写SQL沾边，3年数据开发门槛不符"
+    },
+    {
+      "name": "留出_76",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "SQL/Hive取数与指标口径沾边，但无分层模型、维度建模、离线调度与数据质量，实为分析师非数仓开发"
+    },
+    {
+      "name": "留出_77",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "4年本科分析师，仅Hive/SQL取数沾边，无维度建模、无离线调度与数据质量意识"
+    },
+    {
+      "name": "留出_78",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Java后端栈与数仓核心栈不重合，简历无Hive/Spark、无维度建模与分层模型经验"
+    },
+    {
+      "name": "留出_79",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "支付后端栈完整但数仓核心栈全缺：无Hive/Spark SQL、无维度建模、无调度与数据质量"
+    },
+    {
+      "name": "留出_80",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "用户运营主管无数据开发能力，仅列SQL数据分析，无Hive、数仓建模、数据质量任何证据"
+    },
+    {
+      "name": "留出_81",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "供应链SaaS产品沾业务域且有SQL测算能力，但采购寻源、供应商管理与合同流程零证据"
+    }
+  ]
+}

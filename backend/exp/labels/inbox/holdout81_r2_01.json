@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R2 · 分片 r2_01",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_01",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "6年本科软件工程，主导订单系统Java/Spring Boot，MySQL分库分表慢查询1.2万降到30，Redis分布式锁解决超卖，有量化结果"
+    },
+    {
+      "name": "留出_02",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "核心栈仍被证明：Java/Spring Boot订单链路、MySQL慢查询治理、Redis分布式锁，6年本科达标；简历精简未体现Spring Cloud/Kafka"
+    },
+    {
+      "name": "留出_03",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "7年本科计算机，交易系统Java+Spring Boot/Cloud，MySQL 12亿拆64表，Redis分布式锁+Kafka+JVM调优，核心栈与加分项全覆盖"
+    },
+    {
+      "name": "留出_04",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "数据分析师岗族对不上，无Java/Spring/MySQL建模/Redis，仅SQL沾边，核心栈几乎不沾"
+    },
+    {
+      "name": "留出_05",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "测试开发岗族对不上，全栈Python/pytest/JMeter，无Java、Spring、MySQL建模与Redis分布式锁"
+    },
+    {
+      "name": "留出_06",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "8年本科计算机，订单系统架构与性能优化、MySQL模型索引、Redis分布式锁秒杀、Kafka与高并发压测，JD职责逐条命中"
+    },
+    {
+      "name": "留出_07",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "B端产品经理岗族完全不同，无任何后端开发技术栈证据"
+    },
+    {
+      "name": "留出_08",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "用户运营主管岗族对不上，仅SQL/埋点沾边，Java与后端核心栈全缺"
+    },
+    {
+      "name": "留出_09",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "5年本科Java/Spring Boot/Redis沾边，但做对账清算非订单系统，缺慢查询治理、分布式锁、Spring Cloud等核心证据"
+    }
+  ]
+}

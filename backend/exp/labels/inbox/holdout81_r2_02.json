@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R2 · 分片 r2_02",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_10",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java+Spring Boot 千万级订单、分库分表(12亿→64表)、Redis缓存+分布式锁零超卖、Kafka异步全命中，本科且年限充足并有量化"
+    },
+    {
+      "name": "留出_11",
+      "band": "良好",
+      "level": 2,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/Spring Boot 订单链路、分库分表、Redis+分布式锁均证明，6年本科达标；缺 Kafka、JVM 调优与 K8s 证据"
+    },
+    {
+      "name": "留出_12",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD 要 Java 高并发交易系统，简历是数据分析师(SQL/AB实验)，核心栈与岗位族完全对不上"
+    },
+    {
+      "name": "留出_13",
+      "band": "良好",
+      "level": 2,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java+Spring Cloud 订单架构、Redis 秒杀锁、Kafka 异步、大促容量规划均证；仅缺 MySQL 分库分表与 JVM 调优"
+    },
+    {
+      "name": "留出_14",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD 为 Java 交易系统后端，简历是 2 年 UI 设计师，无任何后端技术栈，年限与学历也远不够"
+    },
+    {
+      "name": "留出_15",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "有 Java/Spring Boot/MySQL/Redis 沾边，但业务是对账清算报表，缺千万级高并发、分库分表与 Kafka"
+    },
+    {
+      "name": "留出_16",
+      "band": "一般",
+      "level": 1,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/Spring Boot 接口开发有证，但仅 4 年不满足五年门槛，缺 Redis/Kafka 与高并发分库分表"
+    },
+    {
+      "name": "留出_17",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "JD 要增长分析(指标体系/AB实验/pandas)，简历是 Java 后端，无 Python 与分析经验，岗位族不符"
+    },
+    {
+      "name": "留出_18",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "SQL 复杂核对与质量看板有沾边，但无 pandas/A-B 实验与增长分层，3 年数据分析经验门槛不满足"
+    }
+  ]
+}

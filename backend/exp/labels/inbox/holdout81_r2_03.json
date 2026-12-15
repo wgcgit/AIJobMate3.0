@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R2 · 分片 r2_03",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_19",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "JD核心是SQL+Python+统计/A-B实验；简历仅后端开发，会写复杂SQL报表，无Python、无实验、无增长分析"
+    },
+    {
+      "name": "留出_20",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD要3年数据分析+SQL+Python+A-B实验；简历为UI设计师，无任何SQL/统计/增长分析证据。"
+    },
+    {
+      "name": "留出_21",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "有产品指标体系与SQL自助分析定位注册流失，但无Python pandas、无统计学与A/B实验设计。"
+    },
+    {
+      "name": "留出_22",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "JD核心SQL取数与A/B实验全无证；简历为投放营销，仅Excel复盘ROI，业务域非数据分析。"
+    },
+    {
+      "name": "留出_23",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD要3年以上数据分析与本科以上；简历仅2年UI设计，学历与年限门槛不满足且无SQL证据。"
+    },
+    {
+      "name": "留出_24",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD要3年以上数据分析；简历为1年前端(Vue3)，无SQL/Python/增长分析，年限与岗位族均不符。"
+    },
+    {
+      "name": "留出_25",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD核心为JS/TS+React/Vue+Webpack工程化与性能优化；简历纯Java后端，无任何前端栈证据。"
+    },
+    {
+      "name": "留出_26",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD要3年以上前端与JS/TS、Vue/React；简历为Java后端工程师，岗位族与核心栈均对不上。"
+    },
+    {
+      "name": "留出_27",
+      "band": "不匹配",
+      "level": 0,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "JD核心前端架构、组件库与构建工具；简历为Java/Spring后端高并发方向，无前端任何证据。"
+    }
+  ]
+}

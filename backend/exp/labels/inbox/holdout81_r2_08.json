@@ -1,0 +1,85 @@
+{
+  "说明": "留出集模型盲标 · R2 · 分片 r2_08",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {
+      "name": "留出_64",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/Spring Cloud、MySQL分库分表12亿拆64表、Redis分布式锁、Kafka全证明，7年本科且有支付网关经历"
+    },
+    {
+      "name": "留出_65",
+      "band": "良好",
+      "level": 2,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Spring Boot/Cloud、MySQL慢查询1.2万降到30、Redis分布式锁秒杀均达标，但缺支付账务与对账证据"
+    },
+    {
+      "name": "留出_66",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "8年支付公司后台，Java/Spring/MySQL/Redis/Kafka与高并发压测齐备，但幂等与对账一致性无直接证明"
+    },
+    {
+      "name": "留出_67",
+      "band": "一般",
+      "level": 1,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "支付对账清算业务沾边，但MySQL索引慢查询、分库分表、Spring Cloud等核心要求均缺证"
+    },
+    {
+      "name": "留出_68",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Java/Spring Boot、MySQL分库分表与慢查询治理、Redis缓存分布式锁逐条证明，6年本科有量化"
+    },
+    {
+      "name": "留出_69",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Spring Boot、12亿分64表、Redis分布式锁与缓存击穿治理、Kafka全有，本科7年且量化充分"
+    },
+    {
+      "name": "留出_70",
+      "band": "良好",
+      "level": 2,
+      "confidence": "medium",
+      "seen_score": false,
+      "why": "Spring Boot、MySQL分库分表慢查询、Redis缓存均覆盖，但简历过简、无MySQL建模与复杂SQL佐证"
+    },
+    {
+      "name": "留出_71",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "7年本科，Java/Spring Cloud、MySQL分库分表、Redis分布式锁、Kafka与千万级请求量化齐备"
+    },
+    {
+      "name": "留出_72",
+      "band": "优秀",
+      "level": 3,
+      "confidence": "high",
+      "seen_score": false,
+      "why": "Spring Boot/Cloud、MySQL建模与慢查询优化、Redis分布式锁全部证明，6年本科有P99等量化"
+    }
+  ]
+}

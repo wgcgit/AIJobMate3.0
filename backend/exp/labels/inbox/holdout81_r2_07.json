@@ -1,0 +1,31 @@
+{
+  "说明": "留出集模型盲标 · R2 · 分片 r2_07",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {"name": "留出_55", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "前端开发1年，无SEM/SEO投放与品牌营销经验，岗位族不符"},
+    {"name": "留出_56", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "数据分析师5年，无招聘/绩效/员工关系任何HR经验"},
+    {"name": "留出_57", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "Java后端7年，零HR招聘与绩效经验，岗位族完全不符"},
+    {"name": "留出_58", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "UI设计师5年，无HR相关经历，岗位族不符"},
+    {"name": "留出_59", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "后端数据方向5年，无HR经验，与HRBP岗位族不符"},
+    {"name": "留出_60", "band": "不匹配", "level": 0, "confidence": "high",
+     "seen_score": false, "why": "后端测试方向4年，无HR经验，与HRBP岗位族不符"},
+    {"name": "留出_61", "band": "良好", "level": 2, "confidence": "medium",
+     "seen_score": false, "why": "Java/SpringBoot/MySQL分库分表与Redis分布式锁均证明，缺Spring Cloud与支付对账经验"},
+    {"name": "留出_62", "band": "优秀", "level": 3, "confidence": "medium",
+     "seen_score": false, "why": "支付网关千万级请求、分库分表、Redis锁与Kafka均证明，门槛满足，仅缺Spring Cloud"},
+    {"name": "留出_63", "band": "良好", "level": 2, "confidence": "medium",
+     "seen_score": false, "why": "订单系统Java/SpringBoot/MySQL/Redis均证明，但无Spring Cloud与支付对账细节"}
+  ]
+}

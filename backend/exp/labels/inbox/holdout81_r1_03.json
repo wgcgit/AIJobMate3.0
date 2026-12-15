@@ -1,0 +1,31 @@
+{
+  "说明": "留出集模型盲标 · R1 · 分片 r1_03",
+  "标注者": "模型盲标通道（Claude Opus 4.8 · blind）",
+  "标注口径": {
+    "优秀": "核心栈逐条被证明 + 硬性门槛（年限/学历）全满足 + 有量化结果",
+    "良好": "核心栈大多被证明、门槛满足，少量次要项缺证或偏弱",
+    "一般": "有相关背景但核心要求缺证明显，或资深度差一截",
+    "不匹配": "岗位族对不上，或硬性门槛明显不满足"
+  },
+  "盲法说明": "只读 JD 与简历原文，未看产品分数/档位/判定包，未看其它组标注",
+  "labels": [
+    {"name": "留出_19", "band": "一般", "level": 1, "confidence": "low",
+     "why": "仅MySQL复杂SQL报表沾边，缺Python/统计/A-B实验与3年数据分析，增长域不对"},
+    {"name": "留出_20", "band": "不匹配", "level": 0, "confidence": "high",
+     "why": "JD核心是SQL取数、Python建模与A/B实验，简历为UI设计，无任何数据分析证据"},
+    {"name": "留出_21", "band": "一般", "level": 1, "confidence": "medium",
+     "why": "有SQL自助分析与激活留存指标体系沾增长，但无Python建模、无A/B实验、非分析岗"},
+    {"name": "留出_22", "band": "一般", "level": 1, "confidence": "low",
+     "why": "投放ROI/获客成本复盘沾增长，但仅Excel，无SQL/Python与A/B实验设计能力"},
+    {"name": "留出_23", "band": "不匹配", "level": 0, "confidence": "high",
+     "why": "JD要3年数据分析与SQL/Python/统计学，简历2年UI设计，核心栈与经验双不满足"},
+    {"name": "留出_24", "band": "不匹配", "level": 0, "confidence": "high",
+     "why": "1年前端Vue3简历投数据分析师，无SQL/Python/统计/A-B任一核心要求证据"},
+    {"name": "留出_25", "band": "不匹配", "level": 0, "confidence": "high",
+     "why": "JD核心栈为JS/TS+React/Vue+构建工具与性能优化，简历纯Java后端，岗位族不对"},
+    {"name": "留出_26", "band": "不匹配", "level": 0, "confidence": "high",
+     "why": "Java/Spring/Redis后端经历，无任何前端JS/TS、Vue/React与工程化证据"},
+    {"name": "留出_27", "band": "不匹配", "level": 0, "confidence": "high",
+     "why": "6年Java后端架构与中间件经历，JD前端JS/TS、构建工具、性能优化全部缺证"}
+  ]
+}
