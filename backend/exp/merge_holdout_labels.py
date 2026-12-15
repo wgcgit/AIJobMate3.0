@@ -42,10 +42,20 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py \
 # ② 交的是表格（标注包 §3 的模板）⇒ 直接喂 Markdown 也认
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py \
   --a exp/labels/inbox/holdout81_A.md --out exp/labels/holdout81_human.json
+#    ⇒ **整份结果模板原样发回来也认** ✓✓（只读标注员自己填的那一节：§1 或 §2）
+#    ⇒ §3 合并表 / §4 裁决记录 / §5 汇总 一律不读（那是主理人用的）✓✓
 
 # ③ 合并完 ⇒ 跑判据（阈值一个字没动过）
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/holdout_eval.py --eval
 ```
+
+## 退出码（**与派发说明写的一致**）✓✓
+
+| 码 | 意思 |
+|---|---|
+| `0` | 已落盘正本 ✓ |
+| `2` | **数据不对**（缺组 / 多组 / 非法档位 / 格式不对 / 提交里混了 §1 与 §2 / 两人档位不相邻）⇒ **不落盘** ✓✓ |
+| `3` | 落盘了待裁决清单，但**有相邻档分歧** ⇒ 主理人裁决后带 `--adjudications` 重跑 ✓✓ |
 """
 from __future__ import annotations
 
@@ -65,8 +75,12 @@ ROOT = os.path.dirname(BACKEND)
 BAND_LEVEL = {"不匹配": 0, "一般": 1, "良好": 2, "优秀": 3}
 LEVEL_BAND = {v: k for k, v in BAND_LEVEL.items()}
 CONF_ORDER = {"low": 1, "medium": 2, "high": 3}
-#: 留出集的组名（`留出_01` … `留出_60`）✓✓
+#: 留出集的组名（`留出_01` … `留出_81`）✓✓
 NAME_RE = re.compile(r"^留出_(\d{2})$")
+#: 结果模板里的小节标题（`## §1 标注员 A 的提交` …）✓✓
+SECTION_RE = re.compile(r"^#{1,6}\s*(?:§\s*)?(\d+)\b")
+#: **只有这两节是「提交」**（§3 是合并表、§4 是裁决记录、§5 是汇总 ⇒ 一律不读）✓✓
+SUBMIT_SECTIONS = {1, 2}
 
 
 def _read(path: str) -> str:
@@ -74,12 +88,26 @@ def _read(path: str) -> str:
         return f.read()
 
 
+def _fail(msg: str, code: int = 2) -> None:
+    """**数据不对 ⇒ 打印原因 + 退出码 2** ✓✓
+
+    ⚠️ 退出码契约（与 `docs/V3.2-留出集-标注-派发说明.md` 一致）✓✓：
+      * `0` = 已落盘 ✓
+      * `2` = **数据不对**（缺组 / 非法档位 / 格式不对 / 两人档位不相邻 / 提交里混了两节）✓✓
+      * `3` = 落盘了，但**有相邻档分歧待主理人裁决** ✓✓
+    ⇒ 以前这些「数据不对」是 `SystemExit(消息)` ⇒ 退出码 **1** ⇒ 与写好的文档对不上 ✓✗
+    ⇒ 现在统一成 2 ⇒ **文档与行为一致**，脚本化调用才不会被坑 ✓✓
+    """
+    print(msg, file=sys.stderr)
+    raise SystemExit(code)
+
+
 def parse_json_submission(text: str) -> List[Dict[str, Any]]:
     """JSON 交付（标注包 §2 的形状）✓✓"""
     data = json.loads(text)
     rows = data.get("labels")
     if not isinstance(rows, list):
-        raise SystemExit("!! JSON 里没有 labels 数组 ⇒ 停下")
+        _fail("!! JSON 里没有 labels 数组 ⇒ 停下")
     return rows
 
 
@@ -88,12 +116,26 @@ def parse_markdown_submission(text: str) -> List[Dict[str, Any]]:
 
     表格列：`| 组名 | 档位 | 把握 | 见过产品分 | 一句话理由 |` ✓✓
     ⇒ **允许标注员用 `是/否` 写见过产品分** ✓✓
+
+    ⚠️ **按小节读** ✓✓（2026-12-15 夜修）—— 标注员交回的是**整份结果模板** ✓✓
+    ⇒ 里面同时有 §1（A 的表）、§2（B 的表）、§3（合并表）、§4、§5 ⇒
+    **只读 §1/§2**（提交小节）⇒ §3/§4/§5 一律跳过 ✓✓
+    ⇒ 否则：① §2 的空行会让合并在**第一行**就报「档位非法：''」✓✗
+    ⇒ ② §3 填好后会被**静默覆盖** §1/§2 的行（同名后写覆盖）✓✗ ⇒ 现在都不会了 ✓✓
+    ⇒ 没有小节标题的**裸表**（只贴一张表回来）也算提交 ✓✓
     """
     out: List[Dict[str, Any]] = []
+    section = 0
     for line in text.splitlines():
         line = line.strip()
+        m = SECTION_RE.match(line)
+        if m:
+            section = int(m.group(1))
+            continue
         if not line.startswith("|"):
             continue
+        if section and section not in SUBMIT_SECTIONS:
+            continue          # §3/§4/§5 ⇒ 不是「提交」⇒ 跳过 ✓✓
         cells = [c.strip() for c in line.strip("|").split("|")]
         if len(cells) < 5:
             continue
@@ -105,8 +147,57 @@ def parse_markdown_submission(text: str) -> List[Dict[str, Any]]:
         seen = cells[3].strip().lower() in ("true", "是", "yes", "y", "1")
         why = cells[4] if len(cells) > 4 else ""
         out.append({"name": name, "band": band, "confidence": conf,
-                    "seen_score": seen, "why": why})
+                    "seen_score": seen, "why": why, "section": section})
     return out
+
+
+def _pick_markdown_section(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """从整份模板里挑出**标注员真正填的那一节** ✓✓
+
+    * 填了档位的小节 ⇒ 候选 ✓✓
+    * **只有一节有内容** ⇒ 用它（最常见：各自一份模板、只填自己那节）✓✓
+    * **两节都有内容** ⇒ 停下报错（这一份里混了两个人的表）✓✓
+    * **一节都没填** ⇒ 停下报错 ✓✓
+    * 同一小节里**同名组出现两次且档位不同** ⇒ 停下报错（防手滑重复行）✓✓
+    """
+    if not rows:
+        _fail("!! 没读到任何 `留出_XX` 行 ⇒ 文件格式不对？⇒ 停下")
+    filled = {r.get("section", 0) for r in rows if str(r.get("band") or "").strip()}
+    if not filled:
+        _fail("!! 读到表了，但**没一格档位是填的** ⇒ 停下"
+                         "（检查是不是填在了 §3 合并表里 —— 那是给主理人用的）")
+    if len(filled) > 1:
+        _fail(
+            f"!! 这一份里 §{sorted(filled)} 都填了内容 ⇒ 一份里混了两个人的表 ⇒ 停下。\n"
+            f"   ⇒ 请让 A、B 各自发回**自己那一份**（只含自己填的那节）⇒ "
+            f"或把两节拆成两个文件再交 ✓✓")
+    sec = next(iter(filled))
+    picked = [r for r in rows if r.get("section", 0) == sec]
+    # ⚠️ 空档位 = **没填**（模板里留白）⇒ 跳过；**但缺组由 expect 闸去抓** ✓✓
+    picked = [r for r in picked if str(r.get("band") or "").strip()]
+    seen: Dict[str, str] = {}
+    for r in picked:
+        n, b = r["name"], str(r["band"]).strip()
+        if n in seen and seen[n] != b:
+            _fail(f"!! {n} 在同一份里出现两次且档位不同"
+                             f"（{seen[n]} vs {b}）⇒ 停下")
+        seen[n] = b
+    if not picked:
+        _fail("!! 挑中的小节里没有填了档位的行 ⇒ 停下")
+    return picked
+
+
+def _check_dup_json(rows: List[Dict[str, Any]]) -> None:
+    """JSON 提交里同名组出现两次且内容不同 ⇒ 停下 ✓✓"""
+    seen: Dict[str, str] = {}
+    for r in rows:
+        n = str(r.get("name", "")).strip()
+        b = str(r.get("band") or "").strip()
+        if n in seen and seen[n] != b:
+            _fail(f"!! {n} 在同一份里出现两次且档位不同"
+                             f"（{seen[n]} vs {b}）⇒ 停下")
+        seen[n] = b
+
 
 
 def load_submission(path: str) -> Tuple[str, List[Dict[str, Any]]]:
@@ -118,9 +209,10 @@ def load_submission(path: str) -> Tuple[str, List[Dict[str, Any]]]:
         who = str(data.get("标注者") or data.get("标注者名") or
                    os.path.splitext(os.path.basename(path))[0])
         rows = parse_json_submission(text)
+        _check_dup_json(rows)
     else:
         who = os.path.splitext(os.path.basename(path))[0]
-        rows = parse_markdown_submission(text)
+        rows = _pick_markdown_section(parse_markdown_submission(text))
     return who, rows
 
 
@@ -129,16 +221,16 @@ def norm_row(row: Dict[str, Any]) -> Dict[str, Any]:
     name = str(row.get("name", "")).strip()
     band = str(row.get("band", "")).strip()
     if band not in BAND_LEVEL:
-        raise SystemExit(f"!! {name} 的档位非法：{band!r} ⇒ 停下")
+        _fail(f"!! {name} 的档位非法：{band!r} ⇒ 停下")
     lvl = row.get("level")
     if lvl is None or str(lvl).strip() == "":
         lvl = BAND_LEVEL[band]
     try:
         lvl = int(lvl)
     except (TypeError, ValueError):
-        raise SystemExit(f"!! {name} 的 level 非法：{lvl!r} ⇒ 停下")
+        _fail(f"!! {name} 的 level 非法：{lvl!r} ⇒ 停下")
     if lvl not in LEVEL_BAND or LEVEL_BAND[lvl] != band:
-        raise SystemExit(f"!! {name} 的 band/level 不一致："
+        _fail(f"!! {name} 的 band/level 不一致："
                          f"{band!r} vs {lvl!r} ⇒ 停下")
     conf = str(row.get("confidence") or "medium").strip().lower()
     if conf not in CONF_ORDER:
@@ -168,7 +260,7 @@ def merge(a_rows: List[Dict[str, Any]],
 
     names = sorted(set(a_map) | set(b_map))
     if not names:
-        raise SystemExit("!! 一行都没读到 ⇒ 停下（文件格式不对？）")
+        _fail("!! 一行都没读到 ⇒ 停下（文件格式不对？）")
 
     merged: List[Dict[str, Any]] = []
     stats = {"共识": 0, "单人": 0, "相邻档待裁决": 0, "已裁决": 0}
@@ -203,7 +295,7 @@ def merge(a_rows: List[Dict[str, Any]],
                     }
                     continue
                 else:
-                    raise SystemExit(
+                    _fail(
                         f"!! {n} 两人档位不相邻（{ra['band']} vs {rb['band']}）"
                         f"⇒ 口径冲突，停下")
         else:
@@ -236,7 +328,7 @@ def main() -> int:
     if args.b:
         who_b, b_rows = load_submission(args.b)
         if not b_rows:
-            raise SystemExit("!! 标注员 B 的文件读到 0 行 ⇒ 停下")
+            _fail("!! 标注员 B 的文件读到 0 行 ⇒ 停下")
 
     adjudications: Dict[str, Dict[str, Any]] = {}
     if args.adjudications and os.path.exists(args.adjudications):
