@@ -274,11 +274,11 @@ def flips(off: Dict[str, Any], on: Dict[str, Any],
         else:
             verdict = "换档不改错"
             mid += 1
-        rows.append({"组": name, "基线档": ob, "x1档": nb,
+        rows.append({"组": name, "基线档": ob, f"{_ARM['key']}档": nb,
                      "人工档": labels[name]["band"],
                      "基线覆盖": round(off[name]["C"], 4),
                      "新覆盖": round(on[name]["C"], 4),
-                     "基线层": off[name]["层"], "x1层": on[name]["层"],
+                     "基线层": off[name]["层"], f"{_ARM['key']}层": on[name]["层"],
                      "基线分": round(off[name]["S"] or 0, 3),
                      "新分": round(on[name]["S"] or 0, 3),
                      "判定": verdict})
@@ -290,10 +290,10 @@ def migrations(off: Dict[str, Any], on: Dict[str, Any]) -> List[Dict[str, Any]]:
     out = []
     for n in off:
         if n in on and off[n]["层"] != on[n]["层"]:
-            out.append({"组": n, "基线层": off[n]["层"], "x1层": on[n]["层"],
+            out.append({"组": n, "基线层": off[n]["层"], f"{_ARM['key']}层": on[n]["层"],
                         "基线覆盖": round(off[n]["C"], 4),
                         "新覆盖": round(on[n]["C"], 4),
-                        "基线档": off[n]["band"], "x1档": on[n]["band"]})
+                        "基线档": off[n]["band"], f"{_ARM['key']}档": on[n]["band"]})
     return out
 
 
@@ -382,7 +382,7 @@ def main() -> int:
         b_off, b_on, b_on <= b_off,
         f"臂内层：{b_off} → {b_on}；固定 population（基线层 B）："
         f"{bf['基线']['误升档']} → {bf[_ARM['key']]['误升档']}；"
-        f"**全体误升档组集合：基线 {len(base_fp)} → x1 {len(on_fp)}；"
+        f"**全体误升档组集合：基线 {len(base_fp)} → {_ARM['key']} {len(on_fp)}；"
         f"新增 {new_fp or '无'}；新变假杀 {fixed_fp or '无'}**；"
         f"层迁移 {len(h_mig)} 组（{[m['组'] for m in h_mig]}）")
 
@@ -398,7 +398,7 @@ def main() -> int:
 
     # ④ 真伤（锚定集·真人标签）新增 = 0
     anchor_trigger = len(a_flips["逐组"])
-    vac = (anchor_trigger == 0)   # 锚定集 x1 零触发 ⇒ 这三条**空转**（没测到，不是「过」）✓✓
+    vac = (anchor_trigger == 0)   # 锚定集开臂零触发 ⇒ 这三条**空转**（没测到，不是「过」）✓✓
     new_harm = sorted(
         n for n in a_off
         if (_lb(n, anc_lab) or 0) > BAND_LEVEL.get(a_on[n]["band"], 0)
@@ -407,8 +407,8 @@ def main() -> int:
         "新增 = 0", "抽证不许杀真证",
         0, len(new_harm), None if vac else (len(new_harm) == 0),
         (f"新增：{new_harm}" if new_harm else "无新增")
-        + f"；锚定集 x1 触发面：{anchor_trigger}/50 组 ⇒ "
-          + ("⚠️ **本条空转（没测到）**：x1 在锚定集**零触发** ⇒ 数值必然不变"
+        + f"；锚定集 {_ARM['key']} 触发面：{anchor_trigger}/50 组 ⇒ "
+          + (f"⚠️ **本条空转（没测到）**：{_ARM['key']} 在锚定集**零触发** ⇒ 数值必然不变"
              if vac else "有覆盖"))
 
     # ⑤ 矩阵一致率（锚定集）不降（**矩阵口径**：无护栏）✓✓
@@ -425,7 +425,7 @@ def main() -> int:
         am_off["矩阵口径"]["一致率"], am_on["矩阵口径"]["一致率"],
         None if vac else ((am_on["矩阵口径"]["一致率"] or 0)
                           >= (am_off["矩阵口径"]["一致率"] or 0)),
-        f"锚定集 x1 触发面 {anchor_trigger}/50 组 ⇒ "
+        f"锚定集 {_ARM['key']} 触发面 {anchor_trigger}/50 组 ⇒ "
         + ("⚠️ **本条空转（没测到）**：零触发 ⇒ 读数必然不变"
            if vac else "有覆盖")
         + "；⚠️ 矩阵口径 = **无护栏**（= `fcard_combo_matrix` 的「矩阵」读数）"
@@ -437,7 +437,7 @@ def main() -> int:
     _mk("6", "假升", "锚定集 50 组", "≤ 3", "规则 5 的硬要求",
         am_off["矩阵口径"]["假升"], am_on["矩阵口径"]["假升"],
         None if vac else ((am_on["矩阵口径"]["假升"] or 0) <= 3),
-        f"锚定集 x1 触发面 {anchor_trigger}/50 组 ⇒ "
+        f"锚定集 {_ARM['key']} 触发面 {anchor_trigger}/50 组 ⇒ "
         + ("⚠️ **本条空转（没测到）**：零触发" if vac else "有覆盖")
         + "；矩阵口径假杀 "
         f"{am_off['矩阵口径']['假杀']} → {am_on['矩阵口径']['假杀']}")
