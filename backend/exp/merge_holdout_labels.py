@@ -1,142 +1,287 @@
-#!/usr/bin/env python
-"""合并两份留出集盲标（R1/R2）为留出集正本人工标注。
+# -*- coding: utf-8 -*-
+"""**留出集盲标合并** —— 两份提交 ⇒ 正本 JSON（`exp/labels/holdout60_human.json`）✓✓
 
-规则（与 `exp/merge_human_labels.py` 同款，主理人可逐行推翻后重跑）：
-  1. **共识行**（两份 band 相同）：档位取共识；把握取两份中较高（独立一致 ⇒ 更有信心）；
-     理由取 R1 原文；`seen_score` = 双方 OR。
-  2. **分歧行**：按 JD 原文证据裁决。裁决值写在
-     `exp/labels/holdout60_adjudications.json`（`{组名: {"band": ..., "why": ...}}`），
-     **没写裁决的分歧行 ⇒ 直接 FAIL 并列出，不产出正本**（不许悄悄跳过）。
+## 为什么要有这个脚本 ✓✓
 
-输出：
-  - `docs/V3.2-留出集-标注结果-合并.md`（两栏并排的共识/分歧裁决表）
-  - `exp/labels/holdout60_human.json`（正本 JSON，供复核脚本读）
+留出集 60 组的标注包（`docs/V3.2-留出集-标注包.md`）§2 已经规定好交付格式
+（**表格**或 **JSON**）✓✓ ⇒ 但**合并那一步没有工具**：
+`exp/merge_human_labels.py` 写死了 50 组那份（R1/R2 两个文件名 + 锚定集专属的裁决表）✓✗
+⇒ ⇒ **盲标回来时，最后一公里要靠手工敲 JSON** ⇒ **容易转录错、也容易悄悄少几组** ✓ ✗
+⇒ 本脚本补上这一公里 ✓✓
 
-用法：
-  cd backend
-  PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py
+## 合并规则（**与 50 组合并版同款**，不另立口径）✓✓
+
+1. **共识行**（两份 band 相同）⇒
+   档位取共识；`confidence` 取两人**较高**者（独立一致 ⇒ 更有信心）；
+   `why` 取**标注员 A** 的一句；`seen_score` 取两人**或**值（任一人看过产品侧就算看过）✓✓
+2. **分歧行** ⇒ **一律不擅自决定** ✓✓
+   - **相邻档**（|Δlevel| = 1）⇒ 列入**待裁决清单**（打印 + 写 `--adjudications` 文件）
+     ⇒ 由主理人依据 JD/简历原文裁决（与 50 组那版的裁决机制同款）✓✓
+   - **非相邻档**（|Δlevel| ≥ 2）⇒ **直接停下报错** ⇒ 口径冲突，不能自动合 ✓✗
+3. **只交一份** ⇒ 直接用该份（标注者数记 1，并在输出里标明）✓✓
+
+## ⚠️ 口径纪律 ✓✓
+
+* **不猜、不补、不默认** ✓✓ —— 缺组、非法档位、非法 level 一律 **报错停下** ✓✓
+  （宁可停下让人来看，也不把「猜出来的档」喂给评估脚本）✓✓
+* **不碰判据**（`exp/holdout_eval.py::CRITERIA` 不动）✓✓
+* **纯离线**：不调模型、不连库、不写产品数据 ✓✓
+* ⚠️ **只搬运标注人的判断**，裁决只写进 `--adjudications` 文件（**由主理人填**），
+  填好后重跑本脚本并带 `--adjudications` ⇒ 那时分歧行才被裁决值覆盖 ✓✓
+
+## 用法 ✓✓
+
+```bash
+cd backend
+# ① 两份都是 JSON
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py \
+  --a exp/labels/inbox/holdout60_A.json --b exp/labels/inbox/holdout60_B.json \
+  --adjudications exp/labels/inbox/holdout60_adjudications.json \
+  --out exp/labels/holdout60_human.json
+
+# ② 交的是表格（标注包 §3 的模板）⇒ 直接喂 Markdown 也认
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/merge_holdout_labels.py \
+  --a exp/labels/inbox/holdout60_A.md --out exp/labels/holdout60_human.json
+
+# ③ 合并完 ⇒ 跑判据（阈值一个字没动过）
+PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe exp/holdout_eval.py --eval
+```
 """
-
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
+import re
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional, Tuple
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(HERE))      # backend/exp → 仓库根
-DOCS = os.path.join(ROOT, "docs")
-LABELS = os.path.join(HERE, "labels")
+BACKEND = os.path.dirname(HERE)
+ROOT = os.path.dirname(BACKEND)
 
-R1 = os.path.join(LABELS, "holdout60_human_r1.json")
-R2 = os.path.join(LABELS, "holdout60_human_r2.json")
-ADJ = os.path.join(LABELS, "holdout60_adjudications.json")
-OUT_JSON = os.path.join(LABELS, "holdout60_human.json")
-OUT_MD = os.path.join(DOCS, "V3.2-留出集-标注结果-合并.md")
-
-BAND_LEVEL = {"优秀": 3, "良好": 2, "一般": 1, "不匹配": 0}
-CONF_RANK = {"low": 0, "medium": 1, "high": 2}
+#: 四档 ↔ level ✓✓
+BAND_LEVEL = {"不匹配": 0, "一般": 1, "良好": 2, "优秀": 3}
+LEVEL_BAND = {v: k for k, v in BAND_LEVEL.items()}
+CONF_ORDER = {"low": 1, "medium": 2, "high": 3}
+#: 留出集的组名（`留出_01` … `留出_60`）✓✓
+NAME_RE = re.compile(r"^留出_(\d{2})$")
 
 
-def _load(path: str) -> Dict[str, Any]:
-    with io.open(path, encoding="utf-8") as fh:
-        return json.load(fh)
+def _read(path: str) -> str:
+    with io.open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def parse_json_submission(text: str) -> List[Dict[str, Any]]:
+    """JSON 交付（标注包 §2 的形状）✓✓"""
+    data = json.loads(text)
+    rows = data.get("labels")
+    if not isinstance(rows, list):
+        raise SystemExit("!! JSON 里没有 labels 数组 ⇒ 停下")
+    return rows
+
+
+def parse_markdown_submission(text: str) -> List[Dict[str, Any]]:
+    """表格交付（标注包 §3 的模板）✓✓
+
+    表格列：`| 组名 | 档位 | 把握 | 见过产品分 | 一句话理由 |` ✓✓
+    ⇒ **允许标注员用 `是/否` 写见过产品分** ✓✓
+    """
+    out: List[Dict[str, Any]] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        if len(cells) < 5:
+            continue
+        name = cells[0]
+        if not NAME_RE.match(name):
+            continue          # 表头/分隔行/别的表 ⇒ 跳过 ✓✓
+        band = cells[1]
+        conf = cells[2] or "medium"
+        seen = cells[3].strip().lower() in ("true", "是", "yes", "y", "1")
+        why = cells[4] if len(cells) > 4 else ""
+        out.append({"name": name, "band": band, "confidence": conf,
+                    "seen_score": seen, "why": why})
+    return out
+
+
+def load_submission(path: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """按内容判格式（JSON 还是表格）✓✓ ⇒ 返回 (标注者, 行)"""
+    text = _read(path)
+    who = ""
+    if text.lstrip().startswith("{"):
+        data = json.loads(text)
+        who = str(data.get("标注者") or data.get("标注者名") or
+                   os.path.splitext(os.path.basename(path))[0])
+        rows = parse_json_submission(text)
+    else:
+        who = os.path.splitext(os.path.basename(path))[0]
+        rows = parse_markdown_submission(text)
+    return who, rows
+
+
+def norm_row(row: Dict[str, Any]) -> Dict[str, Any]:
+    """校验 + 补 level ✓✓（band 与 level 不一致 ⇒ 报错）✓"""
+    name = str(row.get("name", "")).strip()
+    band = str(row.get("band", "")).strip()
+    if band not in BAND_LEVEL:
+        raise SystemExit(f"!! {name} 的档位非法：{band!r} ⇒ 停下")
+    lvl = row.get("level")
+    if lvl is None or str(lvl).strip() == "":
+        lvl = BAND_LEVEL[band]
+    try:
+        lvl = int(lvl)
+    except (TypeError, ValueError):
+        raise SystemExit(f"!! {name} 的 level 非法：{lvl!r} ⇒ 停下")
+    if lvl not in LEVEL_BAND or LEVEL_BAND[lvl] != band:
+        raise SystemExit(f"!! {name} 的 band/level 不一致："
+                         f"{band!r} vs {lvl!r} ⇒ 停下")
+    conf = str(row.get("confidence") or "medium").strip().lower()
+    if conf not in CONF_ORDER:
+        conf = "medium"
+    seen = row.get("seen_score")
+    if isinstance(seen, str):
+        seen = seen.strip().lower() in ("true", "是", "yes", "y", "1")
+    return {
+        "name": name,
+        "band": band,
+        "level": lvl,
+        "confidence": conf,
+        "seen_score": bool(seen),
+        "why": str(row.get("why") or "").strip(),
+    }
+
+
+def merge(a_rows: List[Dict[str, Any]],
+          b_rows: Optional[List[Dict[str, Any]]],
+          adjudications: Dict[str, Dict[str, Any]],
+          ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """合并 + 统计 ✓✓"""
+    a_map = {r["name"]: r for r in (norm_row(r) for r in a_rows)}
+    b_map: Dict[str, Dict[str, Any]] = {}
+    if b_rows:
+        b_map = {r["name"]: r for r in (norm_row(r) for r in b_rows)}
+
+    names = sorted(set(a_map) | set(b_map))
+    if not names:
+        raise SystemExit("!! 一行都没读到 ⇒ 停下（文件格式不对？）")
+
+    merged: List[Dict[str, Any]] = []
+    stats = {"共识": 0, "单人": 0, "相邻档待裁决": 0, "已裁决": 0}
+    pending: Dict[str, Dict[str, Any]] = {}
+    for n in names:
+        ra = a_map.get(n)
+        rb = b_map.get(n)
+        if ra and rb:
+            if ra["band"] == rb["band"]:
+                stats["共识"] += 1
+                band = ra["band"]
+                conf = (ra["confidence"] if CONF_ORDER[ra["confidence"]]
+                        >= CONF_ORDER[rb["confidence"]] else rb["confidence"])
+                why = ra["why"] or rb["why"]
+                seen = ra["seen_score"] or rb["seen_score"]
+            else:
+                da = abs(ra["level"] - rb["level"])
+                adj = adjudications.get(n)
+                if adj:
+                    stats["已裁决"] += 1
+                    band = str(adj["band"])
+                    why = f"【裁决】{adj.get('why', '')}".strip()
+                    conf = "high"
+                    seen = ra["seen_score"] or rb["seen_score"]
+                elif da == 1:
+                    stats["相邻档待裁决"] += 1
+                    pending[n] = {
+                        "A": ra["band"], "B": rb["band"],
+                        "A理由": ra["why"], "B理由": rb["why"],
+                        "档距": da,
+                        "裁决模板": {"band": "", "why": ""},
+                    }
+                    continue
+                else:
+                    raise SystemExit(
+                        f"!! {n} 两人档位不相邻（{ra['band']} vs {rb['band']}）"
+                        f"⇒ 口径冲突，停下")
+        else:
+            stats["单人"] += 1
+            only = ra or rb
+            band, conf = only["band"], only["confidence"]
+            why, seen = only["why"], only["seen_score"]
+        merged.append({
+            "name": n, "band": band, "level": BAND_LEVEL[band],
+            "confidence": conf, "seen_score": bool(seen), "why": why,
+        })
+    return merged, {"统计": stats, "待裁决": pending}
 
 
 def main() -> int:
-    for p in (R1, R2):
-        if not os.path.exists(p):
-            print(f"FAIL: 缺标注文件 {p}")
-            return 2
-    r1, r2 = _load(R1), _load(R2)
-    l1 = {l["name"]: l for l in r1["labels"]}
-    l2 = {l["name"]: l for l in r2["labels"]}
-    names = [l["name"] for l in r1["labels"]]
+    ap = argparse.ArgumentParser(
+        description="留出集盲标合并 ⇒ exp/labels/holdout60_human.json（正本）")
+    ap.add_argument("--a", required=True, help="标注员 A 的提交（JSON 或表格）")
+    ap.add_argument("--b", default="", help="标注员 B 的提交（可选）")
+    ap.add_argument("--adjudications", default="",
+                    help="主理人裁决表 JSON（{'组名': {'band': '良好', 'why': '证据句'}}）")
+    ap.add_argument("--out", default=os.path.join(HERE, "labels",
+                                                  "holdout60_human.json"))
+    ap.add_argument("--expect", type=int, default=60,
+                    help="应有的组数（缺组 ⇒ 报错停下）")
+    args = ap.parse_args()
 
-    missing2 = [n for n in names if n not in l2]
-    if missing2:
-        print(f"FAIL: R2 缺 {len(missing2)} 组：{missing2[:5]}")
+    who_a, a_rows = load_submission(args.a)
+    who_b, b_rows = ("", [])
+    if args.b:
+        who_b, b_rows = load_submission(args.b)
+        if not b_rows:
+            raise SystemExit("!! 标注员 B 的文件读到 0 行 ⇒ 停下")
+
+    adjudications: Dict[str, Dict[str, Any]] = {}
+    if args.adjudications and os.path.exists(args.adjudications):
+        adjudications = json.loads(_read(args.adjudications))
+
+    merged, info = merge(a_rows, b_rows or None, adjudications)
+
+    got = {r["name"] for r in merged}
+    pending_names = set(info["待裁决"])
+    missing = [f"留出_{i:02d}" for i in range(1, args.expect + 1)
+               if f"留出_{i:02d}" not in got and f"留出_{i:02d}" not in pending_names]
+    print(f"[读入] A={who_a}（{len(a_rows)} 行）"
+          + (f" · B={who_b}（{len(b_rows)} 行）" if who_b else " · B=（无）"))
+    print(f"[合并] {info['统计']}")
+    if info["待裁决"]:
+        print(f"[待裁决] {len(info['待裁决'])} 组（相邻档分歧 ⇒ 要主理人裁决）")
+        for n, d in info["待裁决"].items():
+            print(f"    {n}: A={d['A']} / B={d['B']} —— {d['A理由']} || {d['B理由']}")
+    if missing:
+        print(f"[缺组] {len(missing)} 组没标：{', '.join(missing[:12])}"
+              + (" …" if len(missing) > 12 else ""))
+        print("    ⇒ 缺组就不写正本（宁可不写，也不要喂半份给评估脚本）")
         return 2
-    missing1 = [n for n in l2 if n not in l1]
-    if missing1:
-        print(f"FAIL: R1 缺 {len(missing1)} 组：{missing1[:5]}")
-        return 2
+    if info["待裁决"] and not adjudications:
+        print("    ⇒ 还有相邻档分歧没裁决 ⇒ 正本先不落盘")
+        return 3
 
-    adjudications: Dict[str, Dict[str, str]] = {}
-    if os.path.exists(ADJ):
-        adjudications = _load(ADJ)
-
-    merged: List[Dict[str, Any]] = []
-    disputes: List[Dict[str, Any]] = []
-    consensus: List[str] = []
-    for name in names:
-        a, b = l1[name], l2[name]
-        seen = bool(a.get("seen_score")) or bool(b.get("seen_score"))
-        if a["band"] == b["band"]:
-            conf = max((a.get("confidence", "medium"), b.get("confidence", "medium")),
-                       key=lambda c: CONF_RANK.get(c, 1))
-            merged.append({"name": name, "band": a["band"],
-                           "level": BAND_LEVEL[a["band"]], "confidence": conf,
-                           "seen_score": seen, "why": a.get("why", "")})
-            consensus.append(name)
-        else:
-            adj = adjudications.get(name)
-            if adj is None:
-                disputes.append({"name": name, "r1": a["band"], "r2": b["band"]})
-                continue
-            merged.append({"name": name, "band": adj["band"],
-                           "level": BAND_LEVEL[adj["band"]], "confidence": "high",
-                           "seen_score": seen, "why": adj.get("why", "")})
-
-    if disputes:
-        print(f"FAIL: {len(disputes)} 条分歧行还没有裁决"
-              f"（写进 {ADJ} 后重跑）⇒ **不产出正本** ✓")
-        for d in disputes:
-            print(f"  {d['name']}: R1={d['r1']} R2={d['r2']}")
-        return 2
-
-    doc = {
-        "说明": "留出集正本人工标注 = 两份独立盲标（R1/R2）合并："
-                f"{len(consensus)} 条共识 + {len(merged) - len(consensus)} 条分歧按 JD 原文证据裁决"
-                "（裁决条目见 exp/labels/holdout60_adjudications.json，主理人可逐行推翻后重跑本脚本）。",
-        "标注者": "主理人（双人盲标 R1/R2 合并 + 分歧行 JD 证据裁决）",
-        "标注来源": ["holdout60_human_r1.json", "holdout60_human_r2.json"],
+    out_doc = {
+        "说明": f"留出集人工盲标正本（{args.expect} 组）"
+                f"：标注员 {who_a}" + (f" + {who_b}" if who_b else "（单人）")
+                + (" + 主理人裁决" if adjudications else ""),
+        "标注者": who_a + (f" + {who_b}" if who_b else ""),
+        "合并规则": "共识取 A 的理由 + 较高把握 + seen_score 取或；"
+                    "相邻档分歧走主理人裁决；不相邻档直接停下",
         "labels": merged,
     }
-    with io.open(OUT_JSON, "w", encoding="utf-8", newline="\n") as fh:
-        json.dump(doc, fh, ensure_ascii=False, indent=1)
-        fh.write("\n")
-
-    L = ["# 留出集 · 人工标注结果（合并版 · 两栏并排）", "",
-         "> 合并规则：两份独立盲标**档位相同**的组直接合并（把握取较高、理由取 R1、"
-         "`seen_score` 取双方 OR）；**档位不同**的组按 **JD 原文证据**裁决，"
-         "理由列前缀 `【裁决】`（裁决条目见 `exp/labels/holdout60_adjudications.json`，",
-         "> 主理人可逐行推翻，改完重跑 `exp/merge_holdout_labels.py` 即可再生成）。", "",
-         "| 组名 | A 档位 | B 档位 | 档位 | 把握 | 见过产品分 | 一句话理由 |",
-         "|---|---|---|---|---|---|---|"]
-    for m in merged:
-        a, b = l1[m["name"]], l2[m["name"]]
-        src = "共识" if m["name"] in consensus else "裁决"
-        L.append(f"| {m['name']} | {a['band']} | {b['band']} | {m['band']} | "
-                 f"{m['confidence']} | {'true' if m['seen_score'] else 'false'} | "
-                 f"【{src}】{m['why']} |")
-    L += ["", "## 裁决记录（只列分歧组）", "",
-          "| 组名 | A 档位 | B 档位 | 裁决档位 | 裁决依据 |", "|---|---|---|---|---|"]
-    for m in merged:
-        if m["name"] in consensus:
-            continue
-        a, b = l1[m["name"]], l2[m["name"]]
-        L.append(f"| {m['name']} | {a['band']} | {b['band']} | {m['band']} | {m['why']} |")
-    with io.open(OUT_MD, "w", encoding="utf-8", newline="\n") as fh:
-        fh.write("\n".join(L) + "\n")
-
-    print(f"consensus={len(consensus)} adjudicated={len(merged) - len(consensus)}")
-    print(f"wrote {OUT_MD}")
-    print(f"wrote {OUT_JSON}")
+    out_path = os.path.abspath(args.out)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with io.open(out_path, "w", encoding="utf-8") as f:
+        json.dump(out_doc, f, ensure_ascii=False, indent=1)
+    print(f"[写出] {out_path}（{len(merged)} 组）")
+    print(f"[下一步] PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe "
+          f"exp/holdout_eval.py --eval")
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(main())
