@@ -1,0 +1,36 @@
+{
+ "扩样": {
+  "宇宙对数": 200,
+  "已用对数": 164,
+  "可扩对数": 89,
+  "实扩组数": 45,
+  "扩后合计": 126,
+  "按 JD 分层取样": {
+   "jd_01_trade.txt": 4,
+   "jd_02_ecom.txt": 4,
+   "jd_03_data.txt": 4,
+   "jd_04_frontend.txt": 5,
+   "jd_05_qa.txt": 4,
+   "jd_08_uiux.txt": 5,
+   "jd_09_product.txt": 5,
+   "jd_10_operation.txt": 4,
+   "jd_11_marketing.txt": 5,
+   "jd_12_hr.txt": 5
+  },
+  "抽样纪律": "全程不看分数/档位/判定 ⇒ 不挑有利样本"
+ },
+ "manifest": "manifest_holdout126.json",
+ "派发包": [
+  "holdout126_r1_01.json",
+  "holdout126_r1_02.json",
+  "holdout126_r1_03.json",
+  "holdout126_r1_04.json",
+  "holdout126_r1_05.json",
+  "holdout126_r2_01.json",
+  "holdout126_r2_02.json",
+  "holdout126_r2_03.json",
+  "holdout126_r2_04.json",
+  "holdout126_r2_05.json"
+ ],
+ "盲标红线": "包内只有组名 / JD 文件名 / 简历文件名 ⇒ 已过机器守卫"
+}

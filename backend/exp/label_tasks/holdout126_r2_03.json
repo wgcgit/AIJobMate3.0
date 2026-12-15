@@ -1,0 +1,53 @@
+{
+ "轮次": "R2",
+ "分片": "r2_03",
+ "基准目录": "exp/samples",
+ "说明": "每行一组：只读 jd 与 resume 两个文件，按《标注任务书（模型盲标）》给四档 + 把握 + 一句话理由 ⇒ 写入 --out 指定的 JSON。⚠️ 组名是编号不是答案；不许看产品侧任何数据。",
+ "组": [
+  {
+   "name": "留出_100",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "留出_101",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_05_frontend.txt"
+  },
+  {
+   "name": "留出_102",
+   "jd": "jd_05_qa.txt",
+   "resume": "resume_13_product.txt"
+  },
+  {
+   "name": "留出_103",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_01_java_basic.txt"
+  },
+  {
+   "name": "留出_104",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_02_java_strong.txt"
+  },
+  {
+   "name": "留出_105",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_03_java_brief.txt"
+  },
+  {
+   "name": "留出_106",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_04_data.txt"
+  },
+  {
+   "name": "留出_107",
+   "jd": "jd_08_uiux.txt",
+   "resume": "resume_06_java_ecom.txt"
+  },
+  {
+   "name": "留出_108",
+   "jd": "jd_09_product.txt",
+   "resume": "resume_02_java_strong.txt"
+  }
+ ]
+}
