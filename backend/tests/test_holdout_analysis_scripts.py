@@ -24,7 +24,9 @@ EXP = os.path.join(BACKEND, "exp")
 sys.path.insert(0, EXP)
 
 import holdout_bandline_oracle as O  # noqa: E402
+import scale_recal_experiment as SRE  # noqa: E402
 import holdout_eval as H  # noqa: E402
+import holdout_misband_attribution as MA  # noqa: E402
 
 FREEZE = os.path.join(EXP, "holdout", "holdout81_product_scores_final.json")
 PROXY = os.path.join(EXP, "labels", "holdout81_llmproxy.json")
@@ -132,3 +134,75 @@ def test_oracle_lines_are_monotone_and_ordered(frozen, labels):
     prod = {r["name"]: r for r in frozen["产品侧"]}
     thr = O.oracle(prod, labels, 0.60, max_cand=8)["最优线"]
     assert thr["优秀"] > thr["良好"] > thr["一般"] >= 0
+
+
+# ---------------------------------------------------------------- 4. 归因脚本的对账闸
+def _tiny_rows(weight=0.5, score=5, state="满足", level="must"):
+    """造一组能过对账的最小逐要求行 ✓✓"""
+    return [{"组": "留出_01", "req_code": "R01", "text": "熟练掌握 Java",
+             "state": state, "score": score, "level": level, "weight": weight,
+             "is_gate": False, "gate_state": None, "tag_name": "Java程序开发",
+             "挂靠方式": "name", "挂靠依据": "java程序", "挂靠说明": "",
+             "检索用词": "java"}]
+
+
+def _tiny_freeze(tmp_path, s_value, c_value, band="优秀"):
+    """造一份冻结件：分数/覆盖度由 rows 决定 ⇒ 对账能过 ✓✓"""
+    rows = _tiny_rows()
+    s, c = SRE.recompute(rows, MA.FINAL_SPEC)
+    payload = {"定稿格": {"档位线": {"优秀": 0.0, "良好": 0.0, "一般": 0.0, "不匹配": 0.0}},
+               "产品侧": [{"name": "留出_01",
+                           "定稿分": s_value if s_value is not None else s,
+                           "定稿覆盖度": c_value if c_value is not None else c,
+                           "定稿档(定稿线)": band}]}
+    path = tmp_path / "freeze.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return str(path), s, c
+
+
+def _tiny_labels(tmp_path, band):
+    payload = {"labels": [{"name": "留出_01", "band": band,
+                           "把握": "高", "见过产品分": False}]}
+    path = tmp_path / "labels.json"
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return str(path)
+
+
+def test_attribution_reconciles_and_flags_mismatch(tmp_path):
+    """**对账闸**：重算与冻结件不一致 ⇒ **硬停**，不出结论 ✓✓"""
+    reqs = tmp_path / "reqs.json"
+    reqs.write_text(json.dumps(_tiny_rows(), ensure_ascii=False), encoding="utf-8")
+    freeze, s, c = _tiny_freeze(tmp_path, None, None)
+    labels = _tiny_labels(tmp_path, "优秀")
+    res = MA.analyze(str(reqs), labels, freeze)
+    assert res["对账"]["不一致组数"] == 0
+    assert res["逐组"][0]["产品档"] == "优秀"
+
+    bad_freeze, _, _ = _tiny_freeze(tmp_path, s + 1.0, c)
+    with pytest.raises(SystemExit):
+        MA.analyze(str(reqs), labels, bad_freeze)
+
+
+def test_attribution_ignores_out_of_set_groups(tmp_path):
+    """重放产物里**集外组**（扩样时带进来的）必须被忽略，而不是报错 ✓✓"""
+    rows = _tiny_rows() + [dict(_tiny_rows()[0], 组="E04")]
+    reqs = tmp_path / "reqs.json"
+    reqs.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    freeze, _, _ = _tiny_freeze(tmp_path, None, None)
+    labels = _tiny_labels(tmp_path, "优秀")
+    res = MA.analyze(str(reqs), labels, freeze)
+    assert res["对账"]["忽略的集外组数"] == 1
+    assert len(res["逐组"]) == 1
+
+
+def test_attribution_classifies_line_fixable_vs_interleaved(tmp_path):
+    """「线可修 vs 真交错」必须给出分类，且标签一致时归「一致」✓✓"""
+    rows = _tiny_rows()
+    reqs = tmp_path / "reqs.json"
+    reqs.write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+    freeze, _, _ = _tiny_freeze(tmp_path, None, None)
+    labels = _tiny_labels(tmp_path, "优秀")
+    res = MA.analyze(str(reqs), labels, freeze)
+    g = res["逐组"][0]
+    assert g["归类"] in ("一致", "线可修", "真交错")
+    assert g["错档方向"] == "一致"

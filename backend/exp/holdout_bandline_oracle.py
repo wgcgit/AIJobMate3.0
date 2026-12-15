@@ -136,11 +136,18 @@ def oracle(prod: Dict[str, Any], labels: Dict[str, Any], floor: float,
     if len(scores) > max_cand:      # 太多 ⇒ 均匀抽稀（保持量纲）⚠️
         step = len(scores) / float(max_cand)
         scores = [scores[int(i * step)] for i in range(max_cand)]
+    # ⇒ 候选：**优先严格递减**（优秀 > 良好 > 一般）✓✓
+    # ⇒ 只有在**候选不足 3 个**的退化情形下才放宽成非严格（否则一条候选都没有 ⇒ 探针空转）✓✓
+    strict = [c for c in combinations(scores, 3) if c[0] > c[1] > c[2]]
+    if strict:
+        cands = strict
+    else:
+        from itertools import combinations_with_replacement
+        cands = [c for c in combinations_with_replacement(sorted(scores), 3)
+                 if c[0] >= c[1] >= c[2]]
     best: Optional[Tuple[Tuple[int, float, float], Dict[str, float], Dict[str, Any]]] = None
     tried = 0
-    for hi, mid, lo in combinations(scores, 3):
-        if not (hi > mid > lo):
-            continue
+    for hi, mid, lo in cands:
         thr = {"优秀": hi, "良好": mid, "一般": lo, "不匹配": 0.0}
         m = _metrics(prod, labels, thr, floor)
         tried += 1
